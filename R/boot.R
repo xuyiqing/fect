@@ -492,6 +492,7 @@ fect_boot <- function(
                            # they were not passed, so se = TRUE ran CV on defaults
   dloo = FALSE,            # apply the dloo pre-trend overlay to each replicate
   dloo.adjust = FALSE,     # dloo: use Liu's pre-treatment-average baseline
+  dloo.beta = "common",    # dloo with covariates: "cohort" re-estimates beta per cell
   dloo.controls = "not-yet-treated",
   dloo.rawtime = NULL,     # calendar time per row (for cohort/event alignment)
   dloo.group.map = NULL    # rawgroup<->newgroup map for the per-group breakdown
@@ -2130,16 +2131,18 @@ fect_boot <- function(
           ## retained panels): apply the same linear overlay fect_boot's caller
           ## uses for the point estimate. Keeps only the small pre-trend draw.
           if (dloo) {
-            ## with covariates the overlay re-estimates beta on this
+            ## dloo.beta = "common": this replicate's eff nets out its own
+            ## beta. "cohort": the overlay re-estimates beta on this
             ## replicate's pre-treatment pools, from its Y and X
+            dloo.cov <- p > 0 && identical(dloo.beta, "cohort")
             dd <- .dloo_boot_draw(
               eff = boot$eff, D = D.boot, I = I.boot,
               rawtime = dloo.rawtime.use, group.map = dloo.group.map,
               G = if (dloo.ng > 0) boot.group else NULL,
               controls = dloo.controls, correct = dloo.adjust,
               pre.term = dloo.pre.term,
-              Y = if (p > 0) Y.input[, boot.id, drop = FALSE] else NULL,
-              X = if (p > 0) X.boot else NULL,
+              Y = if (dloo.cov) Y.input[, boot.id, drop = FALSE] else NULL,
+              X = if (dloo.cov) X.boot else NULL,
               scale = if (is.null(norm.para)) 1 else norm.para[1])
             boot$dloo.pre <- dd$att
             if (dloo.ng > 0) boot$dloo.pre.group <- dd$group_att

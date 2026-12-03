@@ -449,10 +449,10 @@ test_that("dloo is invariant to how the time index is typed", {
 
 ## ---- covariates -------------------------------------------------------------
 ## With covariates the unit and time effects still cancel in the DiD, but
-## X beta does not. The overlay re-estimates beta for each (cohort, tested
-## period) on the pool the re-fit uses (R/dloo.R). Before 2.4.7 it used the
-## full-sample beta, so a control cell in a late period (outside every pool)
-## moved the pre-treatment placebos.
+## X beta does not. dloo.beta = "common" (default since 2.5.2) takes the DiD of
+## Y - X beta-hat with the fit's own beta; "cohort" (the only behavior in 2.4.6
+## to 2.5.1) re-estimates beta for each (cohort, tested period) on the pool the
+## re-fit uses (R/dloo.R, issue #204).
 
 ## balanced staggered panel with two time-varying covariates whose paths
 ## differ by cohort, so X beta does not cancel in the DiD
@@ -474,11 +474,11 @@ make_panel_x <- function(TT = 8, cohorts = c(4, 6, Inf), n_per = 25, sd = 0.4,
     do.call(rbind, rows)
 }
 
-fit_dloo_x <- function(dat, correct = FALSE, ...) {
+fit_dloo_x <- function(dat, correct = FALSE, beta = "cohort", ...) {
     suppressMessages(fect(
         Y ~ D + X1 + X2, data = dat, index = c("id", "time"),
         method = "fe", force = "two-way",
-        dloo = TRUE, dloo.adjust = correct,
+        dloo = TRUE, dloo.adjust = correct, dloo.beta = beta,
         parallel = FALSE, nboots = 50, seed = 1, ...))
 }
 
@@ -518,7 +518,7 @@ bruteforce_refit_x <- function(dat, correct = FALSE, xvars = c("X1", "X2")) {
     data.frame(event.time = as.numeric(names(ag)), ATT = as.numeric(ag))
 }
 
-test_that("with covariates, dloo equals the literal re-fit on each restricted pool", {
+test_that("with covariates and dloo.beta = \"cohort\", dloo equals the literal re-fit on each restricted pool", {
     dat <- make_panel_x()
     for (correct in c(FALSE, TRUE)) {
         fit <- fit_dloo_x(dat, correct = correct)
@@ -532,7 +532,7 @@ test_that("with covariates, dloo equals the literal re-fit on each restricted po
     }
 })
 
-test_that("with covariates, a late control cell does not move the dloo placebos", {
+test_that("with covariates and dloo.beta = \"cohort\", a late control cell does not move the dloo placebos", {
     dat  <- make_panel_x()
     ## one never-treated unit's last period: after every cohort has adopted,
     ## so it is in no cohort's pool
@@ -548,14 +548,14 @@ test_that("with covariates, a late control cell does not move the dloo placebos"
     expect_false(isTRUE(all.equal(f2$att.avg, f1$att.avg)))
 })
 
-test_that("with covariates, dloo.adjust is (g-2)/(g-1) times dloo", {
+test_that("with covariates and dloo.beta = \"cohort\", dloo.adjust is (g-2)/(g-1) times dloo", {
     dat <- make_panel_x(TT = 8, cohorts = c(5, Inf), n_per = 30)
     a   <- fit_dloo_x(dat)$pre.est.att[, "ATT"]
     ac  <- fit_dloo_x(dat, correct = TRUE)$pre.est.att[, "ATT"]
     expect_equal(ac, a * (5 - 2) / (5 - 1), tolerance = 1e-10)
 })
 
-test_that("with covariates, dloo does not depend on normalize", {
+test_that("with covariates and dloo.beta = \"cohort\", dloo does not depend on normalize", {
     dat <- make_panel_x()
     f1  <- fit_dloo_x(dat)
     f2  <- fit_dloo_x(dat, normalize = TRUE)
@@ -563,7 +563,7 @@ test_that("with covariates, dloo does not depend on normalize", {
     expect_equal(f2$pre.att.boot, f1$pre.att.boot, tolerance = 1e-8)
 })
 
-test_that("with covariates, group partitions the pooled dloo exactly", {
+test_that("with covariates and dloo.beta = \"cohort\", group partitions the pooled dloo exactly", {
     dat <- make_panel_x(n_per = 30)
     dat$grp <- ifelse(dat$id %% 2 == 0, "A", "B")
     fitg <- fit_dloo_x(dat, group = "grp")
@@ -584,4 +584,99 @@ test_that("with covariates, group partitions the pooled dloo exactly", {
         num / den
     }, numeric(1))
     expect_equal(recon, unname(fitg$pre.est.att[, "ATT"]), tolerance = 1e-10)
+})
+
+## ---- covariates, dloo.beta = "common" -----------------------------------------
+## The default: the DiD of Y - X beta-hat with the fit's own beta, i.e. the
+## no-covariate overlay on the fit's eff.
+
+test_that("dloo.beta defaults to \"common\" and is validated", {
+    dat <- make_panel_x()
+    f0  <- suppressMessages(fect(Y ~ D + X1 + X2, data = dat,
+              index = c("id", "time"), method = "fe", force = "two-way",
+              dloo = TRUE, parallel = FALSE, nboots = 50, seed = 1))
+    f1  <- fit_dloo_x(dat, beta = "common")
+    expect_identical(f0$dloo.beta, "common")
+    expect_equal(f0$pre.est.att, f1$pre.est.att)
+    expect_error(fit_dloo_x(dat, beta = "pooled"), "must be \"common\" or \"cohort\"")
+    expect_error(suppressMessages(fect(Y ~ D + X1 + X2, data = dat,
+                     index = c("id", "time"), method = "fe", force = "two-way",
+                     dloo.beta = "cohort", se = FALSE)),
+                 "requires \"dloo = TRUE\"")
+})
+
+test_that("with covariates and dloo.beta = \"common\", dloo equals the literal re-fit on Y - X beta-hat", {
+    dat <- make_panel_x()
+    for (correct in c(FALSE, TRUE)) {
+        fit <- fit_dloo_x(dat, correct = correct, beta = "common")
+        b   <- fit$beta[, 1]
+        dt  <- dat
+        dt$Y <- dat$Y - b[1] * dat$X1 - b[2] * dat$X2
+        ref <- bruteforce_refit_x(dt, correct = correct, xvars = character(0))
+        got <- data.frame(event.time = as.numeric(rownames(fit$pre.est.att)),
+                          ATT = fit$pre.est.att[, "ATT"])
+        m <- merge(got, ref, by = "event.time", suffixes = c(".overlay", ".ref"))
+        expect_equal(nrow(m), nrow(ref))
+        expect_equal(m$ATT.overlay, m$ATT.ref, tolerance = 1e-8,
+                     info = paste("correct =", correct))
+    }
+})
+
+test_that("with covariates and dloo.beta = \"common\", the point estimate equals dloo without covariates on Y - X beta-hat", {
+    dat <- make_panel_x()
+    fit <- fit_dloo_x(dat, beta = "common")
+    b   <- fit$beta[, 1]
+    dt  <- dat
+    dt$Yt <- dat$Y - b[1] * dat$X1 - b[2] * dat$X2
+    f2  <- suppressMessages(fect(Yt ~ D, data = dt, index = c("id", "time"),
+              method = "fe", force = "two-way", dloo = TRUE,
+              parallel = FALSE, nboots = 50, seed = 1))
+    expect_equal(f2$pre.est.att[, "ATT"], fit$pre.est.att[, "ATT"], tolerance = 1e-8)
+    ## the bootstrap re-fits beta in each replicate, so the SEs differ from a
+    ## run that holds beta-hat fixed
+    expect_false(isTRUE(all.equal(f2$pre.est.att[, "S.E."], fit$pre.est.att[, "S.E."])))
+})
+
+test_that("with covariates and dloo.beta = \"common\", dloo.adjust is (g-2)/(g-1) times dloo", {
+    dat <- make_panel_x(TT = 8, cohorts = c(5, Inf), n_per = 30)
+    a   <- fit_dloo_x(dat, beta = "common")$pre.est.att[, "ATT"]
+    ac  <- fit_dloo_x(dat, correct = TRUE, beta = "common")$pre.est.att[, "ATT"]
+    expect_equal(ac, a * (5 - 2) / (5 - 1), tolerance = 1e-10)
+})
+
+test_that("with covariates and dloo.beta = \"common\", dloo does not depend on normalize", {
+    dat <- make_panel_x()
+    f1  <- fit_dloo_x(dat, beta = "common")
+    f2  <- fit_dloo_x(dat, beta = "common", normalize = TRUE)
+    ## beta-hat comes from fect's iterative fit, whose stopping point moves in
+    ## the 8th digit with the scale; the closed-form "cohort" betas do not
+    expect_equal(f2$pre.est.att[, "ATT"], f1$pre.est.att[, "ATT"], tolerance = 1e-6)
+    expect_equal(f2$pre.att.boot, f1$pre.att.boot, tolerance = 1e-6)
+})
+
+test_that("issue #204: common-beta placebos flag a covariate model the cohort-beta placebos miss", {
+    ## Strezhnev's example: the effect of X on Y(0) doubles from period 6 on,
+    ## so the imputation model's common beta is wrong and the ATT is biased.
+    set.seed(1)
+    TT <- 8; cohorts <- c(4, 6, Inf); n_per <- 200
+    dat <- expand.grid(time = 1:TT, id = 1:(3 * n_per))
+    dat$g <- cohorts[ceiling(dat$id / n_per)]
+    a <- rnorm(3 * n_per)
+    dat$X <- rnorm(nrow(dat)) + ifelse(is.finite(dat$g), 0.9 / dat$g, 0.05) * dat$time * 3
+    dat$D <- as.integer(dat$time >= dat$g)
+    dat$Y <- a[dat$id] + 0.1 * dat$time + ifelse(dat$time >= 6, 1.6, 0.8) * dat$X +
+        2 * dat$D + rnorm(nrow(dat), 0, 0.4)
+    run <- function(beta) suppressWarnings(suppressMessages(fect(
+        Y ~ D + X, data = dat, index = c("id", "time"), method = "fe",
+        force = "two-way", dloo = TRUE, dloo.beta = beta,
+        parallel = FALSE, nboots = 100, seed = 1)))
+    fc <- run("common")
+    fh <- run("cohort")
+    ## the point estimates in the issue's table (truth: ATT 2, placebos 0)
+    expect_equal(fc$att.avg, 3.477, tolerance = 1e-3)
+    expect_equal(unname(fh$pre.est.att[, "ATT"]),
+                 c(0.072, -0.076, 0.036, 0.025, -0.058), tolerance = 0.01)
+    expect_equal(unname(fc$pre.est.att[, "ATT"]),
+                 c(0.172, 0.001, 0.066, 0.003, -0.156), tolerance = 0.01)
+    expect_lt(fc$dloo.test.out$f.p, 0.01)     # common beta rejects
 })

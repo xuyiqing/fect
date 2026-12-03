@@ -4,14 +4,19 @@
 ## Adds +50 to one never-treated unit's outcome in the last period (after every
 ## cohort has adopted, so outside every dloo comparison sample) and reports how
 ## much each pre-treatment placebo moves, for
-##   * dloo with covariates   (Y ~ D + X1 + X2): should not move (fixed in 2.4.7)
+##   * dloo with covariates, dloo.beta = "cohort": does not move (beta per
+##     cohort and tested period; the default from 2.4.6 to 2.5.1)
+##   * dloo with covariates, dloo.beta = "common" (default since 2.5.2): moves,
+##     by design, like the ATTs and loo: the placebos test the imputation model
+##     that produces the ATTs, whose beta comes from all untreated observations
+##     (issue #204)
 ##   * dloo without covariates (Y ~ D):         does not move
-##   * loo with covariates:                      moves, by design (the imputation
-##     fit estimates beta from all untreated observations; see ch. 4)
+##   * loo with covariates:                      moves, by design (see ch. 4)
 ##
 ## Run from the package root against the installed fect, or after
-## devtools::load_all(). Before the fix (dev f9346ae) the dloo placebo at event
-## time -4 moved from -0.064 to -0.357 on this panel.
+## devtools::load_all(). On this panel (fect 2.5.2) the "common" placebo at
+## event time -4 moves from -0.064 to -0.357 (loo: -0.169 to -0.326); the
+## "cohort" placebos do not move.
 
 suppressMessages(library(fect))
 
@@ -45,7 +50,9 @@ fit <- function(d, f, ...) {
                           seed = 1, ...))
 }
 cases <- list(
-    "dloo, Y ~ D + X1 + X2" = list(f = Y ~ D + X1 + X2, dloo = TRUE),
+    "dloo cohort, Y ~ D + X1 + X2" = list(f = Y ~ D + X1 + X2, dloo = TRUE,
+                                          dloo.beta = "cohort"),
+    "dloo common, Y ~ D + X1 + X2" = list(f = Y ~ D + X1 + X2, dloo = TRUE),
     "dloo, Y ~ D"           = list(f = Y ~ D, dloo = TRUE),
     "loo,  Y ~ D + X1 + X2" = list(f = Y ~ D + X1 + X2, loo = TRUE, se = TRUE)
 )

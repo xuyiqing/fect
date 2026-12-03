@@ -84,24 +84,31 @@
 ## stops before calling in that case.
 ##
 ## Covariates. In the DiD above the unit and time effects cancel, but X beta
-## does not: X differs across the four cells. fit$eff carries the full-sample
-## beta, which fect estimates from EVERY untreated cell, including control
-## units' cells in periods after cohort g has adopted. Taken over fit$eff, the
-## placebo would therefore move when a late control cell moves (found
-## 2026-07-14: +50 on one never-treated cell in the last period shifted the
-## event-time -1 placebo by 0.09). So with covariates we do what the re-fit
-## does: for each (cohort g, tested period t) we estimate beta_(g,t) by
-## two-way FE OLS on the same pool the re-fit uses (cohort g at its
-## pre-periods other than t; the later-adopting / never-treated units at all
-## periods before g), and take the DiD of Y - X beta_(g,t). The DiD of the
-## adjusted outcome equals the re-fit's placebo exactly (the FE part is the
-## no-covariate identity applied to Y - X beta_(g,t)). beta_(g,t) has a closed
-## form: the pool is balanced except for one block (cohort g at period t);
-## filling that block with its own fitted values makes the panel balanced
-## without changing the fit (.dloo_fill_block), after which the usual two-way
-## within transformation applies. dloo.adjust uses the same beta_(g,t), so the
-## (g-2)/(g-1) relation to dloo holds with covariates too. Without covariates
-## the code below is unchanged (it reads fit$eff).
+## does not: X differs across the four cells. Two choices (fect's dloo.beta):
+##
+##   "common" (default, since 2.5.2): the fit's own beta. fit$eff already nets
+##   out X beta-hat, so the overlay reads fit$eff exactly as without
+##   covariates; Y and X are not passed here. This is the DiD of
+##   Y - X beta-hat, i.e. the placebo of the imputation model that produces the
+##   ATTs. The leave-one-out step targets the tested cell's pull on the unit and
+##   time effects; its pull on beta-hat vanishes with the cell's leverage
+##   (Li and Strezhnev, Appendix "Covariate adjustment"; issue #204). Each
+##   bootstrap or jackknife replicate uses its own re-fitted beta.
+##
+##   "cohort" (the default in 2.4.6 to 2.5.1): for each (cohort g, tested
+##   period t) estimate beta_(g,t) by two-way FE OLS on the same pool the
+##   literal re-fit uses (cohort g at its pre-periods other than t; the
+##   later-adopting / never-treated units at all periods before g), and take
+##   the DiD of Y - X beta_(g,t). This equals the re-fit's placebo exactly, and
+##   late control cells cannot move it. But it lets beta vary by cohort and
+##   window in the placebos only, so when the common-beta model behind the ATTs
+##   is wrong these placebos can stay flat (issue #204: ATT 3.48 against a
+##   truth of 2, F test p = 0.10). beta_(g,t) has a closed form: the pool is
+##   balanced except for one block (cohort g at period t); filling that block
+##   with its own fitted values makes the panel balanced without changing the
+##   fit (.dloo_fill_block), after which the usual two-way within
+##   transformation applies. dloo.adjust uses the same beta_(g,t), so the
+##   (g-2)/(g-1) relation to dloo holds with covariates too.
 ###############################################################################
 
 
@@ -146,7 +153,8 @@
 ## set of estimable (cohort, period) cells, and per-cohort event times.
 ## Mirrors the slots the object already carries (eff / D.dat / I.dat / rawtime).
 ##
-## With covariates, pass the outcome and covariates the fit used: `Y` (TT x N)
+## With covariates and dloo.beta = "cohort", pass the outcome and covariates the
+## fit used: `Y` (TT x N)
 ## and `X` (TT x N x p), aligned with fit$eff's columns, and `scale` (fect's
 ## normalization constant, 1 if none) to return them to the units of fit$eff.
 ## The per-cell coefficients beta_(g,t) are then computed here (see header).
@@ -537,9 +545,9 @@
 ## matrix (rows = sorted group codes, cols = pre.term). Because fect_boot calls
 ## this per replicate and keeps only the returned (small) vectors, inference
 ## rides the native resampling with no separate resampler and without retaining
-## the full TT x N x nboots panels (no keep.sims needed). With covariates the
-## replicate's Y and X are passed too, so beta_(g,t) is re-estimated on the
-## replicate's own pools.
+## the full TT x N x nboots panels (no keep.sims needed). With covariates and
+## dloo.beta = "cohort" the replicate's Y and X are passed too, so beta_(g,t) is
+## re-estimated on the replicate's own pools.
 ## ---------------------------------------------------------------------------
 .dloo_boot_draw <- function(eff, D, I, rawtime, group.map, G,
                             controls, correct, pre.term,
@@ -578,7 +586,7 @@
 ##   boot.pre.group : array [n_group x length(pre.term) x replicates] or NULL,
 ##                    group rows aligned to `pt$group_labels`.
 ##   Y, X, scale    : the fitted outcome and covariates (fits with covariates
-##                    only), passed on to .dloo_prepare().
+##                    and dloo.beta = "cohort" only), passed on to .dloo_prepare().
 ## ---------------------------------------------------------------------------
 .dloo_fill <- function(fit,
                        dloo.adjust    = FALSE,
