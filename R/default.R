@@ -4411,7 +4411,10 @@ fect.default <- function(
             boot.pre.group = output$dloo.pre.att.group.boot,
             Y              = if (dloo.cov) Y else NULL,
             X              = if (dloo.cov) X else NULL,
-            scale          = if (is.null(norm.para)) 1 else norm.para[1]
+            scale          = if (is.null(norm.para)) 1 else norm.para[1],
+            W              = W,
+            W.in.fit       = use.W.in.fit,
+            W.in.agg       = use.W.in.agg
         )
         ## drop the raw per-replicate draws now that SEs are assembled
         output$dloo.pre.att.boot <- NULL

@@ -109,6 +109,47 @@
 ##   fit (.dloo_fill_block), after which the usual two-way within
 ##   transformation applies. dloo.adjust uses the same beta_(g,t), so the
 ##   (g-2)/(g-1) relation to dloo holds with covariates too.
+##
+## Weights (Li & Strezhnev, Appendix, "Weighted imputation"). With weights the
+## dloo placebo is the weighted average of its valid 2x2 DiDs,
+##
+##   ATT^dloo_g(t) = (1/S) sum_{h > g} sum_{s < g, s != t} V_hs DiD_g,t(h, s),
+##   S = sum_{h > g} sum_{s < g, s != t} V_hs,
+##
+## with V_hs the total fit weight of comparison group h at period s. fect's
+## fixed effects are unit effects, so the groups are units: every unit is its
+## own group, and each 2x2 compares the same units at the same weights in both
+## periods --- the tested cohort's units at their tested-period weights, each
+## comparison unit at its baseline-period weight. Then the unit effects cancel
+## within each unit, so the placebo is the same whether built from Y or from
+## the in-sample residuals fit$eff (the paper's construction from the single
+## fit), and the tested cell enters it only as the observed outcome.
+##
+## Roles: the comparison side and V use the fit weights (W.est, or W); the
+## tested side and the aggregation over cohorts use the aggregation weights
+## (W.agg, or W), as fect aggregates its in-sample placebos. With W both are
+## the same weights.
+##
+## When each unit's share of its cohort's weight is the same in every period
+## (no weights, unit weights w_i, w_i * l_s, or w_i * l_gs) the unit-level
+## 2x2s add up to the paper's cohort-level formula, in weighted cohort means,
+## and the code computes exactly that (it is the same arithmetic). If the
+## weights factor as w_i * l_s:
+##   * unit weights w_i: the unweighted results hold with N_g -> W_g, the
+##     cohort's total weight;
+##   * w_i * l_s: also (g-1) -> L_g = sum_{s<g} l_s, (g-2) -> L_g - l_t, so
+##     ATT^dloo_g(t) = L_g W^(t) / ((L_g - l_t) W^(g)) * (ATT^is_g(t) - ...);
+##   * the overlay equals the weighted re-fit on each restricted pool.
+## When the shares change over time (weights w_it that do not factor), the
+## cohort-level formula would also pick up the change in the cohort's weighted
+## makeup, sum_i (pi_it - pi_is) alpha_i, which fect's unit-effects estimator
+## never uses (it compares each unit with itself); the unit-level form drops
+## it. The weighted re-fit and the closed forms then no longer equal the
+## placebo. dloo.adjust adds s = t to B: the extra 2x2 is 0, so it rescales
+## dloo by S_{-t}/S_all, (L_g - l_t)/L_g under factored weights. With
+## dloo.beta = "common" the fit's weighted beta is in fit$eff; with "cohort"
+## and fit weights, beta_(g,t) is the weighted least-squares coefficient on
+## the cell's pool.
 ###############################################################################
 
 
@@ -160,7 +201,8 @@
 ## The per-cell coefficients beta_(g,t) are then computed here (see header).
 ## ---------------------------------------------------------------------------
 .dloo_prepare <- function(fit, controls = "not-yet-treated",
-                          Y = NULL, X = NULL, scale = 1) {
+                          Y = NULL, X = NULL, scale = 1,
+                          W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
 
     eff     <- fit$eff
     D       <- fit$D.dat
@@ -241,6 +283,13 @@
         unit_group   <- match(ug, codes)               # per-unit index; NA if none
     }
 
+    ## Weights (see header, "Weights"). `wfit` weights the comparison
+    ## (later-adopting) units and the 2x2 terms; `wagg` weights the tested
+    ## cohort's units and the aggregation over cohorts. Both are TT x N and
+    ## equal to 1 for an unweighted fit.
+    wfit <- .dloo_weight_matrix(W, W.in.fit, TT, N, ctrl_mask, "fit")
+    wagg <- .dloo_weight_matrix(W, W.in.agg, TT, N, ctrl_mask, "aggregation")
+
     ## Covariate adjustment (see header): outcome and covariates in the units
     ## of fit$eff, plus one coefficient vector per (cohort, tested period) cell.
     Ycov <- Xcov <- cell_beta <- NULL
@@ -254,10 +303,12 @@
         Xcov <- X * scale
         cell_beta <- .dloo_cell_betas(Ycov, Xcov, cohorts, cohort_idx,
                                       never_idx, controls, rawtime,
-                                      cohort_v, tcol_v)
+                                      cohort_v, tcol_v,
+                                      wfit = if (isTRUE(W.in.fit)) wfit else NULL)
     }
 
     list(eff = eff, ctrl_mask = ctrl_mask, rawtime = rawtime,
+         wfit = wfit, wagg = wagg,
          TT = TT, N = N, cohorts = cohorts, n_cohorts = n_cohorts,
          cohort_idx = cohort_idx, never_idx = never_idx,
          controls = controls,
@@ -267,6 +318,56 @@
                                     rawtime_orig[cohorts[cohort_v]], NA),
          unit_group = unit_group, group_labels = group_labels,
          Ycov = Ycov, Xcov = Xcov, cell_beta = cell_beta)
+}
+
+
+## ---------------------------------------------------------------------------
+## The TT x N weight matrix for one role ("fit" or "aggregation"): the fit's
+## weight matrix when that role is weighted, else all 1. Weights must be
+## positive and finite on every control (untreated, observed) cell, since the
+## overlay averages over all of them; elsewhere they are never read.
+## ---------------------------------------------------------------------------
+.dloo_weight_matrix <- function(W, use, TT, N, ctrl_mask, role) {
+    if (!isTRUE(use) || is.null(W)) return(matrix(1, TT, N))
+    W <- as.matrix(W)
+    if (!identical(dim(W), c(TT, N))) {
+        stop("Internal error: the weights passed to the dloo overlay do not ",
+             "match the fitted panel.", call. = FALSE)
+    }
+    w_ctrl <- W[ctrl_mask]
+    if (anyNA(w_ctrl) || any(!is.finite(w_ctrl)) || any(w_ctrl <= 0)) {
+        stop("\"dloo\" needs positive, finite ", role, " weights on every ",
+             "untreated observation.", call. = FALSE)
+    }
+    W[!ctrl_mask] <- 0
+    W
+}
+
+
+## ---------------------------------------------------------------------------
+## Weighted two-way within transformation on a T x n matrix `Z` with weights
+## `Wt` (0 marks cells outside the sample). Alternating weighted projections
+## onto the period and unit means, to convergence; exact for any positive
+## weights, unlike the closed form below, which needs equal weights.
+## ---------------------------------------------------------------------------
+.dloo_wtwoway_resid <- function(Z, Wt, tol = 1e-12, maxit = 10000L) {
+    R <- Z
+    R[Wt == 0] <- 0
+    sc <- max(1, max(abs(R)))
+    rs <- rowSums(Wt)
+    cs <- colSums(Wt)
+    for (it in seq_len(maxit)) {
+        rm <- rowSums(Wt * R) / rs
+        R  <- R - rm
+        cm <- colSums(Wt * R) / cs
+        R  <- R - rep(cm, each = nrow(R))
+        if (max(abs(rm)) < tol * sc && max(abs(cm)) < tol * sc) break
+    }
+    if (it == maxit) {
+        warning("dloo: the weighted two-way projection for the covariate ",
+                "coefficients did not converge.", call. = FALSE)
+    }
+    R
 }
 
 
@@ -314,10 +415,18 @@
 ## pool (e.g. time-invariant) gets coefficient 0; its DiD is 0 too.
 ## ---------------------------------------------------------------------------
 .dloo_cell_betas <- function(Ycov, Xcov, cohorts, cohort_idx, never_idx,
-                             controls, rawtime, cell_cohort, cell_tcol) {
+                             controls, rawtime, cell_cohort, cell_tcol,
+                             wfit = NULL) {
     p     <- dim(Xcov)[3]
     ncell <- length(cell_cohort)
     out   <- matrix(NA_real_, ncell, p)
+    ## Weighted least squares when the fit is weighted (weighted within
+    ## transformation, then WLS of the residuals). Equal weights give OLS, so
+    ## they keep the closed form.
+    if (!is.null(wfit)) {
+        wv <- wfit[wfit > 0]
+        if (length(wv) == 0 || max(wv) - min(wv) <= 1e-12 * max(wv)) wfit <- NULL
+    }
     for (gi in unique(cell_cohort)) {
         g <- cohorts[gi]
         later_idx <- if (controls == "never-treated") never_idx else
@@ -331,15 +440,29 @@
         Yp    <- Ycov[pre, cols, drop = FALSE]
         Xp    <- lapply(seq_len(p), function(m) Xcov[pre, cols, m, drop = TRUE])
         Xp    <- lapply(Xp, function(x) matrix(x, length(pre), length(cols)))
+        Wp <- if (is.null(wfit)) NULL else wfit[pre, cols, drop = FALSE]
         for (k in which(cell_cohort == gi)) {
             tpos <- match(cell_tcol[k], pre)
-            ry <- c(.dloo_twoway_resid(.dloo_fill_block(Yp, gmask, tpos)))
-            RX <- vapply(Xp, function(x)
-                c(.dloo_twoway_resid(.dloo_fill_block(x, gmask, tpos))),
-                numeric(length(ry)))
+            if (is.null(Wp)) {
+                ry <- c(.dloo_twoway_resid(.dloo_fill_block(Yp, gmask, tpos)))
+                RX <- vapply(Xp, function(x)
+                    c(.dloo_twoway_resid(.dloo_fill_block(x, gmask, tpos))),
+                    numeric(length(ry)))
+                sw <- rep(1, length(ry))
+            } else {
+                Wk <- Wp
+                Wk[tpos, gmask] <- 0                  # the tested block is out
+                ry <- c(.dloo_wtwoway_resid(Yp, Wk))
+                RX <- vapply(Xp, function(x) c(.dloo_wtwoway_resid(x, Wk)),
+                             numeric(length(ry)))
+                sw <- sqrt(c(Wk))
+            }
             RX <- matrix(RX, ncol = p)
+            ry <- sw * ry
+            RX <- sw * RX
             ## drop covariates without within variation in this pool
-            raw_norm <- vapply(Xp, function(x) sqrt(sum(x^2)), numeric(1))
+            raw_norm <- vapply(Xp, function(x) sqrt(sum((sw * c(x))^2)),
+                               numeric(1))
             ok <- sqrt(colSums(RX^2)) > 1e-10 * pmax(raw_norm, 1)
             b  <- rep(0, p)
             if (any(ok)) {
@@ -355,174 +478,175 @@
 
 
 ## ---------------------------------------------------------------------------
-## Evaluate the overlay for a vector of per-unit weights `w`. Returns the
-## per-cell placebos and the size-weighted event-study series. `correct = TRUE`
-## keeps the tested period in the baseline set B (Liu's pre-treatment-average /
-## dloo.adjust); `correct = FALSE` drops it (the conventional dloo). Used both
-## for the point estimate (w == 1) and for each bootstrap draw.
+## Evaluate the overlay. Returns the per-cell placebos and the event-study
+## series aggregated over cohorts. `correct = TRUE` keeps the tested period in
+## the baseline set B (Liu's pre-treatment-average / dloo.adjust);
+## `correct = FALSE` drops it (the conventional dloo). Used both for the point
+## estimate and for each bootstrap draw.
+##
+## Every 2x2 compares the same units at the same weights in both periods
+## (header, "Weights"): the tested cohort's units at their tested-period
+## weights (wagg), and each comparison cohort's units at their baseline-period
+## weights (wfit). With E_c[a, b] = sum_{j in c} w_ja Z_jb / sum_{j in c} w_ja
+## (weights from period a, outcome at period b),
+##
+##   ATT^dloo_g(t) = (1/S) sum_{h in L} sum_{s in B} V_hs
+##       [ (A_g[t, t] - A_g[t, s]) - (C_h[s, t] - C_h[s, s]) ],
+##   S = sum_{h in L} sum_{s in B} V_hs,  V_hs = sum_{j in h} w_js,
+##
+## A = E under wagg, C = E under wfit. This is the paper's weighted 2x2
+## formula with every unit as its own group. When each unit's share of its
+## cohort's weight is constant over periods (no weights, unit weights,
+## w_i * l_s) E_c[a, b] is the cohort's cell mean at b for every a, and this
+## is the paper's cohort-level formula: unweighted, V_hs = N_h and it is the
+## closed form in the header.
 ## ---------------------------------------------------------------------------
-.dloo_eval <- function(prep, w, correct) {
+.dloo_eval <- function(prep, correct) {
 
-    eff       <- prep$eff
-    ctrl      <- prep$ctrl_mask
-    cohorts   <- prep$cohorts
-    n_cohorts <- prep$n_cohorts
+    eff        <- prep$eff
+    ctrl       <- prep$ctrl_mask
+    cohorts    <- prep$cohorts
+    n_cohorts  <- prep$n_cohorts
     cohort_idx <- prep$cohort_idx
-    rawtime   <- prep$rawtime
-    TT        <- prep$TT
+    rawtime    <- prep$rawtime
+    TT         <- prep$TT
+    N          <- prep$N
+    wfit       <- prep$wfit
+    wagg       <- prep$wagg
 
-    ## With covariates the placebo is built from Y - X beta_(g,t) (header);
-    ## without, from fit$eff. beta_(g,t) is unweighted, and every caller passes
-    ## unit weights of 1.
+    ## With dloo.beta = "cohort" the placebo is built from Y - X beta_(g,t)
+    ## (header); otherwise from fit$eff. The overlay is linear, so each matrix
+    ## in `mats` (Y and every covariate, or eff alone) is averaged separately
+    ## and the pieces are combined with beta_(g,t) per cell.
     has_cov <- !is.null(prep$cell_beta)
-    if (has_cov && any(w != 1)) {
-        stop("Internal error: the covariate-adjusted dloo overlay assumes ",
-             "unit weights of 1.", call. = FALSE)
-    }
     mats <- if (has_cov) {
         c(list(prep$Ycov),
           lapply(seq_len(dim(prep$Xcov)[3]),
-                 function(m) matrix(prep$Xcov[, , m], TT, prep$N)))
+                 function(m) matrix(prep$Xcov[, , m], TT, N)))
     } else {
         list(eff)
     }
+    mats <- lapply(mats, function(Z) { Z[!ctrl] <- 0; Z })
+    nm <- length(mats)
 
-    ## Weighted per-cohort x period control means M[ci, s] and weight totals
-    ## Wt[ci, s] (for pooling later-adopter controls), for each matrix in
-    ## `mats` (the weights, hence Wt, are the same for all of them).
-    cohort_means <- function(mat) {
-        M  <- matrix(NA_real_, n_cohorts, TT)
-        Wt <- matrix(0, n_cohorts, TT)
-        for (ci in seq_len(n_cohorts)) {
-            cols <- which(cohort_idx == ci)
-            if (length(cols) == 0) next
-            e_sub <- mat[, cols, drop = FALSE]
-            m_sub <- ctrl[, cols, drop = FALSE]
-            wv    <- w[cols]
-            wmat  <- matrix(wv, nrow = TT, ncol = length(cols), byrow = TRUE)
-            wmat[!m_sub] <- 0
-            denom <- rowSums(wmat)
-            num   <- rowSums(wmat * ifelse(m_sub, e_sub, 0))
-            ok    <- denom > 0
-            M[ci, ok] <- num[ok] / denom[ok]
-            Wt[ci, ]  <- denom
-        }
-        list(M = M, Wt = Wt)
-    }
-    cm <- lapply(mats, cohort_means)
-    M  <- cm[[1]]$M
-    Wt <- cm[[1]]$Wt
-
-    ## Per-cohort size under weights w (for the size-weighted aggregate).
-    wsize <- vapply(seq_len(n_cohorts),
-                    function(ci) sum(w[cohort_idx == ci]), numeric(1))
-
-    ncell <- length(prep$cell_cohort)
-    val   <- rep(NA_real_, ncell)
-
-    ## Later-adopter control mean ebar depends on the target cohort gi only
-    ## through the "later" set; cache once per distinct gi (one vector per
-    ## matrix in `mats`).
-    uniq_gi <- unique(prep$cell_cohort)
-    ebar_cache <- vector("list", n_cohorts)
-    for (gi in uniq_gi) {
-        g <- cohorts[gi]
-        later_idx <- if (prep$controls == "never-treated") prep$never_idx else
-                     which(cohorts > g)
-        Wl <- Wt[later_idx, , drop = FALSE]
-        ebar_cache[[gi]] <- lapply(cm, function(cmi) {
-            Ml  <- cmi$M[later_idx, , drop = FALSE]
-            num <- colSums(Wl * ifelse(is.na(Ml), 0, Ml))
-            den <- colSums(Wl)
-            ifelse(den > 0, num / den, NA_real_)
-        })
+    ## E[a, b] over the units `cols` (TT x TT): weights from period a (wmat is
+    ## 0 off the control cells, see .dloo_weight_matrix), outcome at period b.
+    ## Only entries with a and b both pre-treatment for those units are read.
+    cross_means <- function(Z, wmat, cols) {
+        Wm  <- wmat[, cols, drop = FALSE]
+        den <- rowSums(Wm)
+        E   <- Wm %*% t(Z[, cols, drop = FALSE]) / den
+        E[den <= 0, ] <- NA_real_
+        E
     }
 
-    ## Later-adopter mean for cell k: of fit$eff, or of Y - X beta_(g,t).
-    cell_ebar <- function(k, gi) {
-        eb <- ebar_cache[[gi]][[1]]
-        if (has_cov) {
-            b <- prep$cell_beta[k, ]
-            for (m in seq_along(b)) eb <- eb - b[m] * ebar_cache[[gi]][[m + 1]]
-        }
-        eb
+    ## Comparison side: every cohort's cross means and total weights under wfit.
+    Cm <- vector("list", n_cohorts)
+    V  <- matrix(0, n_cohorts, TT)
+    for (ci in seq_len(n_cohorts)) {
+        cols <- which(cohort_idx == ci)
+        if (length(cols) == 0) next
+        Cm[[ci]] <- lapply(mats, cross_means, wmat = wfit, cols = cols)
+        V[ci, ]  <- rowSums(wfit[, cols, drop = FALSE])
     }
 
-    for (k in seq_len(ncell)) {
+    ## Tested side: the cohort's (or a subgroup's) cross means under wagg.
+    target_means <- function(cols) {
+        lapply(mats, cross_means, wmat = wagg, cols = cols)
+    }
+
+    later_of <- function(gi) {
+        if (prep$controls == "never-treated") prep$never_idx else
+            which(cohorts > cohorts[gi])
+    }
+
+    ## Placebo for cell k from the tested units' cross means `A` (list over
+    ## mats).
+    cell_value <- function(k, A) {
         gi   <- prep$cell_cohort[k]
         tcol <- prep$cell_tcol[k]
-        g    <- cohorts[gi]
-        pre  <- which(rawtime < g)
-        if (has_cov && anyNA(prep$cell_beta[k, ])) next
-        eb   <- cell_ebar(k, gi)
-        Mg   <- M[gi, ]
+        pre  <- which(rawtime < cohorts[gi])
+        base <- if (correct) pre else setdiff(pre, tcol)
+        L    <- later_of(gi)
+        if (length(base) == 0 || length(L) == 0) return(NA_real_)
+        if (has_cov && anyNA(prep$cell_beta[k, ])) return(NA_real_)
+        Vl <- V[L, base, drop = FALSE]
+        S  <- sum(Vl)
+        if (!(S > 0)) return(NA_real_)
+        cs <- colSums(Vl)                     # weight on each baseline period
+        piece <- function(m) {
+            a <- A[[m]][tcol, ]               # tested units at t's weights
+            comp <- 0
+            for (r in seq_along(L)) {
+                Ch   <- Cm[[L[r]]][[m]]
+                comp <- comp + sum(Vl[r, ] *
+                    (Ch[cbind(base, tcol)] - Ch[cbind(base, base)]))
+            }
+            a[tcol] - sum(cs * a[base]) / S - comp / S
+        }
+        v <- piece(1)
         if (has_cov) {
             b <- prep$cell_beta[k, ]
-            for (m in seq_along(b)) Mg <- Mg - b[m] * cm[[m + 1]]$M[gi, ]
+            for (m in seq_along(b)) v <- v - b[m] * piece(m + 1)
         }
-        Dvec <- Mg - eb                            # decontaminated placebo, all periods
-        base <- if (correct) pre else setdiff(pre, tcol)
-        if (length(base) == 0) next
-        d_t  <- Dvec[tcol]
-        d_b  <- Dvec[base]
-        if (is.na(d_t) || any(is.na(d_b))) next
-        val[k] <- d_t - mean(d_b)
+        v
     }
 
-    ## Size-weighted aggregate over cohorts at each pre-treatment event time.
+    ncell   <- length(prep$cell_cohort)
+    val     <- rep(NA_real_, ncell)
+    wcell   <- rep(NA_real_, ncell)           # tested cohort's wagg at t
+    ncell_u <- rep(0, ncell)                  # its number of units
+    A_cache <- vector("list", n_cohorts)
+    for (k in seq_len(ncell)) {
+        gi   <- prep$cell_cohort[k]
+        cols <- which(cohort_idx == gi)
+        if (is.null(A_cache[[gi]])) A_cache[[gi]] <- target_means(cols)
+        val[k]     <- cell_value(k, A_cache[[gi]])
+        wcell[k]   <- sum(wagg[prep$cell_tcol[k], cols])
+        ncell_u[k] <- length(cols)
+    }
+
+    ## Aggregate over cohorts at each pre-treatment event time, each cohort
+    ## weighted by its aggregation weight at the tested period (its size,
+    ## unweighted) --- as fect aggregates its in-sample placebos.
     ets <- sort(unique(prep$cell_event))
     att <- vapply(ets, function(et) {
         sel <- prep$cell_event == et & !is.na(val)
         if (!any(sel)) return(NA_real_)
-        wk <- wsize[prep$cell_cohort[sel]]
-        sum(wk * val[sel]) / sum(wk)
+        sum(wcell[sel] * val[sel]) / sum(wcell[sel])
     }, numeric(1))
     n.units <- vapply(ets, function(et) {
         sel <- prep$cell_event == et & !is.na(val)
-        if (!any(sel)) return(0)
-        sum(wsize[prep$cell_cohort[sel]])
+        sum(ncell_u[sel])
     }, numeric(1))
 
-    ## Optional subgroup breakdown. The dloo cell value for cohort gi at period
-    ## tcol is the cohort-average of a per-unit placebo
-    ##   val_j = (eff[tcol,j] - eb[tcol]) - mean_{t' in B}(eff[t',j] - eb[t']),
-    ## with eb the *shared* later-adopter control mean. Averaging val_j over a
-    ## subgroup's units (weights w) gives that subgroup's dloo series; summing
-    ## the weighted numerators over all subgroups reproduces the pooled series
-    ## exactly (sum_{j in gi} w_j val_j = wsize[gi] * val[cell]).
+    ## Optional subgroup breakdown: the same placebo with the tested cohort's
+    ## means taken over the subgroup's units only (shared comparison cohorts),
+    ## aggregated with the subgroup's own weights at the tested period. The
+    ## tested side is a weighted mean over units at those same weights, so the
+    ## subgroups add back up to the pooled series exactly.
     group_att <- NULL; group_count <- NULL
     if (!is.null(prep$unit_group)) {
         ng   <- length(prep$group_labels)
         nets <- length(ets)
         gnum <- matrix(0, ng, nets); gden <- matrix(0, ng, nets)
         gcnt <- matrix(0, ng, nets)
+        G_cache <- list()
         for (k in seq_len(ncell)) {
-            gi   <- prep$cell_cohort[k]
-            tcol <- prep$cell_tcol[k]
-            g    <- cohorts[gi]
-            pre  <- which(rawtime < g)
-            if (has_cov && anyNA(prep$cell_beta[k, ])) next
-            eb   <- cell_ebar(k, gi)
-            base <- if (correct) pre else setdiff(pre, tcol)
-            if (length(base) == 0) next
-            if (is.na(eb[tcol]) || any(is.na(eb[base]))) next
-            eti  <- match(prep$cell_event[k], ets)
-            for (j in which(cohort_idx == gi)) {
-                grp <- prep$unit_group[j]
-                if (is.na(grp)) next
-                yj <- eff[, j]
-                if (has_cov) {
-                    b  <- prep$cell_beta[k, ]
-                    yj <- prep$Ycov[, j]
-                    for (m in seq_along(b)) yj <- yj - b[m] * prep$Xcov[, j, m]
-                }
-                dj_t <- yj[tcol] - eb[tcol]
-                dj_b <- yj[base] - eb[base]
-                if (is.na(dj_t) || any(is.na(dj_b))) next
-                vj <- dj_t - mean(dj_b)
-                gnum[grp, eti] <- gnum[grp, eti] + w[j] * vj
-                gden[grp, eti] <- gden[grp, eti] + w[j]
-                gcnt[grp, eti] <- gcnt[grp, eti] + 1
+            gi  <- prep$cell_cohort[k]
+            eti <- match(prep$cell_event[k], ets)
+            for (grp in seq_len(ng)) {
+                cols <- which(cohort_idx == gi & !is.na(prep$unit_group) &
+                              prep$unit_group == grp)
+                if (length(cols) == 0) next
+                key <- paste(gi, grp)
+                if (is.null(G_cache[[key]])) G_cache[[key]] <- target_means(cols)
+                v <- cell_value(k, G_cache[[key]])
+                if (is.na(v)) next
+                wk <- sum(wagg[prep$cell_tcol[k], cols])
+                gnum[grp, eti] <- gnum[grp, eti] + wk * v
+                gden[grp, eti] <- gden[grp, eti] + wk
+                gcnt[grp, eti] <- gcnt[grp, eti] + length(cols)
             }
         }
         group_att   <- ifelse(gden > 0, gnum / gden, NA_real_)
@@ -531,7 +655,7 @@
         colnames(group_att) <- colnames(group_count) <- ets
     }
 
-    list(event.time = ets, att = att, n.units = n.units,
+    list(event.time = ets, att = att, n.units = n.units, cell.att = val,
          group_att = group_att, group_count = group_count,
          group_labels = prep$group_labels)
 }
@@ -551,11 +675,13 @@
 ## ---------------------------------------------------------------------------
 .dloo_boot_draw <- function(eff, D, I, rawtime, group.map, G,
                             controls, correct, pre.term,
-                            Y = NULL, X = NULL, scale = 1) {
+                            Y = NULL, X = NULL, scale = 1,
+                            W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
     pseudo <- list(eff = eff, D.dat = D, I.dat = I, rawtime = rawtime,
                    group = group.map, G = G)
-    prep <- .dloo_prepare(pseudo, controls, Y = Y, X = X, scale = scale)
-    ev   <- .dloo_eval(prep, rep(1, prep$N), correct)
+    prep <- .dloo_prepare(pseudo, controls, Y = Y, X = X, scale = scale,
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
+    ev   <- .dloo_eval(prep, correct)
     pos  <- match(pre.term, ev$event.time)
     list(att       = ev$att[pos],
          group_att = if (!is.null(ev$group_att))
@@ -598,12 +724,16 @@
                        boot.pre.group = NULL,
                        Y              = NULL,
                        X              = NULL,
-                       scale          = 1) {
+                       scale          = 1,
+                       W              = NULL,
+                       W.in.fit       = FALSE,
+                       W.in.agg       = FALSE) {
 
-    prep <- .dloo_prepare(fit, controls, Y = Y, X = X, scale = scale)
+    prep <- .dloo_prepare(fit, controls, Y = Y, X = X, scale = scale,
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
 
-    ## Point estimate (unit weights all 1), aligned to the object's pre.term.
-    pt <- .dloo_eval(prep, rep(1, prep$N), dloo.adjust)
+    ## Point estimate, aligned to the object's pre.term.
+    pt <- .dloo_eval(prep, dloo.adjust)
 
     pre.term <- fit$time[fit$time <= 0]
     pre.term <- sort(pre.term)
