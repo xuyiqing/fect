@@ -1,4 +1,8 @@
 <!-- markdownlint-disable MD025 -->
+# fect 2.5.2
+
+* `dloo = TRUE` with covariates now uses the fit's own covariate coefficients by default, the ones behind the treatment effects, as Li and Strezhnev recommend (#204). Each bootstrap or jackknife replicate uses its own refitted coefficients. From 2.4.6 to 2.5.1 the coefficients were re-estimated for each cohort and tested period. That lets them differ by cohort and period in the placebos only, so the placebos could stay flat when the covariate model behind the effects was wrong: in the example in #204, both pre-trend tests passed while the estimated ATT was 3.48 against a true 2. The old behavior is available with the new argument `dloo.beta = "cohort"`. Without covariates, results do not change. Thanks to Anton Strezhnev (University of Wisconsin--Madison) for the report and the analysis behind the change.
+
 # fect 2.5.1
 
 * `fect_sens()` no longer needs the HonestDiDFEct package: its code, adapted from HonestDiD 0.2.8 (Rambachan and Roth, 2023), is now part of fect. Same arguments, same numbers.

@@ -96,6 +96,7 @@ fect <- function(
     loo = FALSE, # leave one period out placebo
     dloo = FALSE, # double (cohort-wise) leave-one-out pre-trend placebo (closed-form overlay; no refit)
     dloo.adjust = FALSE, # with dloo: use Liu's pre-treatment-average baseline instead of the leave-one-out baseline
+    dloo.beta = "common", # with dloo and covariates: "common" uses the fit's beta; "cohort" re-estimates beta per (cohort, period)
     permute = FALSE, ## permutation test
     m = 2, ## block length
     normalize = FALSE, # accelerate option
@@ -522,6 +523,7 @@ fect.formula <- function(
     loo = FALSE, # leave one period out placebo
     dloo = FALSE, # double (cohort-wise) leave-one-out pre-trend placebo (closed-form overlay; no refit)
     dloo.adjust = FALSE, # with dloo: use Liu's pre-treatment-average baseline instead of the leave-one-out baseline
+    dloo.beta = "common", # with dloo and covariates: "common" uses the fit's beta; "cohort" re-estimates beta per (cohort, period)
     permute = FALSE, ## permutation test
     m = 2, ## block length
     normalize = FALSE,
@@ -658,6 +660,7 @@ fect.formula <- function(
         loo = loo,
         dloo = dloo,
         dloo.adjust = dloo.adjust,
+        dloo.beta = dloo.beta,
         permute = permute,
         m = m,
         normalize = normalize,
@@ -755,6 +758,7 @@ fect.default <- function(
     loo = FALSE, # leave one period out placebo
     dloo = FALSE, # double (cohort-wise) leave-one-out pre-trend placebo (closed-form overlay; no refit)
     dloo.adjust = FALSE, # with dloo: use Liu's pre-treatment-average baseline instead of the leave-one-out baseline
+    dloo.beta = "common", # with dloo and covariates: "common" uses the fit's beta; "cohort" re-estimates beta per (cohort, period)
     permute = FALSE, ## permutation test
     m = 2, ## block length
     normalize = FALSE,
@@ -797,6 +801,13 @@ fect.default <- function(
     ## ------------------------------------------------------------------ ##
     if (isTRUE(dloo.adjust) && !isTRUE(dloo)) {
         stop("\"dloo.adjust\" requires \"dloo = TRUE\".")
+    }
+    if (!is.character(dloo.beta) || length(dloo.beta) != 1 ||
+        !dloo.beta %in% c("common", "cohort")) {
+        stop("\"dloo.beta\" must be \"common\" or \"cohort\".")
+    }
+    if (identical(dloo.beta, "cohort") && !isTRUE(dloo)) {
+        stop("\"dloo.beta\" requires \"dloo = TRUE\".")
     }
     if (isTRUE(dloo)) {
         if (isTRUE(loo)) {
@@ -3666,6 +3677,7 @@ fect.default <- function(
             ## inside fect_boot (no separate resampler, no retained sims).
             dloo               = dloo,
             dloo.adjust        = dloo.adjust,
+            dloo.beta          = dloo.beta,
             dloo.group.map     = if (!is.null(group)) rawgroup else NULL
         )
 
@@ -4383,9 +4395,12 @@ fect.default <- function(
                  "imputation (method = \"fe\"). It is not yet validated for ",
                  "latent-factor / matrix-completion models.", call. = FALSE)
         }
-        ## With covariates the overlay re-estimates beta on each cohort's
-        ## pre-treatment pool (R/dloo.R), so it needs the fitted Y and X;
-        ## norm.para returns them to the units of output$eff.
+        ## With covariates and dloo.beta = "common" the overlay reads
+        ## output$eff, which already nets out the fit's X beta. With "cohort"
+        ## it re-estimates beta on each cohort's pre-treatment pool (R/dloo.R),
+        ## so it needs the fitted Y and X; norm.para returns them to the units
+        ## of output$eff.
+        dloo.cov <- p > 0 && identical(dloo.beta, "cohort")
         dloo.out <- .dloo_fill(
             output,
             dloo.adjust    = dloo.adjust,
@@ -4394,8 +4409,8 @@ fect.default <- function(
             vartype        = vartype,
             boot.pre       = output$dloo.pre.att.boot,
             boot.pre.group = output$dloo.pre.att.group.boot,
-            Y              = if (p > 0) Y else NULL,
-            X              = if (p > 0) X else NULL,
+            Y              = if (dloo.cov) Y else NULL,
+            X              = if (dloo.cov) X else NULL,
             scale          = if (is.null(norm.para)) 1 else norm.para[1]
         )
         ## drop the raw per-replicate draws now that SEs are assembled
@@ -4412,6 +4427,7 @@ fect.default <- function(
         )
         output$dloo         <- TRUE
         output$dloo.adjust <- isTRUE(dloo.adjust)
+        output$dloo.beta   <- dloo.beta
     }
 
     # if (placeboEquiv || placeboTest || carryoverTest) {

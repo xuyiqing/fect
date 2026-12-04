@@ -33,7 +33,7 @@ assumptions.}
             balance.period = NULL, fill.missing = FALSE,
             placeboTest = FALSE, placebo.period = NULL,
             carryoverTest = FALSE, carryover.period = NULL, carryover.rm = NULL,
-            loo = FALSE, dloo = FALSE, dloo.adjust = FALSE,
+            loo = FALSE, dloo = FALSE, dloo.adjust = FALSE, dloo.beta = "common",
             permute = FALSE, m = 2,
             normalize = FALSE, keep.sims = FALSE,
             conformal.diag = 0, conformal.score = "absolute",
@@ -238,15 +238,21 @@ bootstrap always resamples units regardless of \code{cl}), and
 \item{loo}{a logical flag for leave-one-period-out goodness-of-fit tests. Each pre-treatment period is held out in turn and the model is refitted with the fit's settings, including the selected \code{r} (or \code{lambda}), \code{loading.bound} with its \code{gamma.loading}, \code{time.component.from} and \code{para.error}.}
 \item{dloo}{a logical flag for the double (cohort-wise) leave-one-out pre-trend
 placebos. When \code{TRUE}, \code{fect} estimates these directly from the in-sample fit -- without re-fitting
-the imputation model. With covariates, the covariate coefficients are re-estimated for each cohort and tested
-period on that cohort's comparison sample (its other pre-treatment periods, and the units that adopt later or
-never, before the cohort adopts), so data from later periods do not affect the placebos. Requires
+the imputation model. With covariates, the placebos use the fit's own covariate coefficients by default (see
+\code{dloo.beta}). Requires
 \code{time.component.from = "notyettreated"} (the default); with \code{"nevertreated"}, \code{fect} stops.}
 \item{dloo.adjust}{a logical flag, used only with \code{dloo = TRUE}. When
 \code{TRUE}, the pre-trend estimates use the pre-treatment-average baseline of
 Liu (2025) instead of the leave-one-out baseline -- equivalently, the
 double-LOO rescaled by \eqn{(g-2)/(g-1)} for a cohort adopting at period
 \eqn{g}.}
+\item{dloo.beta}{used only with \code{dloo = TRUE} and covariates. \code{"common"} (the default) computes the
+placebos with the fit's own covariate coefficients, the ones behind the treatment effects; each bootstrap or
+jackknife replicate uses its own refitted coefficients. \code{"cohort"} re-estimates the coefficients for each
+cohort and tested period on that cohort's comparison sample (its other pre-treatment periods, and the units that
+adopt later or never, before the cohort adopts). This lets the coefficients differ by cohort and period in the
+placebos only, not in the model that produces the effects, so when that model is wrong the \code{"cohort"}
+placebos can miss it. \code{"cohort"} was the only behavior from version 2.4.6 to 2.5.1.}
 \item{permute}{a logical flag indicating whether to run a permutation test.}
 \item{m}{an integer specifying the block length for permutation tests. Default \code{2}.}
 \item{normalize}{a logical flag indicating whether to divide the outcome and covariates by the standard deviation of the outcome during estimation. Default \code{FALSE}. Every slot of the fit is reported on the outcome's scale, so the option changes only the speed of estimation, and a given \code{lambda} (\code{method = "mc"}) is on the outcome's scale too. Before version 2.4.7, \code{Y.dat}, \code{est.cm}, the stored covariates, \code{data.long}, \code{sigma2.fect} (and so the default equivalence threshold), \code{est$VNT}, the gsynth \code{IC}, the cross-validation tables and the mc \code{lambda} slots were on the normalized scale or put back with the wrong power of sd(Y).}
@@ -423,7 +429,7 @@ Ignored when \code{CV = FALSE}.}
   \item{W.agg}{with \code{W} or \code{W.agg}: the aggregation weights as a T-by-N matrix on the fit's panel (like \code{Y.dat}); read by \code{\link{imputed_outcomes}}, \code{\link{estimand}} and \code{\link{effect}}. Absent for unweighted fits and with \code{W.est} alone.}
   \item{W.est.col, W.agg.col, W.in.fit, W.in.agg}{the weight column used in the fit and in the aggregation (\code{NULL} if none), and whether each is weighted.}
   \item{time.component.from, em}{the values used (after the changes \code{method = "gsynth"} makes).}
-  \item{placeboTest, placebo.period, carryoverTest, carryover.period, carryover.rm, balance.period, loo, dloo, dloo.adjust, binary, group.fe, cl.label}{the settings, as used (\code{loo = TRUE} turns off \code{placeboTest} and \code{carryoverTest}); \code{cl.label} is the cluster column name.}
+  \item{placeboTest, placebo.period, carryoverTest, carryover.period, carryover.rm, balance.period, loo, dloo, dloo.adjust, dloo.beta, binary, group.fe, cl.label}{the settings, as used (\code{loo = TRUE} turns off \code{placeboTest} and \code{carryoverTest}); \code{cl.label} is the cluster column name.}
   \item{formula, call}{the formula (formula interface only) and the call.}
   \item{eff_debias}{reserved; \code{NULL}.}
 }
