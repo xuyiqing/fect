@@ -2143,7 +2143,8 @@ fect_boot <- function(
               pre.term = dloo.pre.term,
               Y = if (dloo.cov) Y.input[, boot.id, drop = FALSE] else NULL,
               X = if (dloo.cov) X.boot else NULL,
-              scale = if (is.null(norm.para)) 1 else norm.para[1])
+              scale = if (is.null(norm.para)) 1 else norm.para[1],
+              W = W.boot, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
             boot$dloo.pre <- dd$att
             if (dloo.ng > 0) boot$dloo.pre.group <- dd$group_att
           }

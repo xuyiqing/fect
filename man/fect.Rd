@@ -239,7 +239,7 @@ bootstrap always resamples units regardless of \code{cl}), and
 \item{dloo}{a logical flag for the double (cohort-wise) leave-one-out pre-trend
 placebos. When \code{TRUE}, \code{fect} estimates these directly from the in-sample fit -- without re-fitting
 the imputation model. With covariates, the placebos use the fit's own covariate coefficients by default (see
-\code{dloo.beta}). Requires
+\code{dloo.beta}). With weights (\code{W}, \code{W.est}, \code{W.agg}), each placebo is the weighted average of its two-by-two differences-in-differences, each comparing the same units at the same weights in both periods: the fit weights weight the later-adopting and never-treated units, the aggregation weights weight the tested cohort and the average over cohorts. With unit weights, or a unit weight times a period weight, this is the cohort-level weighted formula of Li and Strezhnev. Requires
 \code{time.component.from = "notyettreated"} (the default); with \code{"nevertreated"}, \code{fect} stops.}
 \item{dloo.adjust}{a logical flag, used only with \code{dloo = TRUE}. When
 \code{TRUE}, the pre-trend estimates use the pre-treatment-average baseline of
