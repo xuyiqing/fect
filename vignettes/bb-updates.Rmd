@@ -4,7 +4,7 @@
 
 [Development version, not yet on CRAN.]{.text-muted}
 
-**Change: `dloo` placebos with covariates use the fit's own coefficients.** With `dloo = TRUE` and covariates, the placebos now net out the covariates with the coefficients the fit uses for the treatment effects, as @li2025benchmarking recommend. From v2.4.6 to v2.5.1, **fect** re-estimated the coefficients for each cohort and tested period. Because the coefficients then varied only in the placebos, a covariate model that was wrong for the effects could pass the pre-trend tests (issue #204). `dloo.beta = "cohort"` keeps the old behavior. Fits without covariates do not change.
+**Change: `dloo` placebos with covariates use the fit's own coefficients.** With `dloo = TRUE` and covariates, the placebos now net out the covariates with the coefficients the fit uses for the treatment effects, as @li2025benchmarking recommend. From v2.4.6 to v2.5.1, **fect** re-estimated the coefficients for each cohort and tested period. Because the coefficients then varied only in the placebos, a covariate model that was wrong for the effects could pass the pre-trend tests (issue #204). `dloo.beta = "cohort"` keeps the old behavior. Fits without covariates do not change. Thanks to Anton Strezhnev (University of Wisconsin--Madison) for the report and the analysis behind the change.
 
 ## v2.5.1
 
