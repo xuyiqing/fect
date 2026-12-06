@@ -45,7 +45,7 @@ We specify an interval of candidate number of unobserved factors in option `r` l
 ```{r simdata_ife, eval=TRUE, cache = TRUE}
 out.ife <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id","time"),
           force = "two-way", method = "ife", CV = TRUE, r = c(0, 5),
-          se = TRUE, nboots = 200, parallel = TRUE, cores = 16)
+          se = TRUE, seed = 1234, nboots = 200, parallel = TRUE, cores = 16)
 print(out.ife)
 ```
 
@@ -92,7 +92,7 @@ For the MC method, we need to specify the tuning parameter in the penalty term u
 ```{r simdata_mc, eval=TRUE, cache = TRUE}
 out.mc <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id","time"),
           force = "two-way", method = "mc", CV = TRUE,
-          se = TRUE, nboots = 200, parallel = TRUE, cores = 16)
+          se = TRUE, seed = 1234, nboots = 200, parallel = TRUE, cores = 16)
 
 print(out.mc)
 ```
@@ -252,13 +252,13 @@ We set `max.iteration = 20000` to allow full convergence of the IFE model with `
 ```{r placebo_ife, eval = TRUE, cache = TRUE, message = FALSE, results='hide'}
 out.ife.p <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
   force = "two-way", method = "ife",  r = 2, CV = 0,
-  parallel = TRUE, cores = 16, se = TRUE,
+  parallel = TRUE, cores = 16, se = TRUE, seed = 1234,
   nboots = 200, placeboTest = TRUE, placebo.period = c(-2, 0),
   max.iteration = 20000)
 
 out.mc.p <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
   force = "two-way", method = "mc",  lambda = out.mc$lambda.cv,
-  CV = 0, parallel = TRUE, cores = 16, se = TRUE,
+  CV = 0, parallel = TRUE, cores = 16, se = TRUE, seed = 1234,
   nboots = 200, placeboTest = TRUE, placebo.period = c(-2, 0))
 ```
 
@@ -292,10 +292,10 @@ Instead of using estimated ATTs for periods prior to the treatment to test for p
 
 ```{r simdata_ife_loo, eval=TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.ife.loo <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id","time"),
-  method = "ife", r = 2, CV = 0, force = "two-way", se = TRUE, parallel = TRUE,
+  method = "ife", r = 2, CV = 0, force = "two-way", se = TRUE, seed = 1234, parallel = TRUE,
   cores = 16, nboots = 200, loo = TRUE, max.iteration = 20000)
 out.mc.loo <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id","time"),
-  method = "mc", lambda = out.mc$lambda.cv, CV = 0, force = "two-way", se = TRUE,
+  method = "mc", lambda = out.mc$lambda.cv, CV = 0, force = "two-way", se = TRUE, seed = 1234,
   parallel = TRUE, cores = 16, nboots = 200, loo = TRUE)
 ```
 
@@ -344,13 +344,13 @@ Below, we set `carryover.period = c(1, 3)`. As we deduct the treatment effect fr
 ```{r carryover_ife, eval = TRUE, cache = TRUE, message = FALSE, results='hide'}
 out.ife.c <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
   force = "two-way", method = "ife", r = 2, CV = 0,
-  parallel = TRUE, cores = 16, se = TRUE,
+  parallel = TRUE, cores = 16, se = TRUE, seed = 1234,
   nboots = 200, carryoverTest = TRUE, carryover.period = c(1, 3),
   max.iteration = 20000)
 
 out.mc.c <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
   force = "two-way", method = "mc",  lambda = out.mc$lambda.cv,
-  CV = 0, parallel = TRUE, cores = 16, se = TRUE,
+  CV = 0, parallel = TRUE, cores = 16, se = TRUE, seed = 1234,
   nboots = 200, carryoverTest = TRUE, carryover.period = c(1, 3))
 ```
 
@@ -374,7 +374,7 @@ Using real-world data, researchers will likely find that carryover effects exist
 ```{r carryover_rm_fit, eval = TRUE, cache = TRUE, message = FALSE, results='hide'}
 out.ife.rm.test <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
   force = "two-way", method = "ife", r = 2, CV = 0,
-  parallel = TRUE, cores = 16, se = TRUE,  carryover.rm = 3,
+  parallel = TRUE, cores = 16, se = TRUE, seed = 1234,  carryover.rm = 3,
   nboots = 200, carryoverTest = TRUE, carryover.period = c(1, 3),
   max.iteration = 20000)# remove three periods
 ```

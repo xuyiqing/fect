@@ -36,7 +36,7 @@ df$Y <- exp(2.0 + 0.05 * df$time + 0.3 * df$D + rnorm(nrow(df), sd = 0.1))
 
 fit <- fect(Y ~ D, data = df, index = c("id", "time"),
             method = "fe", force = "two-way",
-            se = TRUE, nboots = 1000, parallel = FALSE,
+            se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
             keep.sims = TRUE)
 ```
 
@@ -136,7 +136,7 @@ Starting in v2.4.2, `estimand()` takes a `test = c("none", "placebo", "carryover
 ## APTT / log-ATT at the placebo cells.
 fit_placebo <- fect(Y ~ D, data = df, index = c("id", "time"),
                     method = "fe", force = "two-way",
-                    se = TRUE, nboots = 200, parallel = FALSE,
+                    se = TRUE, seed = 1234, nboots = 200, parallel = FALSE,
                     keep.sims = TRUE,
                     placeboTest = TRUE, placebo.period = c(-2, 0))
 ```
@@ -194,7 +194,7 @@ panelView::panelview(Y ~ D, data = df_rev, index = c("id", "time"),
 ```{r fit-carryover, eval = TRUE, message = FALSE, results = 'hide'}
 fit_carry <- fect(Y ~ D, data = df_rev, index = c("id", "time"),
                   method = "fe", force = "two-way",
-                  se = TRUE, nboots = 1000, parallel = FALSE,
+                  se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
                   keep.sims = TRUE,
                   carryoverTest = TRUE, carryover.period = c(1, 2))
 ```

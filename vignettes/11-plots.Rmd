@@ -70,13 +70,13 @@ out <- fect(Y = "general_sharetotal_A_all",
             X = c("cand_H_all", "cand_B_all"),
             index = c("district_final", "cycle"),
             data = gs2020, method = "fe",
-            force = "two-way", se = TRUE,
+            force = "two-way", se = TRUE, seed = 1234,
             parallel = TRUE, cores = 16, nboots = 1000)
 
 out.hh <- fect(nat_rate_ord ~ indirect,
                data = hh2019,
                index = c("bfs","year"),
-               method = 'fe', se = TRUE,
+               method = 'fe', se = TRUE, seed = 1234,
                parallel = TRUE, cores = 16, nboots = 1000,
                keep.sims = TRUE)
 ```
@@ -367,7 +367,7 @@ A placebo test artificially assigns treatment during pre-treatment periods and e
 out_fe_placebo <- fect(Y = "general_sharetotal_A_all", D = "cand_A_all", X = c("cand_H_all", "cand_B_all"), data = gs2020,
                        index = c("district_final", "cycle"), force = "two-way",
                        method = "fe", CV = FALSE, parallel = TRUE, cores = 16,
-                       se = TRUE, nboots = 1000, placeboTest = TRUE,
+                       se = TRUE, seed = 1234, nboots = 1000, placeboTest = TRUE,
                        placebo.period = c(-2, 0))
 ```
 
@@ -467,7 +467,7 @@ The carryover test examines whether the treatment effect persists after treatmen
 ```{r carryover_fit, cache = TRUE}
 out_fe_carryover <- fect(Y = "general_sharetotal_A_all", D = "cand_A_all", X = c("cand_H_all", "cand_B_all"), data = gs2020,
                        index = c("district_final", "cycle"), force = "two-way",
-                         parallel = TRUE, cores = 16, se = TRUE, CV = FALSE,
+                         parallel = TRUE, cores = 16, se = TRUE, seed = 1234, CV = FALSE,
                          nboots = 1000, carryoverTest = TRUE,
                          carryover.period = c(1, 3))
 ```
@@ -518,7 +518,7 @@ out_no_reversals <- fect(Y = "general_sharetotal_A_all",
                          data = gs2020_no_reversals,
                          method = "fe",
                          force =  "two-way",
-                         se = TRUE, parallel = TRUE, cores = 16,
+                         se = TRUE, seed = 1234, parallel = TRUE, cores = 16,
                          nboots = 1000,
                          keep.sims = TRUE)
 ```
@@ -604,7 +604,7 @@ These plot types are available when the model is estimated with interactive fixe
 out_ife <- fect(Y ~ D + X1 + X2, data = simdata,
                 index = c("id", "time"),
                 method = "ife", r = 2, force = "two-way",
-                se = TRUE, parallel = TRUE, cores = 16,
+                se = TRUE, seed = 1234, parallel = TRUE, cores = 16,
                 nboots = 200)
 ```
 
@@ -655,7 +655,7 @@ For $r = 1$, the same diagnostic is rendered as a **mirror histogram**: treated 
 out_ife_r1 <- fect(Y ~ D + X1 + X2, data = simdata,
                    index = c("id", "time"), method = "ife", r = 1,
                    force = "two-way",
-                   se = TRUE, parallel = TRUE, cores = 16, nboots = 500)
+                   se = TRUE, seed = 1234, parallel = TRUE, cores = 16, nboots = 500)
 ```
 
 ```{r plot-loading-overlap-r1, fig.width = 6, fig.height = 5, message = FALSE, warning = FALSE}

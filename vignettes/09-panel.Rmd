@@ -591,7 +591,7 @@ The estimated ATT is 1.506, with a standard error of 0.197.
 ```{r hh_fect, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 4.5, cache=TRUE}
 out.fect <- fect(nat_rate_ord~indirect, data = df, 
                  index = c("bfs","year"),
-                 method = 'fe', se = TRUE)
+                 method = 'fe', se = TRUE, seed = 1234)
 print(out.fect$est.avg)
 ```
 
@@ -661,7 +661,7 @@ This can be done by setting `balance.period = c(-2,4)`, which includes periods -
 ```{r hh_balance, message = FALSE, warning = FALSE, fig.width = 7, fig.height = 5, cache=TRUE}
 out.fect.balance <- fect(nat_rate_ord~indirect, data = df, 
                          index = c("bfs","year"),
-                         method = 'fe', se = TRUE, 
+                         method = 'fe', se = TRUE, seed = 1234, 
                          balance.period = c(-2,4))
 # att
 print(out.fect.balance$est.balance.avg)
@@ -883,7 +883,7 @@ The figure below presents the results of a placebo test, where we set `placebo.p
 
 ```{r hh_fectplacebo, message = FALSE, warning = FALSE, fig.width = 7, fig.height = 5, cache=TRUE}
 out.fect.p <- fect(Y = y, X = controls, D = d, data = data, index = index,
-                   method = 'fe', se = TRUE, placeboTest = TRUE,
+                   method = 'fe', se = TRUE, seed = 1234, placeboTest = TRUE,
                    placebo.period = c(-2,0))
 
 plot(out.fect.p, proportion = 0.1, stats = "placebo.p")
@@ -894,7 +894,7 @@ The test then assesses whether the estimated ATT in this range is significantly 
 
 ```{r gb_fectcarryover, message = FALSE, warning = FALSE, fig.width = 7, fig.height = 5, cache=TRUE}
 out.fect.c <- fect(Y = y, X = controls, D = d, data = data, index = index,
-                   method = 'fe', se = TRUE, carryoverTest = TRUE, carryover.period = c(1,2))
+                   method = 'fe', se = TRUE, seed = 1234, carryoverTest = TRUE, carryover.period = c(1,2))
 
 # plot
 plot(out.fect.c,  stats = "carryover.p", ylim = c(-0.15, 0.20))
@@ -905,7 +905,7 @@ The ATT estimate is similar but slightly larger than that obtained using the ful
 
 ```{r gb_balance, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 4.5, cache=TRUE}
 out.fect.balance <- fect(Y = y, X = controls, D = d, data = data, 
-                         index = index, method = 'fe', se = TRUE,
+                         index = index, method = 'fe', se = TRUE, seed = 1234,
                          balance.period = c(-3,1))
 
 # att
@@ -960,6 +960,7 @@ print(res_st)
 It also supports resampling variance estimators via the `se` argument: `se = "default"` uses the standard errors from the underlying estimator, `se = "boot"` is a cluster bootstrap that draws units with replacement (a unit drawn twice enters as two units), and `se = "jackknife"` drops one unit at a time. Before version 2.4.8, both gave standard errors that were too small; see the changelog.
 
 ```{r wrapper_boot, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 4.5, cache=TRUE}
+set.seed(1234)  # did_wrapper's bootstrap draws follow R's random number generator
 res_st <- did_wrapper(
   data   = hh2019,
   Y      = "nat_rate_ord",
