@@ -3156,6 +3156,29 @@ fect.default <- function(
         if (!is.finite(dloo.maxpre) || dloo.maxpre < 2) {
             stop("\"dloo\" requires at least one cohort with >= 2 pre-treatment periods; none found.")
         }
+        ## Fit weights (R/dloo.R, header "Weights"). With "cohort" the
+        ## per-cell coefficients are unweighted, so unequal fit weights stop.
+        ## Fit weights that do not split into a unit weight times a period
+        ## weight give placebos that are no longer exactly a weighted re-fit.
+        if (!is.null(W) && use.W.in.fit) {
+            dloo.D <- D
+            dloo.D[is.na(dloo.D)] <- 0
+            dloo.ctrl <- I == 1 & dloo.D == 0
+            if (identical(dloo.beta, "cohort") && p > 0 &&
+                !.dloo_equal_weights(W, dloo.ctrl)) {
+                stop("\"dloo.beta = \\\"cohort\\\"\" does not support fit ",
+                     "weights that differ across observations. Use the ",
+                     "default dloo.beta = \"common\", which uses the fit's ",
+                     "weighted coefficients.", call. = FALSE)
+            }
+            if (!.dloo_weights_factor(W, dloo.ctrl)) {
+                message("dloo: the fit weights do not split into a unit weight ",
+                        "times a period weight. Each placebo still compares ",
+                        "each tested unit with its own earlier periods, but it ",
+                        "no longer equals re-fitting the weighted model with ",
+                        "the tested cell left out.")
+            }
+        }
     }
 
     ## 7b. Covariates that cannot be estimated on the cells used to fit the

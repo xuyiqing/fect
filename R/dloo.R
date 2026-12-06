@@ -145,11 +145,14 @@
 ## makeup, sum_i (pi_it - pi_is) alpha_i, which fect's unit-effects estimator
 ## never uses (it compares each unit with itself); the unit-level form drops
 ## it. The weighted re-fit and the closed forms then no longer equal the
-## placebo. dloo.adjust adds s = t to B: the extra 2x2 is 0, so it rescales
-## dloo by S_{-t}/S_all, (L_g - l_t)/L_g under factored weights. With
-## dloo.beta = "common" the fit's weighted beta is in fit$eff; with "cohort"
-## and fit weights, beta_(g,t) is the weighted least-squares coefficient on
-## the cell's pool.
+## placebo. Only the fit weights matter for this: aggregation weights of any
+## form keep the re-fit equality. So when the fit weights on the control cells
+## do not factor as w_i * l_s (w_i * l_gs included), fect says so once
+## (.dloo_weights_factor). dloo.adjust adds s = t to B: the extra 2x2 is 0, so
+## it rescales dloo by S_{-t}/S_all, (L_g - l_t)/L_g under factored weights.
+## With dloo.beta = "common" the fit's weighted beta is in fit$eff. With
+## "cohort", beta_(g,t) is unweighted, so fect stops when the fit weights are
+## unequal (use "common", or drop the fit weights).
 ###############################################################################
 
 
@@ -301,10 +304,15 @@
         }
         Ycov <- as.matrix(Y) * scale
         Xcov <- X * scale
+        ## beta_(g,t) is unweighted: fect stops before the fit when
+        ## dloo.beta = "cohort" meets unequal fit weights (.dloo_equal_weights)
+        if (isTRUE(W.in.fit) && !.dloo_equal_weights(wfit, ctrl_mask)) {
+            stop("Internal error: dloo.beta = \"cohort\" with unequal fit ",
+                 "weights reached the overlay.", call. = FALSE)
+        }
         cell_beta <- .dloo_cell_betas(Ycov, Xcov, cohorts, cohort_idx,
                                       never_idx, controls, rawtime,
-                                      cohort_v, tcol_v,
-                                      wfit = if (isTRUE(W.in.fit)) wfit else NULL)
+                                      cohort_v, tcol_v)
     }
 
     list(eff = eff, ctrl_mask = ctrl_mask, rawtime = rawtime,
@@ -345,29 +353,39 @@
 
 
 ## ---------------------------------------------------------------------------
-## Weighted two-way within transformation on a T x n matrix `Z` with weights
-## `Wt` (0 marks cells outside the sample). Alternating weighted projections
-## onto the period and unit means, to convergence; exact for any positive
-## weights, unlike the closed form below, which needs equal weights.
+## TRUE when the weights are the same on every control cell (an unweighted fit
+## in all but scale).
 ## ---------------------------------------------------------------------------
-.dloo_wtwoway_resid <- function(Z, Wt, tol = 1e-12, maxit = 10000L) {
-    R <- Z
-    R[Wt == 0] <- 0
-    sc <- max(1, max(abs(R)))
-    rs <- rowSums(Wt)
-    cs <- colSums(Wt)
-    for (it in seq_len(maxit)) {
-        rm <- rowSums(Wt * R) / rs
-        R  <- R - rm
-        cm <- colSums(Wt * R) / cs
-        R  <- R - rep(cm, each = nrow(R))
-        if (max(abs(rm)) < tol * sc && max(abs(cm)) < tol * sc) break
+.dloo_equal_weights <- function(W, ctrl_mask) {
+    w <- W[ctrl_mask]
+    w <- w[is.finite(w)]
+    length(w) == 0 || max(w) - min(w) <= 1e-12 * max(abs(w))
+}
+
+
+## ---------------------------------------------------------------------------
+## TRUE when the weights on the control cells split into a unit weight times a
+## period weight, w_it = a_i * b_t (header, "Weights"). Then the overlay
+## equals the weighted re-fit on each restricted pool; otherwise it does not.
+## Control cells are pre-treatment prefixes (staggered adoption, balanced
+## pre-treatment panel), so every unit's control periods lie within those of
+## the unit treated last (or never): b_t is read from that unit, and each other
+## unit must differ from it by a constant on the log scale.
+## ---------------------------------------------------------------------------
+.dloo_weights_factor <- function(W, ctrl_mask, tol = 1e-8) {
+    W <- as.matrix(W)
+    LW <- matrix(NA_real_, nrow(W), ncol(W))
+    LW[ctrl_mask] <- log(W[ctrl_mask])
+    if (any(!is.finite(LW[ctrl_mask]))) return(TRUE)  # left to the overlay's own check
+    ref <- which.max(colSums(ctrl_mask))
+    for (i in seq_len(ncol(W))) {
+        rows <- which(ctrl_mask[, i])
+        if (length(rows) < 2) next
+        if (!all(ctrl_mask[rows, ref])) return(FALSE)
+        d <- LW[rows, i] - LW[rows, ref]
+        if (max(d) - min(d) > tol) return(FALSE)
     }
-    if (it == maxit) {
-        warning("dloo: the weighted two-way projection for the covariate ",
-                "coefficients did not converge.", call. = FALSE)
-    }
-    R
+    TRUE
 }
 
 
@@ -415,18 +433,10 @@
 ## pool (e.g. time-invariant) gets coefficient 0; its DiD is 0 too.
 ## ---------------------------------------------------------------------------
 .dloo_cell_betas <- function(Ycov, Xcov, cohorts, cohort_idx, never_idx,
-                             controls, rawtime, cell_cohort, cell_tcol,
-                             wfit = NULL) {
+                             controls, rawtime, cell_cohort, cell_tcol) {
     p     <- dim(Xcov)[3]
     ncell <- length(cell_cohort)
     out   <- matrix(NA_real_, ncell, p)
-    ## Weighted least squares when the fit is weighted (weighted within
-    ## transformation, then WLS of the residuals). Equal weights give OLS, so
-    ## they keep the closed form.
-    if (!is.null(wfit)) {
-        wv <- wfit[wfit > 0]
-        if (length(wv) == 0 || max(wv) - min(wv) <= 1e-12 * max(wv)) wfit <- NULL
-    }
     for (gi in unique(cell_cohort)) {
         g <- cohorts[gi]
         later_idx <- if (controls == "never-treated") never_idx else
@@ -440,29 +450,15 @@
         Yp    <- Ycov[pre, cols, drop = FALSE]
         Xp    <- lapply(seq_len(p), function(m) Xcov[pre, cols, m, drop = TRUE])
         Xp    <- lapply(Xp, function(x) matrix(x, length(pre), length(cols)))
-        Wp <- if (is.null(wfit)) NULL else wfit[pre, cols, drop = FALSE]
         for (k in which(cell_cohort == gi)) {
             tpos <- match(cell_tcol[k], pre)
-            if (is.null(Wp)) {
-                ry <- c(.dloo_twoway_resid(.dloo_fill_block(Yp, gmask, tpos)))
-                RX <- vapply(Xp, function(x)
-                    c(.dloo_twoway_resid(.dloo_fill_block(x, gmask, tpos))),
-                    numeric(length(ry)))
-                sw <- rep(1, length(ry))
-            } else {
-                Wk <- Wp
-                Wk[tpos, gmask] <- 0                  # the tested block is out
-                ry <- c(.dloo_wtwoway_resid(Yp, Wk))
-                RX <- vapply(Xp, function(x) c(.dloo_wtwoway_resid(x, Wk)),
-                             numeric(length(ry)))
-                sw <- sqrt(c(Wk))
-            }
+            ry <- c(.dloo_twoway_resid(.dloo_fill_block(Yp, gmask, tpos)))
+            RX <- vapply(Xp, function(x)
+                c(.dloo_twoway_resid(.dloo_fill_block(x, gmask, tpos))),
+                numeric(length(ry)))
             RX <- matrix(RX, ncol = p)
-            ry <- sw * ry
-            RX <- sw * RX
             ## drop covariates without within variation in this pool
-            raw_norm <- vapply(Xp, function(x) sqrt(sum((sw * c(x))^2)),
-                               numeric(1))
+            raw_norm <- vapply(Xp, function(x) sqrt(sum(x^2)), numeric(1))
             ok <- sqrt(colSums(RX^2)) > 1e-10 * pmax(raw_norm, 1)
             b  <- rep(0, p)
             if (any(ok)) {

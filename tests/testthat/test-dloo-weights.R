@@ -252,24 +252,97 @@ test_that("the tested cell enters its own placebo only as the observed outcome",
     expect_equal(cellval(d1) - cellval(dat), 1, tolerance = 1e-8)
 })
 
-test_that("covariates with weights that vary within units, under both dloo.beta settings", {
+test_that("covariates with weights that vary within units, dloo.beta = \"common\"", {
     dat <- make_wpanel("free", covariates = TRUE)
-    ## "common": the fit's own beta; the unit-level definition on Y - X beta
+    ## the fit's own beta; the unit-level definition on Y - X beta
     fit <- fit_w(dat, Y ~ D + X1 + X2, W = "w")
     b <- c(fit$beta)
     dat$Yadj <- dat$Y - dat$X1 * b[1] - dat$X2 * b[2]
     same(fit, bf_unit(dat, dat$w, dat$w, yvar = "Yadj")$agg, tol = 1e-7)
-    ## "cohort": beta_(g,t) by weighted two-way FE on the cell's pool, then the
-    ## same unit-level definition on Y - X beta_(g,t)
+})
+
+test_that("dloo.beta = \"cohort\" stops with unequal fit weights and runs otherwise", {
+    dat <- make_wpanel("unit", covariates = TRUE)
+    f <- Y ~ D + X1 + X2
+    expect_error(fit_w(dat, f, W = "w", dloo.beta = "cohort"),
+                 "does not support fit weights")
+    expect_error(fit_w(dat, f, W.est = "w", dloo.beta = "cohort"),
+                 "does not support fit weights")
+    ## aggregation weights alone: beta_(g,t) unweighted, as the fit
     dat$g <- first_treat(dat)
     zfun <- function(g, t) {
         pool <- dat[dat$time < g & dat$g >= g & !(dat$g == g & dat$time == t), ]
         bb <- stats::coef(stats::lm(Y ~ X1 + X2 + factor(id) + factor(time),
-                                    data = pool, weights = pool$w))[c("X1", "X2")]
+                                    data = pool))[c("X1", "X2")]
         dat$Y - dat$X1 * bb[1] - dat$X2 * bb[2]
     }
-    same(fit_w(dat, Y ~ D + X1 + X2, W = "w", dloo.beta = "cohort"),
-         bf_unit(dat, dat$w, dat$w, zfun = zfun)$agg, tol = 1e-7)
+    one <- rep(1, nrow(dat))
+    same(fit_w(dat, f, W.agg = "w", dloo.beta = "cohort"),
+         bf_unit(dat, one, dat$w, zfun = zfun)$agg, tol = 1e-7)
+    ## equal weights are the unweighted fit
+    dat$w3 <- 3
+    expect_equal(pre_att(fit_w(dat, f, W = "w3", dloo.beta = "cohort")),
+                 pre_att(fit_w(dat, f, dloo.beta = "cohort")), tolerance = 1e-8)
+    ## no covariates: no per-cell coefficients, so no stop
+    expect_no_error(fit_w(dat, W = "w", dloo.beta = "cohort"))
+})
+
+test_that("a message says when the fit weights do not split into unit x period", {
+    msgs <- function(...) {
+        m <- character()
+        withCallingHandlers(
+            suppressWarnings(fect(Y ~ D, index = c("id", "time"), method = "fe",
+                                  force = "two-way", se = TRUE, nboots = 10,
+                                  parallel = FALSE, seed = 1, dloo = TRUE, ...)),
+            message = function(c) {
+                m <<- c(m, conditionMessage(c)); invokeRestart("muffleMessage")
+            })
+        sum(grepl("do not split into a unit weight", m))
+    }
+    for (wt in c("unit", "factor", "const")) {
+        dat <- make_wpanel(wt)
+        expect_identical(msgs(data = dat, W = "w"), 0L)
+    }
+    for (wt in c("gfactor", "free")) {
+        dat <- make_wpanel(wt)
+        expect_identical(msgs(data = dat, W = "w"), 1L)       # once, not per replicate
+        expect_identical(msgs(data = dat, W.est = "w"), 1L)
+        ## aggregation weights never break the re-fit equality
+        expect_identical(msgs(data = dat, W.agg = "w"), 0L)
+    }
+})
+
+test_that("aggregation weights of any form keep the re-fit equality", {
+    dat <- make_wpanel("free")
+    dat$g <- first_treat(dat)
+    refit_agg <- function(dat) {
+        allg <- sort(unique(dat$g)); gs <- allg[is.finite(allg)]; cell <- list()
+        for (g in gs) for (t in seq_len(g - 1)) {
+            if (g - 1 < 2) next
+            pool <- dat[dat$time < g & dat$g >= g & !(dat$g == g & dat$time == t), ]
+            m    <- stats::lm(Y ~ factor(id) + factor(time), data = pool)
+            tgt  <- dat[dat$g == g & dat$time == t, ]
+            r    <- tgt$Y - stats::predict(m, newdata = tgt)
+            cell[[length(cell) + 1]] <- data.frame(
+                event.time = t - g + 1, val = sum(tgt$w * r) / sum(tgt$w),
+                wagg = sum(tgt$w))
+        }
+        cell <- do.call(rbind, cell)
+        sapply(split(cell, cell$event.time),
+               function(d) sum(d$wagg * d$val) / sum(d$wagg))
+    }
+    same(fit_w(dat, W.agg = "w"), refit_agg(dat))
+})
+
+test_that(".dloo_weights_factor detects unit x period weights", {
+    ctrl <- matrix(TRUE, 5, 4); ctrl[4:5, 1] <- FALSE; ctrl[5, 2] <- FALSE
+    a <- c(1, 2, 0.5, 3); b <- c(1, 1.5, 0.7, 2, 1.1)
+    W <- outer(b, a)
+    expect_true(.dloo_weights_factor(W, ctrl))
+    W2 <- W; W2[2, 3] <- W2[2, 3] * 1.1
+    expect_false(.dloo_weights_factor(W2, ctrl))
+    W3 <- W; W3[5, 1] <- 99                    # off the control cells: ignored
+    expect_true(.dloo_weights_factor(W3, ctrl))
 })
 
 test_that("W.est alone weights the comparisons; W.agg alone the tested cohort and aggregation", {
@@ -301,10 +374,12 @@ test_that("with unit or factored weights, dloo equals the literal weighted re-fi
     }
 })
 
-test_that("with covariates and factored weights, dloo.beta = \"cohort\" equals the weighted re-fit with X", {
+test_that("with covariates and factored weights, dloo (common beta) equals the re-fit on Y - X beta-hat", {
     dat <- make_wpanel("factor", covariates = TRUE)
-    same(fit_w(dat, Y ~ D + X1 + X2, W = "w", dloo.beta = "cohort"),
-         bf_refit(dat, c("X1", "X2")), tol = 1e-7)
+    fit <- fit_w(dat, Y ~ D + X1 + X2, W = "w")
+    b <- c(fit$beta)
+    dat$Y <- dat$Y - dat$X1 * b[1] - dat$X2 * b[2]
+    same(fit, bf_refit(dat), tol = 1e-7)
 })
 
 test_that("factored weights: dloo is the paper's closed form in the in-sample placebos", {
