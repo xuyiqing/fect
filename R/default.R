@@ -3166,7 +3166,7 @@ fect.default <- function(
             dloo.ctrl <- I == 1 & dloo.D == 0
             if (identical(dloo.beta, "cohort") && p > 0 &&
                 !.dloo_equal_weights(W, dloo.ctrl)) {
-                stop("\"dloo.beta = \\\"cohort\\\"\" does not support fit ",
+                stop("dloo.beta = \"cohort\" does not support fit ",
                      "weights that differ across observations. Use the ",
                      "default dloo.beta = \"common\", which uses the fit's ",
                      "weighted coefficients.", call. = FALSE)
