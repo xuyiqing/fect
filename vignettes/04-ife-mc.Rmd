@@ -333,7 +333,7 @@ plot(out.mc.loo, type = "equiv", ylim = c(-4,4), loo = TRUE,
      main = "Testing Pre-Trend (MC)")
 ```
 
-In the IFEct panel, the $F$ test does not reject the null of no pre-trend (p = 0.82), and the TOST rejects the null that some pre-treatment average lies outside the equivalence range (p < 0.001). In the MC panel, the $F$ test rejects (p < 0.001): the LOO estimates are small but drift upward in the last few periods before the treatment starts. The TOST also rejects non-equivalence (p < 0.001), so all of the MC pre-treatment averages stay inside the equivalence range. IFEct is the more suitable model for these data.
+In the IFEct panel, the $F$ test does not reject the null of no pre-trend (p = 0.64), and the TOST rejects the null that some pre-treatment average lies outside the equivalence range (p < 0.001). In the MC panel, the $F$ test rejects (p < 0.001): the LOO estimates are small but drift upward in the last few periods before the treatment starts. The TOST also rejects non-equivalence (p < 0.001), so all of the MC pre-treatment averages stay inside the equivalence range. IFEct is the more suitable model for these data.
 
 ### Carryover effects
 

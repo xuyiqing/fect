@@ -586,7 +586,7 @@ knitr::include_graphics("fig/fig_fect.png")
 ```
 
 For a fair comparison, we implement this estimator—the fixed effects counterfactual (**fect**) estimator—based on a TWFE model.
-The estimated ATT is 1.506, with a standard error of 0.197.
+The estimated ATT is 1.506, with a standard error of 0.204.
 
 ```{r hh_fect, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 4.5, cache=TRUE}
 out.fect <- fect(nat_rate_ord~indirect, data = df, 
@@ -811,7 +811,7 @@ PM.results.placebo <- PanelMatch(lag=4,
 
 ```
 
-The ATT estimate is 0.124, with a standard error of 0.023.
+The ATT estimate is 0.124, with a standard error of 0.022.
 
 ```{r gb_pm1, message = FALSE, warning = FALSE, fig.width = 6, fig.height = 4.5, cache=TRUE}
 PE.results.pool <- PanelEstimate(PM.results, panel.data = df.pm, pooled = TRUE)

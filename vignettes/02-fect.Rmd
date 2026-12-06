@@ -287,7 +287,7 @@ plot(out.fect.dloo, dloo = TRUE, type = "gap",
      main = "Estimated ATT (FEct) -- Double LOO")
 ```
 
-The equivalence plot and the joint pre-trend tests of [Chapter @sec-ife-mc] work on these placebos in the same way. Here the $F$ test does not reject the null of no pre-trend (p = 0.98). The equivalence test does not reject non-equivalence either (p = 0.40): the four earliest periods rest on the last cohort alone (40 units, see the count bars), and their intervals are too wide for the default equivalence range. Both readings are consistent with the data-generating process, which has no violation.
+The equivalence plot and the joint pre-trend tests of [Chapter @sec-ife-mc] work on these placebos in the same way. Here the $F$ test does not reject the null of no pre-trend (p = 0.89). The equivalence test does not reject non-equivalence either (p = 0.41): the four earliest periods rest on the last cohort alone (40 units, see the count bars), and their intervals are too wide for the default equivalence range. Both readings are consistent with the data-generating process, which has no violation.
 
 ```{r plot-equiv-dloo, fig.width = 6, fig.height = 4.5}
 plot(out.fect.dloo, dloo = TRUE, type = "equiv", ylim = c(-2, 2),
