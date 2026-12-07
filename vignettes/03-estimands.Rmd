@@ -36,7 +36,7 @@ df$Y <- exp(2.0 + 0.05 * df$time + 0.3 * df$D + rnorm(nrow(df), sd = 0.1))
 
 fit <- fect(Y ~ D, data = df, index = c("id", "time"),
             method = "fe", force = "two-way",
-            se = TRUE, nboots = 1000, parallel = FALSE,
+            se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
             keep.sims = TRUE)
 ```
 
@@ -136,7 +136,7 @@ Starting in v2.4.2, `estimand()` takes a `test = c("none", "placebo", "carryover
 ## APTT / log-ATT at the placebo cells.
 fit_placebo <- fect(Y ~ D, data = df, index = c("id", "time"),
                     method = "fe", force = "two-way",
-                    se = TRUE, nboots = 200, parallel = FALSE,
+                    se = TRUE, seed = 1234, nboots = 200, parallel = FALSE,
                     keep.sims = TRUE,
                     placeboTest = TRUE, placebo.period = c(-2, 0))
 ```
@@ -194,7 +194,7 @@ panelView::panelview(Y ~ D, data = df_rev, index = c("id", "time"),
 ```{r fit-carryover, eval = TRUE, message = FALSE, results = 'hide'}
 fit_carry <- fect(Y ~ D, data = df_rev, index = c("id", "time"),
                   method = "fe", force = "two-way",
-                  se = TRUE, nboots = 1000, parallel = FALSE,
+                  se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
                   keep.sims = TRUE,
                   carryoverTest = TRUE, carryover.period = c(1, 2))
 ```
@@ -358,4 +358,4 @@ The legacy functions `effect()` and `att.cumu()` still work, but now emit a one-
 | `effect(fit, cumu = FALSE)` | `estimand(fit, "att", "event.time")` |
 | `att.cumu(fit, period = c(L, R))` | `estimand(fit, "att.cumu", "overall", window = c(L, R))` |
 
-For the cumulative ATT the replacements give the same numbers to all decimals: `estimand(fit, "att.cumu", "event.time")` returns what `effect(fit, cumu = TRUE)` returns, and the overall form returns the last row of `att.cumu()`. For `effect(fit, cumu = FALSE)`, the point estimates and standard errors equal those of `estimand(fit, "att", "event.time")`. For bootstrap fits the intervals differ: `effect()` takes the 2.5% and 97.5% quantiles of the bootstrap replicates, while `estimand()` returns the normal intervals of `fit$est.att`. In the example above they differ by up to 0.57; at event time 1 they are [4.01, 5.26] and [3.99, 5.23]. For parametric and jackknife fits both give the normal intervals (with the fit's default `ci.method = "normal"`), so they agree. The other difference is that `estimand()` returns a data frame instead of the legacy matrix.
+For the cumulative ATT the replacements give the same numbers to all decimals: `estimand(fit, "att.cumu", "event.time")` returns what `effect(fit, cumu = TRUE)` returns, and the overall form returns the last row of `att.cumu()`. For `effect(fit, cumu = FALSE)`, the point estimates and standard errors equal those of `estimand(fit, "att", "event.time")`. For bootstrap fits the intervals differ: `effect()` takes the 2.5% and 97.5% quantiles of the bootstrap replicates, while `estimand()` returns the normal intervals of `fit$est.att`. In the example above they differ by up to 0.50; at event time 1 they are [4.04, 5.24] and [4.01, 5.21]. For parametric and jackknife fits both give the normal intervals (with the fit's default `ci.method = "normal"`), so they agree. The other difference is that `estimand()` returns a data frame instead of the legacy matrix.

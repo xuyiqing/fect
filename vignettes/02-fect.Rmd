@@ -109,7 +109,7 @@ When `parallel = TRUE`, CV parallelism auto-engages only on panels above a metho
 
 ```{r simdata_fect, eval=TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
-  method = "fe", force = "two-way", se = TRUE,
+  method = "fe", force = "two-way", se = TRUE, seed = 1234,
   parallel = TRUE, cores = 16, nboots = 1000)
 ```
 
@@ -165,7 +165,7 @@ We provide a placebo test for a settled model by setting `placeboTest = TRUE`. W
 ```{r fect_placebo_fit, eval=TRUE, cache=TRUE, message=FALSE, results='hide'}
 out.fect.placebo <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   force = "two-way", method = "fe",
-  se = TRUE, nboots = 1000, parallel = TRUE, cores = 16,
+  se = TRUE, seed = 1234, nboots = 1000, parallel = TRUE, cores = 16,
   placeboTest = TRUE, placebo.period = c(-2, 0))
 ```
 
@@ -190,7 +190,7 @@ To perform the carryover test, we set `carryoverTest = TRUE` and specify the ran
 ```{r fect_carryover, eval=TRUE, cache=TRUE, message=FALSE, results='hide'}
 out.fect.carry <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   force = "two-way", method = "fe",
-  se = TRUE, nboots = 1000, parallel = TRUE, cores = 16,
+  se = TRUE, seed = 1234, nboots = 1000, parallel = TRUE, cores = 16,
   carryoverTest = TRUE, carryover.period = c(1, 3))
 ```
 
@@ -234,7 +234,7 @@ We can implement the leave-one-out pre-trend test by setting `loo = TRUE`.
 
 ```{r fect_loo, eval=TRUE, cache = TRUE, message = FALSE}
 out.fect.loo <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
-  method = "fe", force = "two-way", se = TRUE, loo = TRUE,
+  method = "fe", force = "two-way", se = TRUE, seed = 1234, loo = TRUE,
   parallel = TRUE, cores = 16, nboots = 1000)
 ```
 
@@ -276,7 +276,7 @@ The call mirrors the leave-one-out fit above, with `dloo = TRUE` in place of `lo
 
 ```{r fect_dloo, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.fect.dloo <- fect(Y ~ D, data = sim_stag, index = c("id", "time"),
-  method = "fe", force = "two-way", se = TRUE, nboots = 200,
+  method = "fe", force = "two-way", se = TRUE, seed = 1234, nboots = 200,
   parallel = TRUE, cores = 16, dloo = TRUE)
 ```
 
@@ -287,7 +287,7 @@ plot(out.fect.dloo, dloo = TRUE, type = "gap",
      main = "Estimated ATT (FEct) -- Double LOO")
 ```
 
-The equivalence plot and the joint pre-trend tests of [Chapter @sec-ife-mc] work on these placebos in the same way. Here the $F$ test does not reject the null of no pre-trend (p = 0.98). The equivalence test does not reject non-equivalence either (p = 0.40): the four earliest periods rest on the last cohort alone (40 units, see the count bars), and their intervals are too wide for the default equivalence range. Both readings are consistent with the data-generating process, which has no violation.
+The equivalence plot and the joint pre-trend tests of [Chapter @sec-ife-mc] work on these placebos in the same way. Here the $F$ test does not reject the null of no pre-trend (p = 0.89). The equivalence test does not reject non-equivalence either (p = 0.41): the four earliest periods rest on the last cohort alone (40 units, see the count bars), and their intervals are too wide for the default equivalence range. Both readings are consistent with the data-generating process, which has no violation.
 
 ```{r plot-equiv-dloo, fig.width = 6, fig.height = 4.5}
 plot(out.fect.dloo, dloo = TRUE, type = "equiv", ylim = c(-2, 2),
@@ -298,7 +298,7 @@ The difference between two double leave-one-out placebos overstates the period-t
 
 ```{r fect_dloo_adjust, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.fect.dloo.adj <- fect(Y ~ D, data = sim_stag, index = c("id", "time"),
-  method = "fe", force = "two-way", se = TRUE, nboots = 200,
+  method = "fe", force = "two-way", se = TRUE, seed = 1234, nboots = 200,
   parallel = TRUE, cores = 16, dloo = TRUE, dloo.adjust = TRUE)
 ```
 
@@ -326,7 +326,7 @@ Cumulative treatment effects through each event time, and over a specified windo
 ```{r simdata_bal, eval=TRUE, cache = TRUE}
 out.bal <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   balance.period = c(-3, 4), force = "two-way", method = "ife",
-  CV = FALSE, r = 2, se = TRUE, nboots = 1000, parallel = TRUE, cores = 16)
+  CV = FALSE, r = 2, se = TRUE, seed = 1234, nboots = 1000, parallel = TRUE, cores = 16)
 ```
 
 We can then visualize the dynamic treatment effects using the inbuilt function `plot`. By default, it displays the dynamic treatment effects of the "balanced" sample.
@@ -372,7 +372,7 @@ By setting the option `group = "Cohort"`, **fect** estimates the ATT for each sp
 ```{r simdata_fe_cohort, eval = TRUE, cache = TRUE, message = FALSE, results='hide'}
 out.fe.g <- fect(Y ~ D + X1 + X2, data = sim_base.cohort, index = c("id","time"),
           force = "two-way", method = "fe",
-          se = TRUE, nboots = 1000, parallel = TRUE, cores = 16, group = 'Cohort')
+          se = TRUE, seed = 1234, nboots = 1000, parallel = TRUE, cores = 16, group = 'Cohort')
 ```
 
 Then one can draw the gap plot for each sub-group. Here we present the gap plot for Cohort 22.
@@ -390,7 +390,7 @@ Passing a weight column via `W` produces a weighted ATT. When `W` is supplied, e
 sim_base$Weight <- abs(rnorm(n = dim(sim_base)[1]))
 out.w <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   force = "two-way", method = "ife", W = 'Weight',
-  CV = FALSE, r = 2, se = TRUE, nboots = 1000, parallel = TRUE, cores = 16)
+  CV = FALSE, r = 2, se = TRUE, seed = 1234, nboots = 1000, parallel = TRUE, cores = 16)
 ```
 
 ```{r plot-weighted-att, fig.width = 6, fig.height = 4.5}
@@ -432,7 +432,7 @@ fit_gfe <- fect(Y ~ D, data = df_county,
                 index    = c("id", "time"),
                 group.fe = "state",
                 force    = "time",     # no county FE
-                se = TRUE, nboots = 200, parallel = FALSE)
+                se = TRUE, seed = 1234, nboots = 200, parallel = FALSE)
 ```
 
 ```{r fect-group-fe-print, eval = TRUE}
@@ -461,7 +461,7 @@ A common workaround is to pre-aggregate to the (group, time) level:
 df_state <- aggregate(cbind(Y, D) ~ state + time, data = df_county, FUN = mean)
 fit_agg <- fect(Y ~ D, data = df_state, index = c("state", "time"),
                 force = "two-way",
-                se = TRUE, nboots = 200, parallel = FALSE)
+                se = TRUE, seed = 1234, nboots = 200, parallel = FALSE)
 ```
 
 ```{r fect-group-fe-aggregate-print, eval = TRUE}
