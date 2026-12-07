@@ -250,17 +250,33 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ====================================================================
     ## Solver dispatch wrapper
     ## ====================================================================
-    ## Dispatches to inter_fe (balanced) / inter_fe_ub (unbalanced) for IFE,
-    ## or complex_fe_ub for CFE. Eliminates balanced/unbalanced branching
-    ## at each call site.
+    ## Dispatches to inter_fe (balanced, no fit weights) / inter_fe_ub
+    ## (unbalanced, or weighted) for IFE, or complex_fe_ub for CFE.
+    ## Eliminates balanced/unbalanced branching at each call site.
+
+    ## TRUE when fit weights are present and differ across the observed
+    ## cells. inter_fe() has no weight argument, so such a fit has to go
+    ## through inter_fe_ub() even when no control cell is missing. Before
+    ## 2.5.2 it went to inter_fe() and the weights were dropped without a
+    ## message (#207). Equal weights give the unweighted fit, so they keep
+    ## the inter_fe() shortcut. interFE() dispatches the same way.
+    .w_varies <- function(W_in, I_obs) {
+        if (length(W_in) <= 1) return(FALSE) ## 1 x 1 placeholder: no fit weights
+        w <- W_in[I_obs == 1]
+        length(w) > 1 && max(w) > min(w)
+    }
+
     .estimate_co <- function(Y, Y0, X, I_obs, W_in, beta0_in, r, force,
                              tol, max.iteration, use_cfe = FALSE,
                              center = TRUE, fit_init = NULL) {
+        ## an IFE fit on a balanced panel still iterates (EM) when weighted
+        ife_weighted <- !use_cfe && .w_varies(W_in, I_obs)
         ## Center Y to improve convergence conditioning:
         ## removes grand mean from fit so tol applies to variation, not level.
         mu_init <- 0
-        if (center && 0 %in% I_obs) {
-            ## Only center for unbalanced panels (where EM iterates)
+        if (center && (0 %in% I_obs || ife_weighted)) {
+            ## Only center where the EM iterates: unbalanced panels, and
+            ## weighted IFE fits on balanced ones
             mu_init <- sum(Y * I_obs) / sum(I_obs)
             Y  <- Y - mu_init * I_obs   ## observed positions centered, zeros stay
             Y0 <- Y0 - mu_init          ## initial fit centered
@@ -276,7 +292,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 Zgamma.id, kappaQ.id,
                 I_obs, W_in, beta0_in, r, force = force, tol, max.iteration,
                 fit_init = fit_init)
-        } else if (!0 %in% I_obs) {
+        } else if (!0 %in% I_obs && !ife_weighted) {
             ## Balanced inter_fe does not yet expose fit_init (would require
             ## a separate C++ extension). Cold-start here is the safe default.
             out <- inter_fe(Y, X, r, force = force, beta0_in = beta0_in, tol, max.iteration)
@@ -300,8 +316,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ====================================================================
 
     beta0 <- matrix(0, p, 1)
-    # initial fit using Y.co
-    if (0 %in% I.co) {
+    # initial fit using Y.co: the starting value of inter_fe_ub(), needed
+    # when a control cell is missing or the fit is weighted (#207)
+    if (0 %in% I.co || .w_varies(W.use, I.co)) {
         data.ini <- matrix(NA, Nco * TT, (p + 3))
         data.ini[, 1] <- c(Y.co)
         data.ini[, 2] <- rep(1:Nco, each = TT)
