@@ -239,7 +239,7 @@ bootstrap always resamples units regardless of \code{cl}), and
 \item{dloo}{a logical flag for the double (cohort-wise) leave-one-out pre-trend
 placebos. When \code{TRUE}, \code{fect} estimates these directly from the in-sample fit -- without re-fitting
 the imputation model. With covariates, the placebos use the fit's own covariate coefficients by default (see
-\code{dloo.beta}). Requires
+\code{dloo.beta}). With weights (\code{W}, \code{W.est}, \code{W.agg}), each placebo is the weighted average of its two-by-two differences-in-differences, each comparing the same units at the same weights in both periods: the fit weights weight the later-adopting and never-treated units, the aggregation weights weight the tested cohort and the average over cohorts. With unit weights, or a unit weight times a period weight, this is the cohort-level weighted formula of Li and Strezhnev, and it equals re-fitting the weighted model with the tested cell left out. When the fit weights do not split that way, the placebos no longer equal that re-fit, and \code{fect} says so in a message. Requires
 \code{time.component.from = "notyettreated"} (the default); with \code{"nevertreated"}, \code{fect} stops.}
 \item{dloo.adjust}{a logical flag, used only with \code{dloo = TRUE}. When
 \code{TRUE}, the pre-trend estimates use the pre-treatment-average baseline of
@@ -252,7 +252,7 @@ jackknife replicate uses its own refitted coefficients. \code{"cohort"} re-estim
 cohort and tested period on that cohort's comparison sample (its other pre-treatment periods, and the units that
 adopt later or never, before the cohort adopts). This lets the coefficients differ by cohort and period in the
 placebos only, not in the model that produces the effects, so when that model is wrong the \code{"cohort"}
-placebos can miss it. \code{"cohort"} was the only behavior from version 2.4.6 to 2.5.1.}
+placebos can miss it. \code{"cohort"} was the only behavior from version 2.4.6 to 2.5.1. With covariates, \code{"cohort"} stops when the fit weights (\code{W} or \code{W.est}) differ across observations.}
 \item{permute}{a logical flag indicating whether to run a permutation test.}
 \item{m}{an integer specifying the block length for permutation tests. Default \code{2}.}
 \item{normalize}{a logical flag indicating whether to divide the outcome and covariates by the standard deviation of the outcome during estimation. Default \code{FALSE}. Every slot of the fit is reported on the outcome's scale, so the option changes only the speed of estimation, and a given \code{lambda} (\code{method = "mc"}) is on the outcome's scale too. Before version 2.4.7, \code{Y.dat}, \code{est.cm}, the stored covariates, \code{data.long}, \code{sigma2.fect} (and so the default equivalence threshold), \code{est$VNT}, the gsynth \code{IC}, the cross-validation tables and the mc \code{lambda} slots were on the normalized scale or put back with the wrong power of sd(Y).}

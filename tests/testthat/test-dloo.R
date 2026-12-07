@@ -200,7 +200,7 @@ test_that("dloo inference is the overlay applied inside fect's own bootstrap", {
                    I.dat = fit$I.boot[, , b], rawtime = fit$rawtime,
                    group = fit$group, G = NULL)
     prep <- .dloo_prepare(pseudo, "not-yet-treated")
-    ev   <- .dloo_eval(prep, rep(1, prep$N), FALSE)
+    ev   <- .dloo_eval(prep, FALSE)
     pre.term <- sort(fit$time[fit$time <= 0])
     manual   <- ev$att[match(pre.term, ev$event.time)]
     expect_equal(unname(manual), unname(fit$pre.att.boot[, b]), tolerance = 1e-10)
