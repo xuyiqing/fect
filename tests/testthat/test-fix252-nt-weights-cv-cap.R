@@ -1,5 +1,5 @@
 ## fect 2.5.2: two fixes on the never-treated paths (issues #207 and #208,
-## both reported by Jay.S).
+## both reported by Jiye Shin).
 ##
 ## #207. When no never-treated unit had a missing cell, method = "gsynth" and
 ##       method = "ife" with time.component.from = "nevertreated" sent the
