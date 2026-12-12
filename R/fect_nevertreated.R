@@ -238,7 +238,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## missing observation; such fits take the paths that read each unit's own
     ## periods (time.pre). Before 2.5.2 only missing observations did, so held-out
     ## periods went back into the loadings and outcomes met the wrong periods' factors.
-    pre.rows <- (!0 %in% I.tr) && all(vapply(seq_len(Ntr), function(i)
+    pre.block <- (!0 %in% I.tr) && all(vapply(seq_len(Ntr), function(i)
         all(which(pre[, i]) == seq_len(T0[i])), logical(1)))
 
     ## ---- count.T.cv construction ---- ##
@@ -798,12 +798,12 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 resid_all <- c()
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
-                    if (max(T0) == T0.min & pre.rows) {
+                    if (max(T0) == T0.min & pre.block) {
                         U.lv <- as.matrix(U.tr[setdiff(c(1:T0.min), lv), ]) ## setdiff : x
                     } else {
                         U.tr.pre.v <- as.vector(U.tr)[which(pre.v == 1)] ## pre-treatment residual in a vector
                         U.tr.pre <- split(U.tr.pre.v, id.tr.pre.v) ##  a list of pretreatment residuals
-                        if (pre.rows) {
+                        if (pre.block) {
                             U.lv <- lapply(U.tr.pre, function(vec) {
                                 return(vec[-lv])
                             }) ## a list
@@ -819,7 +819,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
                     if (r == 0) {
                         if (force %in% c(1, 3)) { ## take out unit fixed effect
-                            if (max(T0) == T0.min & pre.rows) {
+                            if (max(T0) == T0.min & pre.block) {
                                 alpha.tr.lv <- colMeans(U.lv)
                                 U.tr <- U.tr - matrix(alpha.tr.lv, TT, Ntr, byrow = TRUE)
                             } else {
@@ -830,7 +830,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- U.tr[which(time == lv), ] ## that period
                     } else {
                         F.lv <- as.matrix(F.hat[which(time != lv), ])
-                        if (max(T0) == T0.min & pre.rows) {
+                        if (max(T0) == T0.min & pre.block) {
                             F.lv.pre <- F.hat[setdiff(c(1:T0.min), lv), ]
                             lambda.lv <- try(
                                 solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% U.lv,
@@ -840,7 +840,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 break
                             }
                         } else {
-                            if (pre.rows) {
+                            if (pre.block) {
                                 lambda.lv <- try(as.matrix(sapply(U.lv, function(vec) {
                                     F.lv.pre <- as.matrix(F.lv[1:length(vec), ])
                                     l.lv.tr <- solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% vec
@@ -874,7 +874,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         lambda.lv <- t(lambda.lv) ## N*r
                         e <- U.tr[which(time == lv), ] - c(F.hat[which(time == lv), ] %*% t(lambda.lv))
                     }
-                    if (sameT0 == FALSE | !pre.rows) {
+                    if (sameT0 == FALSE | !pre.block) {
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
@@ -891,7 +891,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     if (!is.null(count.T.cv)) {
                         time_idx_loo <- c()
                         for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.rows) {
+                            if (sameT0 == FALSE | !pre.block) {
                                 n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
                             } else {
                                 n_resid_lv <- Ntr
@@ -911,7 +911,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     if (!is.null(W.tr)) {
                         obs_w_loo <- c()
                         for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.rows) {
+                            if (sameT0 == FALSE | !pre.block) {
                                 w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
                             } else {
                                 w_lv <- W.tr[lv, ]
@@ -1182,7 +1182,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         }
     }
 
-    if (max(T0) == T0.min & pre.rows) {
+    if (max(T0) == T0.min & pre.block) {
         U.tr.pre <- as.matrix(U.tr[1:T0.min, ])
         if (boot == FALSE) {
             U.tr.pre.r0 <- as.matrix(U.tr.r0[1:T0.min, ])
@@ -1202,7 +1202,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     # for r=0
     if (force %in% c(1, 3)) { ## take out unit fixed effect
-        if ((max(T0) == T0.min) & pre.rows) {
+        if ((max(T0) == T0.min) & pre.block) {
             if (boot == FALSE) {
                 alpha.tr.r0 <- as.matrix(colMeans(U.tr.pre.r0))
                 U.tr.r0 <- U.tr.r0 - matrix(alpha.tr.r0, TT, Ntr, byrow = TRUE)
@@ -1222,7 +1222,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     if (r.cv == 0) {
         if (force %in% c(1, 3)) { ## take out unit fixed effect
-            if ((max(T0) == T0.min) & pre.rows) {
+            if ((max(T0) == T0.min) & pre.block) {
                 alpha.tr <- as.matrix(colMeans(U.tr.pre))
                 U.tr <- U.tr - matrix(alpha.tr, TT, Ntr, byrow = TRUE)
             } else {
@@ -1257,11 +1257,11 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                               else .default_gamma_grid()
             gamma_use <- gamma.loading
             if (is.null(gamma_use)) {
-                balanced_pre <- max(T0) == T0.min & pre.rows
+                balanced_pre <- max(T0) == T0.min & pre.block
                 if (balanced_pre) {
                     cv_F_pre <- F.hat.raw[1:T0.min, , drop = FALSE]
                     cv_U_pre <- U.tr.pre
-                } else if (pre.rows) {
+                } else if (pre.block) {
                     ## Different T0 per unit; U.tr.pre is a list
                     cv_F_pre <- lapply(U.tr.pre, function(vec)
                         F.hat.raw[seq_along(vec), , drop = FALSE]
@@ -1286,7 +1286,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         }
 
         ## Lambda_tr (Ntr*r) or (Ntr*(r+1))
-        if (max(T0) == T0.min & pre.rows) {
+        if (max(T0) == T0.min & pre.block) {
             F.hat.pre <- F.hat[1:T0.min, ]
             if (!use_bounded) {
                 lambda.tr <- try(solve(t(F.hat.pre) %*% F.hat.pre) %*% t(F.hat.pre) %*% U.tr.pre,
@@ -1326,7 +1326,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 }
             }
         } else {
-            if (pre.rows) {
+            if (pre.block) {
                 if (!use_bounded) {
                     lambda.tr <- try(as.matrix(sapply(U.tr.pre, function(vec) {
                         F.hat.pre <- as.matrix(F.hat[1:length(vec), ])
@@ -1927,12 +1927,12 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 resid_all <- c()
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
-                    if (max(T0) == T0.min & pre.rows) {
+                    if (max(T0) == T0.min & pre.block) {
                         U.lv <- as.matrix(U.tr[setdiff(c(1:T0.min), lv), ])
                     } else {
                         U.tr.pre.v <- as.vector(U.tr)[which(pre.v == 1)]
                         U.tr.pre <- split(U.tr.pre.v, id.tr.pre.v)
-                        if (pre.rows) {
+                        if (pre.block) {
                             U.lv <- lapply(U.tr.pre, function(vec) {
                                 return(vec[-lv])
                             })
@@ -1947,7 +1947,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
                     if (r == 0) {
                         if (force %in% c(1, 3)) {
-                            if (max(T0) == T0.min & pre.rows) {
+                            if (max(T0) == T0.min & pre.block) {
                                 alpha.tr.lv <- colMeans(U.lv)
                                 U.tr <- U.tr - matrix(alpha.tr.lv, TT, Ntr, byrow = TRUE)
                             } else {
@@ -1958,7 +1958,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- U.tr[which(time == lv), ]
                     } else {
                         F.lv <- as.matrix(F.hat[which(time != lv), ])
-                        if (max(T0) == T0.min & pre.rows) {
+                        if (max(T0) == T0.min & pre.block) {
                             F.lv.pre <- F.hat[setdiff(c(1:T0.min), lv), ]
                             lambda.lv <- try(
                                 solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% U.lv,
@@ -1968,7 +1968,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 break
                             }
                         } else {
-                            if (pre.rows) {
+                            if (pre.block) {
                                 lambda.lv <- try(as.matrix(sapply(U.lv, function(vec) {
                                     F.lv.pre <- as.matrix(F.lv[1:length(vec), ])
                                     l.lv.tr <- solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% vec
@@ -2003,7 +2003,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         lambda.lv <- t(lambda.lv)
                         e <- U.tr[which(time == lv), ] - c(F.hat[which(time == lv), ] %*% t(lambda.lv))
                     }
-                    if (sameT0 == FALSE | !pre.rows) {
+                    if (sameT0 == FALSE | !pre.block) {
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
@@ -2020,7 +2020,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     if (!is.null(count.T.cv)) {
                         time_idx_loo <- c()
                         for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.rows) {
+                            if (sameT0 == FALSE | !pre.block) {
                                 n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
                             } else {
                                 n_resid_lv <- Ntr
@@ -2040,7 +2040,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     if (!is.null(W.tr)) {
                         obs_w_loo <- c()
                         for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.rows) {
+                            if (sameT0 == FALSE | !pre.block) {
                                 w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
                             } else {
                                 w_lv <- W.tr[lv, ]
@@ -2390,7 +2390,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## --- Helper: compute alpha (Ntr x 1) from current residuals ---
     .estimate_alpha <- function(U.cur) {
         if (!force %in% c(1, 3)) return(matrix(0, Ntr, 1))
-        if (max(T0) == T0.min & pre.rows) {
+        if (max(T0) == T0.min & pre.block) {
             return(as.matrix(colMeans(U.cur[1:T0.min, , drop = FALSE])))
         } else {
             U.pre.v <- as.vector(U.cur)[which(pre.v == 1)]
@@ -2426,7 +2426,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Returns list(fit = TT x Ntr, lambda = Ntr x ncol(F.hat.aug))
     .estimate_lambda_fit <- function(U.cur, F.hat.aug) {
         ncol_f <- ncol(F.hat.aug)
-        if (max(T0) == T0.min & pre.rows) {
+        if (max(T0) == T0.min & pre.block) {
             F.pre <- F.hat.aug[1:T0.min, , drop = FALSE]
             U.pre <- as.matrix(U.cur[1:T0.min, ])
             lam <- try(solve(t(F.pre) %*% F.pre) %*% t(F.pre) %*% U.pre,
@@ -2435,7 +2435,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 return(list(fit = matrix(0, TT, Ntr),
                             lambda = matrix(0, Ntr, ncol_f), ok = FALSE))
             }
-        } else if (pre.rows) {
+        } else if (pre.block) {
             lam <- try(as.matrix(sapply(seq_len(Ntr), function(j) {
                 pre_t <- which(pre[, j])
                 F.pre <- as.matrix(F.hat.aug[pre_t, , drop = FALSE])
@@ -2618,7 +2618,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## r=0 path (for equivalence test baseline — uses FE-only model)
     if (force %in% c(1, 3)) {
         if (boot == FALSE) {
-            if ((max(T0) == T0.min) & pre.rows) {
+            if ((max(T0) == T0.min) & pre.block) {
                 alpha.tr.r0 <- as.matrix(colMeans(as.matrix(U.tr.r0[1:T0.min, ])))
             } else {
                 U.tr.pre.v.r0 <- as.vector(U.tr.r0)[which(pre.v == 1)]
