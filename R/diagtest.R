@@ -81,7 +81,7 @@ diagtest <- function(
 
         D <- as.matrix(x$pre.est.att[pre.pos, 1])
         coef_mat <- res_boot
-        S <- cov(t(coef_mat)) ## * N_bar
+        S <- .diag_rep_cov(coef_mat, x$vartype)
         psi <- try(as.numeric(t(D) %*% solve(S) %*% D), silent = TRUE)
         
         if ("try-error" %in% class(psi)) {
@@ -167,7 +167,7 @@ diagtest <- function(
         D <- as.matrix(x$est.att[pre.pos, 1])
         coef_mat <- res_boot
 
-        S <- cov(t(coef_mat)) ## * N_bar
+        S <- .diag_rep_cov(coef_mat, x$vartype)
 
         psi <- try(as.numeric(t(D) %*% solve(S) %*% D), silent = TRUE)
         if ("try-error" %in% class(psi)) {
@@ -231,3 +231,20 @@ diagtest <- function(
 
     return(out)
 }
+
+## Covariance of the pre-treatment estimates from the replicates (rows =
+## periods, columns = replicates). Bootstrap draws: their covariance.
+## Jackknife: the replicates are leave-one-unit-out estimates, whose spread is
+## about 1/(n - 1) of the estimate's; the jackknife covariance multiplies
+## their covariance by (n - 1)^2 / n, as jackknifed() does for the S.E.
+## Before 2.5.2 the F tests of a jackknife fit used the bare covariance, so
+## F was about n times too large.
+.diag_rep_cov <- function(rep, vartype) {
+    S <- stats::cov(t(rep))
+    if (identical(vartype, "jackknife")) {
+        n <- ncol(rep)
+        S <- S * (n - 1)^2 / n
+    }
+    S
+}
+
