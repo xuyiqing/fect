@@ -18,6 +18,8 @@
 
 **Fix: `loo = TRUE` with `method = "cfe"` refits the `cfe` model.** With the default `time.component.from`, the LOO refits left out the extra fixed effects and covariates. They now keep them.
 
+**Fix: `permute = TRUE` with `method = "cfe"` stops.** With the default `time.component.from`, and with `group.fe`, the permutation refits left out the extra fixed effects and covariates, so the p-value compared the `cfe` estimate with permutations of a plain FE or IFE model. The permutation test has no estimator for `cfe`, so these calls now stop, as they already did with `time.component.from = "nevertreated"`.
+
 **Fix: jackknife fits run with `loo = TRUE`, and their $F$ tests use the jackknife variance.** `loo = TRUE` with `vartype = "jackknife"` stopped with an error. It now runs. The $F$ tests of every jackknife fit (in-sample, `loo` and `dloo`) treated the leave-one-unit-out estimates as bootstrap draws. Those estimates vary much less than the estimate itself, so $F$ was about $N$ times too large and its p-value far too small. The tests now use the variance behind the jackknife standard errors. Estimates, standard errors, intervals and the TOST do not change.
 
 ## v2.5.1
