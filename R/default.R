@@ -3853,6 +3853,11 @@ fect.default <- function(
             pT.off <- T.off
             pG <- G
             pW <- W
+            pX.extra.FE <- X.extra.FE
+            pX.Z <- X.Z
+            pX.Q <- X.Q
+            pX.gamma <- X.gamma
+            pX.kappa <- X.kappa
             if (!is.null(cl)) {
                 p.cl <- cl
             } else {
@@ -3906,13 +3911,15 @@ fect.default <- function(
                     pY <- as.matrix(Y[, -rm.id.2.pos])
                     pD <- as.matrix(D[, -rm.id.2.pos])
                     pI <- as.matrix(I[, -rm.id.2.pos]) ## after removing
-                    pII <- as.matrix(II[, -rm.id.2.pos])
+                    ## from pII, not II: II still has the held-out cells
+                    pII <- as.matrix(pII[, -rm.id.2.pos])
                     pT.on <- as.matrix(T.on[, -rm.id.2.pos])
                     if (!is.null(T.on.carry)) {
                         pT.on.carry <- as.matrix(T.on.carry[, -rm.id.2.pos])
                     }
                     if (!is.null(cl)) {
-                        p.cl <- cl[-rm.id.2.pos]
+                        ## cl is a TT x N matrix; fect_boot() reads it by unit
+                        p.cl <- as.matrix(cl[, -rm.id.2.pos])
                     } else {
                         p.cl <- NULL
                     }
@@ -3928,6 +3935,15 @@ fect.default <- function(
                         ## group <- group[-rm.id.2.pos]
                         ## rawgroup <- rawgroup[-rm.id.2.pos]
                         pW <- as.matrix(W[, -rm.id.2.pos])
+                    }
+                    ## a never-treated cfe fit passes these to the refit;
+                    ## uncut, they gave the kept units other units' values
+                    if (identical(method, "cfe")) {
+                        pX.extra.FE <- X.extra.FE[, -rm.id.2.pos, , drop = FALSE]
+                        pX.Z <- X.Z[, -rm.id.2.pos, , drop = FALSE]
+                        pX.Q <- X.Q[, -rm.id.2.pos, , drop = FALSE]
+                        pX.gamma <- X.gamma[, -rm.id.2.pos, , drop = FALSE]
+                        pX.kappa <- X.kappa[, -rm.id.2.pos, , drop = FALSE]
                     }
                 }
 
@@ -3946,11 +3962,11 @@ fect.default <- function(
                     T.on.carry = pT.on.carry,
                     method = method,
                     degree = degree,
-                    X.extra.FE = X.extra.FE,
-                    X.Z = X.Z,
-                    X.Q = X.Q,
-                    X.gamma = X.gamma,
-                    X.kappa = X.kappa,
+                    X.extra.FE = pX.extra.FE,
+                    X.Z = pX.Z,
+                    X.Q = pX.Q,
+                    X.gamma = pX.gamma,
+                    X.kappa = pX.kappa,
                     Zgamma.id = Zgamma.id,
                     kappaQ.id = kappaQ.id,
                     knots = knots,
