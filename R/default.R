@@ -1619,6 +1619,15 @@ fect.default <- function(
         if (loo == TRUE) {
             stop("\"permute\" can't be used with \"loo\".")
         }
+        ## A cfe fit reports method "fe" or "ife" (R/cfe.R), which passed the
+        ## check after the fit. Before 2.5.2 the permutation refits then fitted
+        ## plain FE or IFE, without the extra fixed effects and covariates.
+        if (identical(method, "cfe")) {
+            stop("permute = TRUE is implemented for method = \"fe\", \"ife\" and ",
+                 "\"mc\", not \"cfe\" (also used when group.fe is set): the ",
+                 "permutation refits have no estimator for its extra fixed ",
+                 "effects and covariates.", call. = FALSE)
+        }
         if (!permu.dimension %in% c("time", "unit")) {
             stop("\"permu.dimension\" must be in c(\"unit\",\"time\") .")
         }
