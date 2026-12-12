@@ -3771,9 +3771,14 @@ fect.default <- function(
         pre.term <- all.pre.periods
         r.cv <- out$r.cv
         lambda.cv <- out$lambda.cv
-        method <- out$method
-        if (method == "fe") {
-            method <- "ife"
+        ## A cfe fit reports method "fe" or "ife" (R/cfe.R). Before 2.5.2 the
+        ## refits took that and dropped the fit's extra fixed effects and
+        ## covariates; they now refit the cfe model.
+        if (!identical(method, "cfe")) {
+            method <- out$method
+            if (method == "fe") {
+                method <- "ife"
+            }
         }
 
         message("\nOut-of-Sample Test...\n")
@@ -3788,7 +3793,15 @@ fect.default <- function(
 
         pre.est.att <- matrix(NA, length(pre.term), 6)
         pre.att.bound <- matrix(NA, length(pre.term), 2)
-        pre.att.boot <- matrix(NA, length(pre.term), nboots)
+        ## A jackknife refit gives one leave-one-out estimate per unit it
+        ## keeps, so its columns are units: column i always leaves out unit i
+        ## of this fit. In a period whose refit dropped unit i, leaving unit i
+        ## out changes nothing, so column i holds the refit's own estimate.
+        ## Before 2.5.2 the estimates went into nboots columns and the fit
+        ## stopped.
+        jack.loo <- identical(vartype, "jackknife")
+        n.rep.loo <- if (jack.loo) ncol(Y) else nboots
+        pre.att.boot <- matrix(NA, length(pre.term), n.rep.loo)
 
         rownames(pre.est.att) <- rownames(pre.att.bound) <- pre.term
         colnames(pre.est.att) <- c(
@@ -3815,7 +3828,7 @@ fect.default <- function(
                 )
                 pre.est.att.sub <- matrix(NA, length(pre.term.sub), 6)
                 pre.att.bound.sub <- matrix(NA, length(pre.term.sub), 2)
-                pre.att.boot.sub <- matrix(NA, length(pre.term.sub), nboots)
+                pre.att.boot.sub <- matrix(NA, length(pre.term.sub), n.rep.loo)
                 if (length(pre.term.sub) > 0) {
                     rownames(pre.att.boot.sub) <- rownames(
                         pre.est.att.sub
@@ -4021,7 +4034,12 @@ fect.default <- function(
                 p.pos <- which(as.numeric(rownames(p.est.att)) == kk)
                 pre.est.att[jj, ] <- p.est.att[p.pos, ]
                 pre.att.bound[jj, ] <- p.att.bound[p.pos, ]
-                pre.att.boot[jj, ] <- p.out$att.boot.original[p.pos, ]
+                rep.cols <- seq_len(n.rep.loo)
+                if (jack.loo && length(rm.id.2) > 0) {
+                    rep.cols <- setdiff(rep.cols, rm.id.2.pos)
+                    pre.att.boot[jj, rm.id.2.pos] <- p.est.att[p.pos, 1]
+                }
+                pre.att.boot[jj, rep.cols] <- p.out$att.boot.original[p.pos, ]
                 pre.period.name <- rownames(pre.est.att)[jj]
 
                 if (!is.null(group)) {
@@ -4044,11 +4062,16 @@ fect.default <- function(
                                 pre.est.att.group[[group.name]][
                                     pre.period.name,
                                 ] <- p.est.att.sub[p.pos.sub, ]
+                                if (jack.loo && length(rm.id.2) > 0) {
+                                    pre.att.boot.group[[group.name]][
+                                        pre.period.name, rm.id.2.pos
+                                    ] <- p.est.att.sub[p.pos.sub, 1]
+                                }
                                 pre.att.bound.group[[group.name]][
                                     pre.period.name,
                                 ] <- p.att.bound.sub[p.pos.sub, ]
                                 pre.att.boot.group[[group.name]][
-                                    pre.period.name,
+                                    pre.period.name, rep.cols
                                 ] <- p.att.boot.sub[p.pos.sub, ]
                             }
                         }
