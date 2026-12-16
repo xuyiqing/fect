@@ -120,7 +120,7 @@ lw$D <- as.integer(rep(lawall$negative, each = 21) == 1 & lw$day >= 8)
 ## ----lawall_fit, cache = TRUE, message = FALSE--------------------------------
 fit.lw <- fect(Y ~ D, data = lw, index = c("id", "day"), moderator = "issue")
 em.lw <- fect_moderate(fit.lw, nboots = 200, seed = 1, cores = 8)
-em.lw$estimates
+subset(em.lw$by.time, event.time == 7)
 
 
 ## ----lawall_cm, cache = TRUE--------------------------------------------------
@@ -130,7 +130,7 @@ cm.lw <- fect_cm(fit.lw, gps = ~ block + member + fundraiser + membership_amount
                                              "membership_amount", "volunteer", "donor_1yr",
                                              "double_ask", "region")], by = "id"),
                  nboots = 200, seed = 1, cores = 8)
-cm.lw$estimates
+subset(cm.lw$by.time, event.time == 7)
 
 
 ## ----lawall_pb, cache = TRUE, fig.width = 6, fig.height = 4-------------------
