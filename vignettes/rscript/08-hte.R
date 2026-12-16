@@ -5,11 +5,13 @@ source("_common.R")
 ## ----setup-hte, echo = FALSE, message = FALSE, warning = FALSE----------------
 set.seed(1234)
 data(sim_base)
+data(sim_mod)
+data(lawall)
 
 
 ## ----hte_setup, eval=TRUE, cache=TRUE, message=FALSE, results='hide'----------
 out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
-  method = "fe", force = "two-way", se = TRUE,
+  method = "fe", force = "two-way", se = TRUE, seed = 1234,
   parallel = TRUE, cores = 16, nboots = 1000)
 
 
@@ -25,29 +27,70 @@ plot(out.fect, type = "calendar", xlim = c(1, 35))
 plot(out.fect, type = "hte", covariate = "X1")
 
 
-## ----hte_discrete, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-sim_base$X3 <- sample(1:3, size = nrow(sim_base), replace = TRUE)
-out.fect.X3 <- fect(Y ~ D + X1 + X2 + X3, data = sim_base, index = c("id","time"),
-                   method = "fe", se = TRUE, seed = 123,
-                   nboots = 1000, parallel = TRUE, cores = 16)
+## ----sim_head-----------------------------------------------------------------
+head(sim_mod)
 
 
-## ----plot-hte-discrete, fig.width = 6, fig.height = 4.5-----------------------
-plot(out.fect.X3, type="hte", covariate = "X3",
-     xlab = "", ylab = "Effect of D on Y",
-     covariate.labels = c("USA", "China", "UK"),
-     ylim = c(-2, 6))
+## ----mod_fit, cache = TRUE, message = FALSE-----------------------------------
+fit <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+fit.common <- fect(Y ~ D, data = sim_mod, index = c("id", "time"),
+                   moderator = "M", moderator.fe = "common")
+
+
+## ----mod_common, cache = TRUE-------------------------------------------------
+em <- fect_moderate(fit, nboots = 200, seed = 1)
+em.common <- fect_moderate(fit.common, nboots = 200, seed = 1)
+em.common$estimates
+
+
+## ----mod_em, cache = TRUE-----------------------------------------------------
+em
+
+
+## ----mod_em_plot, cache = TRUE, fig.width = 7, fig.height = 3.5---------------
+plot(em)
+
+
+## ----pb_hold, cache = TRUE----------------------------------------------------
+pb <- fect_pb(fit, nboots = 200, seed = 1)
+pb
+
+
+## ----pb_hold_plot, cache = TRUE, fig.width = 6, fig.height = 4----------------
+plot(pb)
+
+
+## ----pb_fail, cache = TRUE, message = FALSE, fig.width = 6, fig.height = 4----
+fit.fail <- fect(Y_fail ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+pb.fail <- fect_pb(fit.fail, nboots = 200, seed = 1, margin = 0.5)
+pb.fail$wald
+plot(pb.fail)
+
+
+## ----cont_fit, cache = TRUE, message = FALSE----------------------------------
+fit.c <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.c <- fect_moderate(fit.c, nboots = 200, seed = 1)
+em.c
+
+
+## ----cont_curve, cache = TRUE, fig.width = 8, fig.height = 4.5----------------
+plot(em.c, type = "curve")
+
+
+## ----cont_pb, cache = TRUE----------------------------------------------------
+pb.c <- fect_pb(fit.c, nboots = 200, seed = 1)
+pb.c$flat
+
+
+## ----cm_gps, cache = TRUE-----------------------------------------------------
+cm <- fect_cm(fit, gps = ~ H, data = sim_mod, nboots = 200, seed = 1)
+cm
 
 
 ## ----cm_fe, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'------
 out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
-               method = "fe", force = "two-way", se = TRUE,
+               method = "fe", force = "two-way", se = TRUE, seed = 1234,
                cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
-
-
-## ----hte_em, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.cm, type = "hte", covariate = "X1",
-     xlab = "Moderator (X1)", ylab = "Effect on Y")
 
 
 ## ----hte_cm, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
@@ -55,73 +98,43 @@ plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
      xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
 
 
-## ----hte_scatter, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.cm, type = "hte", covariate = "X1", cm = TRUE, loess.fit = FALSE,
-     xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
-
-
-## ----hte_placebo, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.cm, type = "hte", covariate = "X1",
-     pretreatment = TRUE, num.pretreatment = 3,
-     xlab = "X1", ylab = "Placebo Effect")
-
-
-## ----hte_placebo_cm, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
-     pretreatment = TRUE, num.pretreatment = 3,
-     xlab = "X1", ylab = "Placebo Effect", ylim = c(-0.5, 1.5))
-
-
 ## ----iden_test, eval = TRUE, cache = TRUE, message = FALSE--------------------
 iden.test <- fect_iden(out.cm, moderator = "X1")
+c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
 
 
-## ----iden_results, eval = TRUE------------------------------------------------
-cat("=== Treated cells (e1) ===\n")
-cat("  n =", iden.test$e1$n, "\n")
-cat("  R-squared =", round(iden.test$e1$r2, 4), "\n")
-cat("  Test stat =", round(iden.test$e1$stat, 3), "\n")
-cat("  df =", iden.test$e1$df, "\n")
-cat("  p-value =", round(iden.test$e1$p, 4), "\n\n")
-
-cat("=== Control cells (e0) ===\n")
-cat("  n =", iden.test$e0$n, "\n")
-cat("  R-squared =", round(iden.test$e0$r2, 4), "\n")
-cat("  Test stat =", round(iden.test$e0$stat, 3), "\n")
-cat("  df =", iden.test$e0$df, "\n")
-cat("  p-value =", round(iden.test$e0$p, 4), "\n")
+## ----nc, cache = TRUE, message = FALSE----------------------------------------
+fit.nc <- fect(Y_nc ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+nc <- fect_moderate(fit.nc, nboots = 200, seed = 1)
+nc$estimates
 
 
-## ----iden_components, eval = TRUE, cache = TRUE, message = FALSE--------------
-# Quadratic terms only (no interactions)
-iden.quad <- fect_iden(out.cm, moderator = "X1", interaction = FALSE)
-cat("Quadratic-only: p =",
-    round(iden.quad$e1$p, 4), "(treated),",
-    round(iden.quad$e0$p, 4), "(control)\n")
-
-# Interactions only (no quadratics)
-iden.inter <- fect_iden(out.cm, moderator = "X1", quadratic = FALSE)
-cat("Interaction-only: p =",
-    round(iden.inter$e1$p, 4), "(treated),",
-    round(iden.inter$e0$p, 4), "(control)\n")
+## ----lawall_long, cache = TRUE------------------------------------------------
+days <- c(paste0("don_m", 7:1), paste0("don_", 1:14))
+lw <- data.frame(id = rep(lawall$id, each = 21), day = rep(1:21, nrow(lawall)),
+                 Y = 100 * as.vector(t(as.matrix(lawall[, days]))),
+                 issue = rep(lawall$issue, each = 21))
+lw$D <- as.integer(rep(lawall$negative, each = 21) == 1 & lw$day >= 8)
 
 
-## ----discrete_cm_setup, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'----
-sim_base$X3 <- sample(1:3, size = nrow(sim_base), replace = TRUE)
-out.discrete <- fect(Y ~ D + X1 + X2 + X3, data = sim_base,
-                     index = c("id", "time"),
-                     method = "fe", force = "two-way", se = TRUE,
-                     cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+## ----lawall_fit, cache = TRUE, message = FALSE--------------------------------
+fit.lw <- fect(Y ~ D, data = lw, index = c("id", "day"), moderator = "issue")
+em.lw <- fect_moderate(fit.lw, nboots = 200, seed = 1, cores = 8)
+em.lw$estimates
 
 
-## ----discrete_em_plot, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.discrete, type = "hte", covariate = "X3",
-     covariate.labels = c("USA", "China", "UK"),
-     xlab = "", ylab = "Effect on Y", ylim = c(-0.5, 5))
+## ----lawall_cm, cache = TRUE--------------------------------------------------
+cm.lw <- fect_cm(fit.lw, gps = ~ block + member + fundraiser + membership_amount +
+                   volunteer + donor_1yr + double_ask + region,
+                 data = merge(lw, lawall[, c("id", "block", "member", "fundraiser",
+                                             "membership_amount", "volunteer", "donor_1yr",
+                                             "double_ask", "region")], by = "id"),
+                 nboots = 200, seed = 1, cores = 8)
+cm.lw$estimates
 
 
-## ----discrete_cm_plot, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
-plot(out.discrete, type = "hte", covariate = "X3", cm = TRUE,
-     covariate.labels = c("USA", "China", "UK"),
-     xlab = "", ylab = "Effect on Y", ylim = c(-0.5, 5))
+## ----lawall_pb, cache = TRUE, fig.width = 6, fig.height = 4-------------------
+pb.lw <- fect_pb(fit.lw, nboots = 200, seed = 1, cores = 8)
+pb.lw$wald
+plot(pb.lw, xlim = c(-7, 14))
 

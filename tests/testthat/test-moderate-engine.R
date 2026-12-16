@@ -58,3 +58,17 @@ test_that("event time follows the paper's convention (no zero)", {
     expect_equal(rel[1:6], c(-2, -1, 1, 2, -1, 1))
     expect_true(all(is.na(rel[7:12])))
 })
+
+test_that("rescaling a covariate does not change the gaps", {
+    cl <- .eng_panel(seed = 4)
+    fit <- cl$D == 0
+    g1 <- fect:::.mod_gaps(cl, fit, "specific")
+    cl2 <- cl; cl2$X <- cl$X * 1e-8
+    g2 <- fect:::.mod_gaps(cl2, fit, "specific")
+    expect_equal(as.vector(g1), as.vector(g2), tolerance = 1e-8)
+})
+
+test_that("a singular bootstrap covariance gives an NA Wald test, not an error", {
+    w <- fect:::.mod_wald(c(0, 0, 0), matrix(0, 50, 3))
+    expect_true(is.na(w[["p"]]))
+})

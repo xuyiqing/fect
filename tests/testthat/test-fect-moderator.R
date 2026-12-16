@@ -63,3 +63,14 @@ test_that("common period effects and continuous moderators are accepted", {
     expect_equal(g$moderator$type, "continuous")
     expect_equal(g$moderator$period.fx, "linear")
 })
+
+test_that("settings the refits cannot honor are refused", {
+    d <- .mod_dat(6)
+    expect_error(fect(Y ~ D, data = d, index = c("id", "time"), moderator = "M",
+                      carryover.rm = 1), "carryover")
+    expect_error(fect(Y ~ D, data = d, index = c("id", "time"), moderator = "M",
+                      force = "unit"), "two-way")
+    d$time <- as.character(d$time)
+    expect_error(fect(Y ~ D, data = d, index = c("id", "time"), moderator = "M"),
+                 "numeric time index")
+})

@@ -53,6 +53,9 @@ contrasts then compare target with placebo cells, while the first
 stage keeps the moderator's period effects (as when the period effects
 are sector-specific and the target is the regulated sector).}
 
+\item{boot.strata}{optional bootstrap strata: a data frame with the two
+index columns and a column of strata; units are resampled within strata.}
+
 \item{strata}{for \code{contrast = "nc"}: the strata, as a data frame
 with the two index columns and a stratum column (default: calendar
 period by event time).}

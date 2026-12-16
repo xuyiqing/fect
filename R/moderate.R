@@ -73,9 +73,23 @@
         stop("\"moderator\" cannot be combined with Z in this version.",
              call. = FALSE)
     }
+    force.arg <- ev("force", "two-way")
+    if (!(identical(force.arg, "two-way") || identical(force.arg, 3) || identical(force.arg, 3L))) {
+        stop("\"moderator\" requires force = \"two-way\": the moderation tools refit ",
+             "unit and period effects.", call. = FALSE)
+    }
+    if (!is.null(ev("carryover.rm")) || !is.null(ev("carryover.period"))) {
+        stop("\"moderator\" cannot be combined with carryover.rm or carryover.period ",
+             "in this version; drop the post-spell periods from the data instead.",
+             call. = FALSE)
+    }
     uid <- data[[index[1]]]; tid <- data[[index[2]]]
     if (anyNA(uid) || anyNA(tid)) {
         stop("Missing values in index.", call. = FALSE)
+    }
+    if (!is.numeric(tid)) {
+        stop("\"moderator\" needs a numeric time index (convert \"", index[2],
+             "\" to numbers in time order).", call. = FALSE)
     }
     Mraw <- data[[moderator]]
     if (is.factor(Mraw) || is.character(Mraw) || is.logical(Mraw)) {
@@ -318,7 +332,7 @@
 ## the target group's shares (negative control)
 .mod_std <- function(g, cl, idx, kappa, ref, tgt, weights = c("pooled", "target")) {
     weights <- match.arg(weights)
-    gg <- cl$g[idx]; kk <- kappa[idx]; gv <- g[idx]
+    gg <- cl$g[idx]; kk <- as.character(kappa[idx]); gv <- g[idx]
     sel <- gg %in% c(ref, tgt)
     gg <- gg[sel]; kk <- kk[sel]; gv <- gv[sel]
     m1 <- tapply(gv[gg == tgt], kk[gg == tgt], mean)
@@ -470,7 +484,8 @@
     k <- length(h); B <- nrow(D)
     if (B <= k + 1) return(c(stat = NA, df1 = k, df2 = NA, p = NA))
     S <- stats::cov(D)
-    W <- as.numeric(t(h) %*% solve(S, h))
+    W <- tryCatch(as.numeric(t(h) %*% solve(S, h)), error = function(e) NA_real_)
+    if (!is.finite(W)) return(c(stat = NA, df1 = k, df2 = B - k, p = NA))
     c(stat = W, df1 = k, df2 = B - k,
       p = stats::pf(W * (B - k) / (k * (B - 1)), k, B - k, lower.tail = FALSE))
 }
@@ -942,6 +957,8 @@ print.fect_moderate <- function(x, digits = 3, ...) {
 #'   contrasts then compare target with placebo cells, while the first
 #'   stage keeps the moderator's period effects (as when the period effects
 #'   are sector-specific and the target is the regulated sector).
+#' @param boot.strata optional bootstrap strata: a data frame with the two
+#'   index columns and a column of strata; units are resampled within strata.
 #' @param strata for \code{contrast = "nc"}: the strata, as a data frame
 #'   with the two index columns and a stratum column (default: calendar
 #'   period by event time).

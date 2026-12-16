@@ -141,8 +141,12 @@
         A <- A11
         b <- b1
     }
-    ## columns with no fit entries (or reference columns) are dropped
-    keep <- abs(diag(A)) > 1e-10 * max(1, max(abs(diag(A))))
+    ## columns with no fit entries (or reference columns), and columns the
+    ## unit effects absorb, are dropped: each column's demeaned sum of squares
+    ## is compared with its own raw sum of squares, so the scale of a
+    ## covariate does not matter
+    rawd <- c(diag(ZZ), if (p > 0) colSums(Xf^2) else NULL)
+    keep <- rawd > 0 & diag(A) > 1e-10 * rawd
     coef <- numeric(length(b))
     if (any(keep)) {
         ## scale to unit diagonal, then a pivoted QR: a column that is a
@@ -223,7 +227,7 @@
     ## reset at group starts
     newg <- c(TRUE, grp[-1] != grp[-n])
     blk <- cumsum(newg)
-    cm <- ave(idx, blk, FUN = cummax)
+    cm <- stats::ave(idx, blk, FUN = cummax)
     out <- rep(NA, n)
     out[cm > 0] <- x[cm[cm > 0]]
     out
