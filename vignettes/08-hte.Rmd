@@ -232,8 +232,10 @@ The negative-email recipients are the treated units, and the positive-email reci
 ```{r lawall_fit, cache = TRUE, message = FALSE}
 fit.lw <- fect(Y ~ D, data = lw, index = c("id", "day"), moderator = "issue")
 em.lw <- fect_moderate(fit.lw, nboots = 200, seed = 1, cores = 8)
-em.lw$estimates
+subset(em.lw$by.time, event.time == 7)
 ```
+
+The rows are day 7 after the email, the day @ZQX2026 report (event time 7 is the seventh day after the email). `em.lw$estimates` averages over all 14 days.
 
 Because the cue was randomized, the GPS weights should change little:
 
@@ -244,7 +246,7 @@ cm.lw <- fect_cm(fit.lw, gps = ~ block + member + fundraiser + membership_amount
                                              "membership_amount", "volunteer", "donor_1yr",
                                              "double_ask", "region")], by = "id"),
                  nboots = 200, seed = 1, cores = 8)
-cm.lw$estimates
+subset(cm.lw$by.time, event.time == 7)
 ```
 
 The parallel bias plot holds out the last three days before the email together and four earlier days one at a time:

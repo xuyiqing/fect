@@ -52,7 +52,8 @@ plot.fect_pb <- function(x, xlim = NULL, ylim = NULL, xlab = NULL, ylab = NULL,
         .modern_theme(base.size)
     if (!is.null(ylim)) p <- p + ggplot2::coord_cartesian(ylim = ylim)
     if (isTRUE(show.wald) && !is.null(x$wald) && is.finite(x$wald[["p"]])) {
-        lab <- sprintf("Wald test (k = %d): p = %.2f", x$k, x$wald[["p"]])
+        lab <- if (x$wald[["p"]] < 0.005) sprintf("Wald test (k = %d): p < 0.01", x$k) else
+            sprintf("Wald test (k = %d): p = %.2f", x$k, x$wald[["p"]])
         p <- p + ggplot2::annotate("text", x = -Inf, y = Inf, label = lab, hjust = -0.05,
                                    vjust = 1.5, size = (base.size - 2) / ggplot2::.pt)
     }
