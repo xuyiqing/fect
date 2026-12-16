@@ -240,7 +240,7 @@ bootstrap always resamples units regardless of \code{cl}), and
 placebos. When \code{TRUE}, \code{fect} estimates these directly from the in-sample fit -- without re-fitting
 the imputation model. With covariates, the placebos use the fit's own covariate coefficients by default (see
 \code{dloo.beta}). With weights (\code{W}, \code{W.est}, \code{W.agg}), each placebo is the weighted average of its two-by-two differences-in-differences, each comparing the same units at the same weights in both periods: the fit weights weight the later-adopting and never-treated units, the aggregation weights weight the tested cohort and the average over cohorts. With unit weights, or a unit weight times a period weight, this is the cohort-level weighted formula of Li and Strezhnev, and it equals re-fitting the weighted model with the tested cell left out. When the fit weights do not split that way, the placebos no longer equal that re-fit, and \code{fect} says so in a message. Requires
-\code{time.component.from = "notyettreated"} (the default); with \code{"nevertreated"}, \code{fect} stops.}
+\code{time.component.from = "notyettreated"} (the default); with \code{"nevertreated"}, \code{fect} stops. Requires \code{method = "fe"}, or \code{method = "ife"} with no factors (\code{r = 0} and \code{CV = FALSE}), which is the same model; for other models \code{fect} stops. With \code{method = "ife"}, \code{min.T0} defaults to 5 rather than 1, so set \code{min.T0 = 1} to keep the units \code{method = "fe"} keeps.}
 \item{dloo.adjust}{a logical flag, used only with \code{dloo = TRUE}. When
 \code{TRUE}, the pre-trend estimates use the pre-treatment-average baseline of
 Liu (2025) instead of the leave-one-out baseline -- equivalently, the
