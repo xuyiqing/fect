@@ -1,5 +1,11 @@
 # Changelog {.unnumbered}
 
+## v2.5.3
+
+[Development version, not yet on CRAN.]{.text-muted}
+
+**New: tools for effect modification, causal moderation and negative control.** `fect(..., moderator = "M")` fits the imputation model with period effects that differ by a discrete moderator (or are linear in a continuous one), with the moderator fixed at each unit's last pre-treatment value. `fect_moderate()` reports effects by moderator level, their contrast, a standardized contrast and a negative-control estimate, and for a continuous moderator a slope and a curve. `fect_pb()` draws the parallel bias plot, with a joint Wald test, an equivalence test and, for a continuous moderator, a flatness test. `fect_cm()` reweights the moderator groups by inverse generalized propensity scores. The bootstrap of each function refits the imputation model in every draw. Two datasets come with them: `sim_mod`, simulated with known effects, and `lawall`, from @lawall2025 (CC0). [Chapter @sec-hte] shows them in use. Calls without `moderator` do not change.
+
 ## v2.5.2
 
 [Development version, not yet on CRAN.]{.text-muted}
