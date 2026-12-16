@@ -42,7 +42,8 @@ assumptions.}
             cm = FALSE,
             loading.bound = "none", gamma.loading = NULL,
             gamma.loading.grid = NULL,
-            cv.rule = "min")}
+            cv.rule = "min", moderator = NULL, moderator.fe = "specific",
+            moderator.fix = TRUE)}
 \arguments{
 \item{formula}{an object of class "formula" naming the outcome, the treatment and the covariates, e.g. \code{Y ~ D + X1 + X2}: the outcome on the left, the treatment first on the right, then the covariates. Every term must be a bare column name of \code{data}. Other terms stop with a message that names them: transformations such as \code{log(Y)} or \code{I(X1^2)}, \code{factor(g)}, and interactions such as \code{X1:X2} or \code{X1 * X2}. Create such variables as columns first (e.g. \code{data$logY <- log(data$Y)}; dummy columns with \code{model.matrix()}). Intercept terms (\code{+ 0}, \code{- 1}, \code{+ 1}) are accepted and ignored, because \code{fect} always includes its own fixed effects. With a formula, give the covariates in the formula; also passing \code{X} stops.}
 \item{data}{a data frame, can be a balanced or unbalanced panel data.}
@@ -272,6 +273,9 @@ placebos can miss it. \code{"cohort"} was the only behavior from version 2.4.6 t
   \item{\code{"1pct"}}{Legacy pre-2.3.0 heuristic: pick the smallest \code{r} within 1\% relative tolerance of the best mean CV criterion. Use this for byte-identical reproducibility of pre-2.3.0 fits.}
 }
 Ignored when \code{CV = FALSE}.}
+\item{moderator}{optional name of a moderator column (new in 2.5.3). The first stage then fits period effects that differ by the moderator: one set per moderator group for a binary or categorical moderator (\code{moderator.fe = "specific"}), or period effects linear in the moderator for a continuous one. Requires \code{method = "fe"}, unweighted data, \code{cm = FALSE} and no \code{Z}. The fitted object can be passed to \code{\link{fect_moderate}}, \code{\link{fect_pb}}, \code{\link{fect_cm}} and \code{\link{fect_carryover}}. A numeric moderator with more than two values is treated as continuous.}
+\item{moderator.fe}{\code{"specific"} (default; moderator-specific period effects, or period effects linear in a continuous moderator) or \code{"common"} (period effects shared across moderator groups).}
+\item{moderator.fix}{logical. If \code{TRUE} (default), the moderator is fixed at each unit's last value before treatment (never-treated units: last observed value), with a message if it varies before treatment. If \code{FALSE}, the moderator is used as observed in each period (for a continuous moderator, its main effect is then added to the first stage).}
 }
 \details{
   \code{fect} implements counterfactual estimators for TSCS data. It first imputes counterfactuals by fitting an outcome model using untreated observations, then estimates the individual treatment effect as the difference between observed and predicted outcomes. Finally, it computes average treatment effects on the treated (ATT) and period-specific ATTs. Placebo and equivalence tests help evaluate identification assumptions.

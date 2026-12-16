@@ -1,4 +1,15 @@
 <!-- markdownlint-disable MD025 -->
+# fect 2.5.3
+
+New tools for treatment effects that differ by a moderator, following Zhang, Qin and Xu (2026). Existing calls and their results do not change.
+
+* `fect(..., moderator = "M")` fits the imputation first stage with period effects that differ by the moderator: one set per group for a binary or categorical moderator, or period effects linear in a continuous one (`moderator.fe = "common"` shares them across groups). The moderator is fixed at each unit's last value before treatment, with a message if it varies before that (`moderator.fix = FALSE` uses it as observed). Available with `method = "fe"`.
+* `fect_moderate()` returns effect modification (EM) in levels, the EM contrast, the contrast standardized by period and time since treatment, and the negative control (NC) estimate. For a continuous moderator it returns the least-squares slope, the average slope and a local-linear kernel curve with pointwise and simultaneous bands. Intervals come from a bootstrap that resamples units or clusters and refits the first stage in every draw.
+* `fect_pb()` holds the last `k` pre-treatment periods out of the first stage (and earlier periods one at a time) and returns their EM or NC contrasts, a joint Wald test and an equivalence test; for a continuous moderator, a flatness test and a simultaneous band. `plot()` draws the parallel bias plot, and `plot(<fect_moderate>, type = "curve")` the moderator-curve plot.
+* `fect_cm()` estimates causal moderation (CM) by weighting the gaps with the inverse of a generalized propensity score fitted on pre-treatment covariates, and reports covariate balance and weighted held-out differences. `fect_carryover()` compares the groups' gaps in the untreated periods right after a treatment spell ends.
+* New datasets: `sim_mod`, a simulated panel with a known truth, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
+* The user manual's effect-heterogeneity chapter is rewritten around these tools.
+
 # fect 2.5.2
 
 * `dloo = TRUE` with covariates now uses the fit's own covariate coefficients by default, the ones behind the treatment effects, as Li and Strezhnev recommend (#204). Each bootstrap or jackknife replicate uses its own refitted coefficients. From 2.4.6 to 2.5.1 the coefficients were re-estimated for each cohort and tested period. That lets them differ by cohort and period in the placebos only, so the placebos could stay flat when the covariate model behind the effects was wrong: in the example in #204, both pre-trend tests passed while the estimated ATT was 3.48 against a true 2. The old behavior is available with the new argument `dloo.beta = "cohort"`. Without covariates, results do not change. Thanks to Anton Strezhnev (University of Wisconsin--Madison) for the report and the analysis behind the change.

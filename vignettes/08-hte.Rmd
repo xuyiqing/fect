@@ -7,13 +7,24 @@ source("_common.R")
 ```{r setup-hte, echo = FALSE, message = FALSE, warning = FALSE}
 set.seed(1234)
 data(sim_base)
+data(sim_mod)
+data(lawall)
 ```
 
-We provide several methods for researchers to explore heterogeneous treatment effects (HTE). These methods help distinguish between *effect modification* --- how the treatment effect varies across subpopulations --- and *causal moderation* --- whether changing the moderator causally alters the treatment effect. This chapter demonstrates both descriptive HTE tools and the formal causal moderation framework. R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/08-hte.R).
+Researchers often ask whether a treatment's effect differs across groups. Did democratization change inequality more in unequal autocracies? Did a negative campaign email move donors more when it named an issue than when it named a party? This chapter shows how to answer such questions with `fect`. It follows @ZQX2026, who separate four claims a researcher can make with a moderator $M$, each with its own estimand:
 
-## Basic HTE Visualization
+1. **Effect modification (EM) in levels**: the average effect on the treated among units with $M = m$.
+2. **The EM contrast**: the difference between two EM levels, such as the effect among units with $M = 1$ minus the effect among units with $M = 0$.
+3. **Negative control (NC)**: the effect in a target group, estimated by subtracting the gaps of a placebo group in which the treatment should have no effect.
+4. **Causal moderation (CM)**: how the effect would change if an intervention set $M$ to a different value for the same treated units.
 
-We start with descriptive tools using `sim_base`. These work with any estimation method; here we demonstrate with the FE estimator.
+EM describes subpopulations as they exist in the data. CM asks about changing the moderator itself. The two coincide when the moderator is randomized and can differ when it is not. The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/08-hte.R).
+
+The chapter starts with descriptive plots that work with any `fect` estimator. It then uses a simulated panel with a known truth, `sim_mod`, to show each tool, and ends with the field experiment of @lawall2025, where the moderator is randomized.
+
+## Descriptive plots
+
+We fit the fixed effects (FE) estimator to `sim_base`. The plots below work with any estimation method.
 
 ```{r hte_setup, eval=TRUE, cache=TRUE, message=FALSE, results='hide'}
 out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
@@ -21,64 +32,152 @@ out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   parallel = TRUE, cores = 16, nboots = 1000)
 ```
 
-### Box plot
-
-One way to understand HTE is to use a series of box plots to visualize the estimated individualistic treatment effects of observations under the treatment condition (by setting `type = "box"`). Although these effects are not identified at the individual observation level, their level of dispersion is informative of treatment effects heterogeneity at different (relative) time periods, as well as model performance.
+A box plot (`type = "box"`) shows the spread of the estimated effects of treated observations at each period since treatment. The effects of single observations are not identified, but their spread tells us how much effects vary and how well the model fits.
 
 ```{r hte, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
 plot(out.fect, type = "box", xlim = c(-15, 10))
 ```
 
-### By calendar time
-
-Another way to explore HTE is to investigate how the treatment effect evolves over time. In the plot below, the point estimates represent the ATTs by calendar time; the blue curve and band represent a lowess fit of the estimates and its 95% confidence interval, respectively; and the red horizontal dashed line represents the ATT (averaged over all time periods).
+With `type = "calendar"`, the points are the ATTs by calendar period, the blue curve and band are a lowess fit and its 95% interval, and the red dashed line is the overall ATT.
 
 ```{r hte_time, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
 plot(out.fect, type = "calendar", xlim = c(1, 35))
 ```
 
-### By a covariate
-
-By setting `type = "hte"` or `type = "heterogeneous"`, we can also plot the HTE by arbitrary covariates that are unaffected by the treatment. The blue curve is a loess fit of the cell-level effect estimates. The band is a 95% interval from the loess fit's own standard errors: it treats the cell-level estimates as independent and does not use the bootstrap or clustering, so read it as descriptive. The red dashed line represents the ATT. The histogram at the bottom of the figure illustrates the distribution of the covariates, and can be turned off using `show.count = FALSE`. In our simulated case, the effect size is unrelated to the values of covariate `X1`.
+With `type = "hte"`, the cell-level effects are plotted against a covariate that the treatment does not affect. The blue curve is a loess fit. Its band comes from the loess fit's own standard errors. The band treats the cells as independent and uses neither the bootstrap nor clustering, so it is descriptive. The histogram at the bottom shows the covariate's distribution (`show.count = FALSE` turns it off).
 
 ```{r hte_X1, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
 plot(out.fect, type = "hte", covariate = "X1")
 ```
 
-We can also plot the CATT when a covariate is discrete. To demonstrate this, we artificially create a moderating variable `X3`, which must be included in the outcome model and then specified in the heterogeneous treatment effect plot.
+These plots describe how the estimated effects vary. They do not say which of the four claims the data support, or under what assumptions. The rest of the chapter does that.
 
-```{r hte_discrete, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-sim_base$X3 <- sample(1:3, size = nrow(sim_base), replace = TRUE)
-out.fect.X3 <- fect(Y ~ D + X1 + X2 + X3, data = sim_base, index = c("id","time"),
-                   method = "fe", se = TRUE, seed = 123,
-                   nboots = 1000, parallel = TRUE, cores = 16)
+## The simulated panel
+
+`sim_mod` has 300 units observed over 12 periods. Two thirds of the units are treated, half from period 7 and half from period 9, and the rest are never treated. Each unit has a binary moderator `M`, a continuous moderator `Mc` and a binary covariate `H` measured before treatment. Units with `H = 1` are more likely to have `M = 1`.
+
+The untreated outcomes have unit effects, period effects, extra period effects for the units with `M = 1`, and a linear trend that only the units that will be treated have. Parallel trends therefore fail within each moderator group: an estimator of the effect in one group picks up that group's trend. The dataset has four outcomes built on this base.
+
+| Outcome | Trend of treated units | Treatment effect | What it shows |
+|:---|:---|:---|:---|
+| `Y` | the same in both groups | $1 + M + 0.5H$ | parallel bias holds |
+| `Y_fail` | steeper when `M = 1` | $1 + M + 0.5H$ | parallel bias fails |
+| `Y_nc` | the same in both groups | $2M$ | a placebo group with no effect |
+| `Y_c` | the same for all | $1 + 0.5\,Mc$ | a continuous moderator |
+
+: Outcomes in `sim_mod` {tbl-colwidths="[12,28,22,38]"}
+
+The columns `tau` and `tau_c` hold the true effects. For `Y`, the true EM contrast is about 1.2. The effect is 1 higher when `M = 1`, and units with `M = 1` are also more often `H = 1`, which adds $0.5 \times 0.4 = 0.2$. The true CM contrast is 1, the effect of changing `M` alone.
+
+```{r sim_head}
+head(sim_mod)
 ```
 
-As expected, there is not much effect heterogeneity along `X3`. In the resulting figure, we can also assign labels to the discrete values in the moderator.
+## Moderator-specific period effects
 
-```{r plot-hte-discrete, fig.width = 6, fig.height = 4.5}
-plot(out.fect.X3, type="hte", covariate = "X3",
-     xlab = "", ylab = "Effect of D on Y",
-     covariate.labels = c("USA", "China", "UK"),
-     ylim = c(-2, 6))
+All tools in this chapter start from the imputation estimator [@LWX2024; @BJS2024]. Its first stage fits unit and period fixed effects to the untreated cells and predicts each treated cell's untreated outcome. The gap of a cell is its observed outcome minus this prediction. EM levels are mean gaps by moderator group.
+
+When untreated outcomes trend differently across moderator groups, common period fixed effects cannot fit both groups' trends. The gaps of each group then absorb the other group's trend, and the EM contrast is biased. Moderator-specific period fixed effects fit a separate set of period effects for each group. Setting `moderator = "M"` in `fect()` does this. `fect()` fixes the moderator at each unit's last value before treatment and prints a message if it varies before that.
+
+```{r mod_fit, cache = TRUE, message = FALSE}
+fit <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+fit.common <- fect(Y ~ D, data = sim_mod, index = c("id", "time"),
+                   moderator = "M", moderator.fe = "common")
 ```
 
----
+The result is an ordinary `fect` object, so `plot(fit)` and `print(fit)` work as usual. It also carries what the moderation functions need. `fect_moderate()` turns it into EM estimates.
 
-## Causal Moderation
+```{r mod_common, cache = TRUE}
+em <- fect_moderate(fit, nboots = 200, seed = 1)
+em.common <- fect_moderate(fit.common, nboots = 200, seed = 1)
+em.common$estimates
+```
 
-A prevalent approach for examining treatment effect heterogeneity in political science is the two-way fixed effects (TWFE) model with a multiplicative interaction term. Despite its widespread use, this model conflates two conceptually distinct quantities:
+With common period effects, the EM contrast is far from the truth of 1.2, because the extra period effects of the `M = 1` units go into their gaps. With moderator-specific period effects the contrast is close to the truth:
 
-1. **Effect modification**: How does the *average treatment effect* vary across subpopulations defined by the moderator? This is a *correlational* relationship.
-2. **Causal moderation**: Does exogenously changing the moderator *causally alter* the treatment effect? This is a *mechanistic* relationship.
+```{r mod_em, cache = TRUE}
+em
+```
 
-Under the ignorability of $M$ assumption --- i.e., there are no unobserved links between the moderator and confounders --- the two estimands are numerically identical. In practice, divergence between the two estimates provides a useful diagnostic.
+## EM in levels and the contrasts
 
-### Estimation with `cm = TRUE`
+The output has four kinds of estimates. The **EM levels** are the mean gaps of the treated cells in each moderator group. Here both are biased upward, because the treated units' own trend enters their gaps, and parallel trends fail in each group. The **EM contrast** is the difference between the two levels. It is unbiased when the bias is the same in both groups, which is what @ZQX2026 call **parallel bias**. In `sim_mod`, the trend of treated units is the same in both groups, so the contrast recovers the truth while neither level does.
 
-The `cm` (causal moderation) option in `fect()` fits two separate imputation models: one for untreated potential outcomes $\hat{g}_0$ and one for treated potential outcomes $\hat{g}_1$. The causal moderation CME is then $\hat{\theta}(m) = \hat{g}_1(m) - \hat{g}_0(m)$.
+The **standardized contrast** compares the two groups within strata of calendar period and time since treatment, with common weights. When the groups are treated at different times, the overall contrast mixes differences in effects with differences in timing, and the standardized contrast removes the timing part. The **negative control** row is discussed below.
 
-Currently `cm` is available for the `"fe"` and `"ife"` methods.
+All intervals come from a bootstrap that resamples units and refits the first stage in every draw. Use `cl` to resample clusters instead, `strata` to resample within strata, and `cores` to run draws in parallel. `nboots = 0` gives point estimates only. The estimates by time since treatment are in `em$by.time`, and `plot(em)` draws them by group.
+
+```{r mod_em_plot, cache = TRUE, fig.width = 7, fig.height = 3.5}
+plot(em)
+```
+
+## The parallel bias plot and its tests
+
+Parallel bias cannot be tested after treatment, but its counterpart before treatment can. `fect_pb()` leaves the last `k` untreated periods before treatment out of the first stage, predicts them, and computes the EM contrast of these held-out gaps. If the trend bias is the same in both groups before treatment, the held-out contrasts should be close to zero. Earlier periods are held out one at a time (`n.single` of them). The default is `k = 3`.
+
+```{r pb_hold, cache = TRUE}
+pb <- fect_pb(fit, nboots = 200, seed = 1)
+pb
+```
+
+The printout reports two tests. The joint Wald test asks whether the `k` held-out contrasts are all zero; a small p-value says the pre-treatment data conflict with parallel bias. The equivalence test asks the reverse question: whether the average held-out contrast lies within a margin (by default, half the post-treatment contrast). It rejects when the 90% interval of the average lies inside the margin. A Wald test that does not reject is weak evidence when the intervals are wide; the equivalence test reports that directly. Set `margin` to a value that matters substantively in your application.
+
+The parallel bias plot shows the held-out contrasts (orange for the held-out block, grey for single periods) next to the post-treatment contrasts (blue):
+
+```{r pb_hold_plot, cache = TRUE, fig.width = 6, fig.height = 4}
+plot(pb)
+```
+
+With `Y_fail`, treated units with `M = 1` have a steeper trend than those with `M = 0`. Parallel bias fails, and the held-out contrasts drift upward before treatment:
+
+```{r pb_fail, cache = TRUE, message = FALSE, fig.width = 6, fig.height = 4}
+fit.fail <- fect(Y_fail ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+pb.fail <- fect_pb(fit.fail, nboots = 200, seed = 1, margin = 0.5)
+pb.fail$wald
+plot(pb.fail)
+```
+
+The Wald test rejects. With a margin of 0.5, the equivalence test does not reject (`pb.fail$equiv`). Here the default margin, half the post-treatment contrast, would be too generous, because the post-treatment contrast is itself inflated by the bias. This is why a margin chosen before looking at the results is better.
+
+## A continuous moderator and the moderator-curve plot
+
+With a continuous moderator, moderator-specific period effects become period effects that change linearly with the moderator. `fect()` does this when the moderator is numeric with more than two values (or set `moderator.fe = "linear"`).
+
+```{r cont_fit, cache = TRUE, message = FALSE}
+fit.c <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.c <- fect_moderate(fit.c, nboots = 200, seed = 1)
+em.c
+```
+
+`fect_moderate()` reports two summaries of how the gaps change with the moderator. The least-squares slope fits a line through the gaps. The average slope averages the local slope of a kernel curve over the treated cells between the 5th and 95th percentiles of the moderator, so it does not assume the effect is linear in $M$. The true slope is 0.5.
+
+The moderator-curve plot draws the kernel (local-linear) curve of the post-treatment gaps against the moderator, next to the same curve for the held-out gaps. Dark bands are pointwise 95% intervals; light bands are simultaneous 95% bands, which cover the whole curve with 95% probability. The histograms show where the data are.
+
+```{r cont_curve, cache = TRUE, fig.width = 8, fig.height = 4.5}
+plot(em.c, type = "curve")
+```
+
+If parallel bias holds along the moderator, the held-out curve should be flat. `fect_pb()` tests this with a flatness test, reported as `flat`:
+
+```{r cont_pb, cache = TRUE}
+pb.c <- fect_pb(fit.c, nboots = 200, seed = 1)
+pb.c$flat
+```
+
+## Causal moderation with inverse-GPS weights
+
+The EM contrast for `Y` is about 1.2, but changing `M` alone would change the effect by 1. The difference comes from `H`, which differs between the groups and also changes the effect. CM asks what would happen if `M` changed for the same units, so it must hold `H` fixed.
+
+`fect_cm()` does this by weighting. It fits a model for the moderator given pre-treatment covariates among treated cells (the generalized propensity score, GPS) and weights each treated cell's gap by one over the probability of its own moderator value. The weighted groups then have the same distribution of the covariates, and the weighted contrast estimates the CM contrast if the covariates include everything that drives both the moderator and the effect. The covariates must be fixed within units.
+
+```{r cm_gps, cache = TRUE}
+cm <- fect_cm(fit, gps = ~ H, data = sim_mod, nboots = 200, seed = 1)
+cm
+```
+
+The weighted contrast is close to 1. The balance table shows the standardized mean difference in `H` between the groups before and after weighting. The weighted held-out differences test parallel bias for the weighted groups. The weights work on the gaps, so they apply to any first stage and need no model of how the outcome depends on $M$.
+
+`fect()` also has a second route to CM that models the outcome. With `cm = TRUE`, it fits separate imputation models for treated and untreated outcomes, with $M$ entering linearly. It is available for the `"fe"` and `"ife"` methods, and `fect_iden()` tests the linear specification by regressing the residuals on squares and interactions of the covariates.
 
 ```{r cm_fe, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
@@ -86,141 +185,89 @@ out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
                cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
 ```
 
-### Effect modification vs. causal moderation
-
-The default HTE plot shows the effect modification estimate (projecting $\hat{\delta}_{it}$ onto the moderator):
-
-```{r hte_em, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.cm, type = "hte", covariate = "X1",
-     xlab = "Moderator (X1)", ylab = "Effect on Y")
-```
-
-By adding `cm = TRUE` to the plot call, we get the causal moderation estimate:
-
 ```{r hte_cm, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
 plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
      xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
 ```
 
-When the ignorability assumption holds (as in the simulated data), the two curves should be similar.
-
-### Scatter without smoothing
-
-To inspect the raw relationship without loess smoothing, set `loess.fit = FALSE`:
-
-```{r hte_scatter, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.cm, type = "hte", covariate = "X1", cm = TRUE, loess.fit = FALSE,
-     xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
-```
-
----
-
-## Diagnostics
-
-### Placebo test (pre-treatment HTE)
-
-The placebo test applies the HTE estimation to *pre-treatment* periods only. Under the conditional parallel trends assumption (CPTA), there should be no relationship between the moderator and the "treatment effect" before treatment onset:
-
-```{r hte_placebo, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.cm, type = "hte", covariate = "X1",
-     pretreatment = TRUE, num.pretreatment = 3,
-     xlab = "X1", ylab = "Placebo Effect")
-```
-
-If the curve is flat around zero, it supports CPTA. A significant non-zero pattern signals that the moderator co-varies with pre-existing trends. The same test can be applied to the causal moderation estimate:
-
-```{r hte_placebo_cm, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
-     pretreatment = TRUE, num.pretreatment = 3,
-     xlab = "X1", ylab = "Placebo Effect", ylim = c(-0.5, 1.5))
-```
-
----
-
-## Over-Identification Test
-
-The linear CM model assumes $M$ enters linearly. If the true relationship involves $M^2$ or $M \times X$, the linear model is misspecified. `fect_iden()` tests this by regressing residuals on nonlinear terms:
-$$
-H_0:\text{Nonlinear terms have no explanatory power} \quad \Rightarrow \quad n \times R^2 \sim \chi^2(\text{df})
-$$
-
 ```{r iden_test, eval = TRUE, cache = TRUE, message = FALSE}
 iden.test <- fect_iden(out.cm, moderator = "X1")
+c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
 ```
 
-```{r iden_results, eval = TRUE}
-cat("=== Treated cells (e1) ===\n")
-cat("  n =", iden.test$e1$n, "\n")
-cat("  R-squared =", round(iden.test$e1$r2, 4), "\n")
-cat("  Test stat =", round(iden.test$e1$stat, 3), "\n")
-cat("  df =", iden.test$e1$df, "\n")
-cat("  p-value =", round(iden.test$e1$p, 4), "\n\n")
+When both routes are available, similar answers are reassuring. They do not show that the CM assumptions hold, since both rest on the same covariates.
 
-cat("=== Control cells (e0) ===\n")
-cat("  n =", iden.test$e0$n, "\n")
-cat("  R-squared =", round(iden.test$e0$r2, 4), "\n")
-cat("  Test stat =", round(iden.test$e0$stat, 3), "\n")
-cat("  df =", iden.test$e0$df, "\n")
-cat("  p-value =", round(iden.test$e0$p, 4), "\n")
+## Negative control
+
+A negative control has the same estimand as an EM level, the effect in a target group, but it uses a placebo group in which the treatment should have no effect. If the two groups share the same trend bias (parallel bias) and the placebo group's effect is zero (exclusion), subtracting the placebo group's gaps removes the bias from the target group's gaps.
+
+In `Y_nc`, the effect is 2 in the target group (`M = 1`) and 0 in the placebo group (`M = 0`). Parallel trends fail in both groups, so both EM levels are biased:
+
+```{r nc, cache = TRUE, message = FALSE}
+fit.nc <- fect(Y_nc ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+nc <- fect_moderate(fit.nc, nboots = 200, seed = 1)
+nc$estimates
 ```
 
-- **Large p-values** ($> 0.05$): No evidence against the linear specification.
-- **Small p-values** ($< 0.05$): Nonlinear effects present. Consider more flexible specifications.
+The placebo group's EM level should be zero. It is not, and the difference is the trend bias. The **negative control** row compares the groups within strata of calendar period and time since treatment, weighted by the target group's treated cells, and recovers the effect of 2. It differs from the standardized contrast only in its weights: the NC estimate targets the target group's own effect.
 
-You can also test quadratic and interaction terms separately:
+When the placebo cells are not a moderator group of the same units, as when a legislator's other sectors serve as placebos for the sector their committee regulates, pass the target and placebo cells to `fect_pb(..., contrast = "nc", target = , strata = )`.
 
-```{r iden_components, eval = TRUE, cache = TRUE, message = FALSE}
-# Quadratic terms only (no interactions)
-iden.quad <- fect_iden(out.cm, moderator = "X1", interaction = FALSE)
-cat("Quadratic-only: p =",
-    round(iden.quad$e1$p, 4), "(treated),",
-    round(iden.quad$e0$p, 4), "(control)\n")
+## A randomized moderator: @lawall2025
 
-# Interactions only (no quadratics)
-iden.inter <- fect_iden(out.cm, moderator = "X1", quadratic = FALSE)
-cat("Interaction-only: p =",
-    round(iden.inter$e1$p, 4), "(treated),",
-    round(iden.inter$e0$p, 4), "(control)\n")
+@lawall2025 ran a preregistered field experiment with a British political party. In a $2 \times 2$ design, each of 71,952 fundraising emails randomly paired a negative or positive identity appeal (the treatment) with an issue or party identity cue (the moderator), and the outcome is donations. Because the cue was randomized, EM and CM coincide here.
+
+The `lawall` dataset has one row per email recipient, with the cue (`issue`), the appeal (`negative`), the covariates used for the GPS model, and cumulative donations from day $-7$ to day 14 around the email (`don_m7` to `don_14`). We reshape it to a long panel of donations per 100 recipients, with days numbered 1 to 21 (day 8 is the first day after the email):
+
+```{r lawall_long, cache = TRUE}
+days <- c(paste0("don_m", 7:1), paste0("don_", 1:14))
+lw <- data.frame(id = rep(lawall$id, each = 21), day = rep(1:21, nrow(lawall)),
+                 Y = 100 * as.vector(t(as.matrix(lawall[, days]))),
+                 issue = rep(lawall$issue, each = 21))
+lw$D <- as.integer(rep(lawall$negative, each = 21) == 1 & lw$day >= 8)
 ```
 
----
+The negative-email recipients are the treated units, and the positive-email recipients are the comparison units. With `moderator = "issue"`, the first stage fits day effects for each cue.
 
-## Discrete Moderator with Causal Moderation
-
-```{r discrete_cm_setup, eval = TRUE, cache = TRUE, message = FALSE, results = 'hide'}
-sim_base$X3 <- sample(1:3, size = nrow(sim_base), replace = TRUE)
-out.discrete <- fect(Y ~ D + X1 + X2 + X3, data = sim_base,
-                     index = c("id", "time"),
-                     method = "fe", force = "two-way", se = TRUE, seed = 1234,
-                     cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+```{r lawall_fit, cache = TRUE, message = FALSE}
+fit.lw <- fect(Y ~ D, data = lw, index = c("id", "day"), moderator = "issue")
+em.lw <- fect_moderate(fit.lw, nboots = 200, seed = 1, cores = 8)
+em.lw$estimates
 ```
 
-```{r discrete_em_plot, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.discrete, type = "hte", covariate = "X3",
-     covariate.labels = c("USA", "China", "UK"),
-     xlab = "", ylab = "Effect on Y", ylim = c(-0.5, 5))
+Because the cue was randomized, the GPS weights should change little:
+
+```{r lawall_cm, cache = TRUE}
+cm.lw <- fect_cm(fit.lw, gps = ~ block + member + fundraiser + membership_amount +
+                   volunteer + donor_1yr + double_ask + region,
+                 data = merge(lw, lawall[, c("id", "block", "member", "fundraiser",
+                                             "membership_amount", "volunteer", "donor_1yr",
+                                             "double_ask", "region")], by = "id"),
+                 nboots = 200, seed = 1, cores = 8)
+cm.lw$estimates
 ```
 
-```{r discrete_cm_plot, eval = TRUE, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
-plot(out.discrete, type = "hte", covariate = "X3", cm = TRUE,
-     covariate.labels = c("USA", "China", "UK"),
-     xlab = "", ylab = "Effect on Y", ylim = c(-0.5, 5))
+The parallel bias plot holds out the last three days before the email together and four earlier days one at a time:
+
+```{r lawall_pb, cache = TRUE, fig.width = 6, fig.height = 4}
+pb.lw <- fect_pb(fit.lw, nboots = 200, seed = 1, cores = 8)
+pb.lw$wald
+plot(pb.lw, xlim = c(-7, 14))
 ```
 
-Since `X3` is randomly assigned and unrelated to the DGP, both estimates should show no significant heterogeneity.
+## What the checks cannot show
 
----
+Every check in this chapter uses periods before treatment. They test the pre-treatment counterpart of an assumption. Carrying the result over to the post-treatment periods needs a further assumption that the data cannot check, namely that the trend bias continues as before. A held-out contrast near zero is what parallel bias predicts, but other patterns of bias can produce it too. A Wald test that does not reject may only mean the data are noisy, which the equivalence test and the interval widths show. CM needs, in addition, that the GPS covariates include every factor that drives both the moderator and the effect, and no pre-treatment test can confirm that. The moderator itself should be measured before treatment, since a moderator the treatment can change is a mediator, and none of the four claims applies to it.
 
-## Summary of Parameters
+## Summary of functions
 
-| Parameter | Description |
+| Function | What it does |
 |:---|:---|
-| `cm = TRUE` in `fect()` | Estimate causal moderation model (dual imputation) |
-| `cm = TRUE` in `plot()` | Plot causal moderation effect $\hat{\theta}(m)$ |
-| `type = "hte"` | HTE plot: individual effects vs. covariate |
-| `covariate` | Specify the moderator variable |
-| `pretreatment = TRUE` | Restrict to pre-treatment periods (placebo test) |
-| `num.pretreatment` | Number of pre-treatment periods to include |
-| `loess.fit = FALSE` | Scatter only, without loess smoothing |
-| `covariate.labels` | Labels for discrete moderator categories |
-| `fect_iden()` | Over-identification test for linearity |
+| `fect(..., moderator = "M")` | first stage with moderator-specific period effects (`moderator.fe = "common"` for shared ones; linear in a continuous moderator) |
+| `fect_moderate()` | EM levels, EM contrast, standardized contrast and NC estimate; slopes and kernel curve for a continuous moderator; bootstrap that refits the first stage |
+| `fect_pb()` | held-out gaps, joint Wald test, equivalence test; flatness test and simultaneous band for a continuous moderator |
+| `fect_cm()` | CM by inverse-GPS weights on the gaps, with a balance table |
+| `fect_carryover()` | gaps by group in the untreated periods right after a treatment spell ends |
+| `plot(<fect_pb>)` | parallel bias plot |
+| `plot(<fect_moderate>, type = "curve")` | moderator-curve plot |
+| `fect(..., cm = TRUE)`, `fect_iden()` | outcome-model CM (`"fe"`, `"ife"`) and its specification test |
