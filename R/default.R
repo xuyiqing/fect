@@ -1424,6 +1424,7 @@ fect.default <- function(
         carryover.rm <- NULL
     }
 
+    min.T0.given <- !is.null(min.T0)
     if (is.null(min.T0)) {
         if (method == "fe") {
             min.T0 <- 1
@@ -1444,6 +1445,7 @@ fect.default <- function(
     ## does. For fe / cfe / binary models, no r means no factors. (Before
     ## 2.4.7 the default was r = 0 and `method = "ife"` without r silently ran
     ## the two-way FE model; the manual's own LOO example did exactly that.)
+    r.given <- !is.null(r)
     if (is.null(r)) {
         if (method == "both") {
             r <- 0:5
@@ -1462,6 +1464,19 @@ fect.default <- function(
         } else {
             r <- 0
         }
+    }
+    ## r = 0 given with method = "ife" and CV off is the same FEct model; say
+    ## so as above, since r is often passed on from another fit's r.cv
+    ## without a look at its value (issue #216).
+    if (r.given && method == "ife" && binary == 0 && length(r) == 1 &&
+        isTRUE(r == 0) && !isTRUE(CV)) {
+        message(
+            "r = 0 and CV = FALSE: FEct (no factors) is applied, the model of ",
+            "method = \"fe\".",
+            if (!min.T0.given) paste0(
+                " min.T0 is 5 here and 1 with method = \"fe\"; set min.T0 = 1 ",
+                "to keep the units method = \"fe\" keeps.")
+        )
     }
 
     ## the default setting of CV
