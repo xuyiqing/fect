@@ -30,7 +30,7 @@ Following Zhang, Qin and Xu (2026).
 - **Binary outcomes work again (`binary = TRUE`).** A probit model with interactive fixed effects for a 0/1 outcome, the estimator of Liu and Xu ("Causal Panel Analysis with Binary Outcomes"). From v2.4.7 to v2.5.1 it stopped with a message (issue #160).
   - It fits on all untreated observations, so treatment reversals are allowed and switch-off effects are reported.
   - Inference: the jackknife or the nonparametric bootstrap, with the selected number of factors held fixed.
-  - Cross-validation scores the predicted probabilities and also reports the classification error. Rolling cross-validation uses the training floor of the linear models, `max(min.T0, 2 * (r.max + 1))`. `CV.out` also reports fect 1.1.x's information criterion as `PC`.
+  - Cross-validation scores the predicted probabilities and also reports the classification error. Rolling cross-validation uses the training floor of the linear models, `max(min.T0, 2 * (r.max + 1))` (#167). `CV.out` also reports fect 1.1.x's information criterion as `PC`.
   - Weights, `time.component.from = "nevertreated"` and `cm = TRUE` stop with a message.
   - Liu and Xu's replication files use the tag `gsynth-binary-psrm-r1` (v2.4.5 plus binary). Binary results from this version can differ from it, because cross-validation now uses the training floor and selection rule of v2.4.7.
 - **`group` may vary over time within units**, for example regime type by country-year.
