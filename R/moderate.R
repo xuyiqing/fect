@@ -372,10 +372,34 @@
     out
 }
 
-## the bootstrap draws: a list of unit-index vectors. Units are resampled
-## with replacement, or whole clusters, or within strata.
-.mod_draws <- function(mo, nboots, seed, cluster, strata, boot.units) {
+## the replicate draws: a list of unit-index vectors. Bootstrap: units are
+## resampled with replacement, or whole clusters, or within strata.
+## Jackknife: each replicate leaves out one unit, or one whole cluster.
+.mod_draws <- function(mo, nboots, seed, cluster, strata, boot.units,
+                       vartype = "bootstrap") {
     N <- mo$cells$N
+    if (vartype == "jackknife") {
+        if (!is.null(boot.units)) {
+            stop("\"boot.units\" sets bootstrap draws; it cannot be used with ",
+                 "vartype = \"jackknife\".", call. = FALSE)
+        }
+        if (!is.null(strata)) {
+            message("The jackknife leaves out one unit or cluster at a time; ",
+                    "the bootstrap strata are not used.")
+        }
+        clus <- if (!is.null(cluster)) .mod_unit_vec(mo, cluster, "cl") else mo$cluster
+        crow <- if (!is.null(clus)) split(seq_len(N), clus) else as.list(seq_len(N))
+        if (length(crow) < 3L) {
+            stop("vartype = \"jackknife\" needs at least 3 units or clusters.",
+                 call. = FALSE)
+        }
+        if (length(crow) > 1000L) {
+            message("vartype = \"jackknife\" refits every stage once per ",
+                    if (!is.null(clus)) "cluster" else "unit", ": ", length(crow),
+                    " refits. The bootstrap may be faster.")
+        }
+        return(lapply(seq_along(crow), function(j) unlist(crow[-j], use.names = FALSE)))
+    }
     if (!is.null(boot.units)) {
         if (!is.list(boot.units)) {
             stop("\"boot.units\" must be a list of vectors of unit ids.", call. = FALSE)
@@ -447,10 +471,52 @@
     unname(stats::quantile(v, c(alpha / 2, 1 - alpha / 2)))
 }
 
+## jackknife standard error and covariance from leave-one-out replicates:
+## (n - 1) / n times the sum of squared deviations from the replicate mean,
+## as fect's jackknifed() (n = replicates with a finite value)
+.mod_jk_se <- function(v) {
+    v <- v[is.finite(v)]
+    n <- length(v)
+    if (n < 2L) return(NA_real_)
+    sqrt((n - 1) / n * sum((v - mean(v))^2))
+}
+.mod_jk_cov <- function(D) {
+    D <- D[stats::complete.cases(D), , drop = FALSE]
+    n <- nrow(D)
+    if (n < 2L) return(NULL)
+    C <- sweep(D, 2, colMeans(D))
+    (n - 1) / n * crossprod(C)
+}
+
+## draws of max_j |Z_j| for Z ~ N(0, R), R a correlation matrix (possibly
+## singular), with a fixed seed so that bands and p-values are reproducible;
+## the caller's random-number state is left as it was
+.mod_maxabs <- function(R, nsim = 10000L) {
+    e <- eigen(R, symmetric = TRUE)
+    A <- e$vectors %*% diag(sqrt(pmax(e$values, 0)), nrow = length(e$values))
+    had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+    if (had) old <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(if (had) assign(".Random.seed", old, envir = globalenv()) else
+        rm(".Random.seed", envir = globalenv()))
+    set.seed(20261217L)
+    Z <- matrix(stats::rnorm(nsim * nrow(R)), nsim) %*% t(A)
+    apply(abs(Z), 1, max)
+}
+
 ## the calibrated percentile band: the pointwise level at which the
 ## bootstrap curves lie inside the pointwise intervals at every grid point
 ## in (1 - alpha) of draws
-.mod_simband <- function(V, alpha = 0.05) {
+.mod_simband <- function(V, alpha = 0.05, est = NULL, vartype = "bootstrap") {
+    if (vartype == "jackknife") {
+        ## sup-t band: estimate +/- c * se, c the (1 - alpha) quantile of
+        ## max |Z_j| / se_j under N(0, jackknife covariance)
+        S <- .mod_jk_cov(V)
+        if (is.null(S) || nrow(V) < 20 || !all(is.finite(est))) return(matrix(NA_real_, ncol(V), 2))
+        s <- sqrt(diag(S))
+        if (any(!is.finite(s) | s <= 0)) return(matrix(NA_real_, ncol(V), 2))
+        crit <- unname(stats::quantile(.mod_maxabs(S / outer(s, s)), 1 - alpha))
+        return(cbind(est - crit * s, est + crit * s))
+    }
     V <- V[stats::complete.cases(V), , drop = FALSE]
     if (nrow(V) < 20) return(matrix(NA_real_, ncol(V), 2))
     cover <- function(z) {
@@ -469,7 +535,20 @@
 ## flatness test of a curve: sup-t on the curve minus its grid mean, scale
 ## = MAD of the draws at each point; p = share of draws whose centred sup
 ## statistic is at least the observed one
-.mod_flat <- function(est, V) {
+.mod_flat <- function(est, V, vartype = "bootstrap") {
+    if (vartype == "jackknife") {
+        ## sup-t on the centred curve, scaled by its jackknife se; p from
+        ## N(0, centred jackknife covariance)
+        S <- .mod_jk_cov(V)
+        if (!all(is.finite(est)) || is.null(S) || nrow(V) < 20) return(c(stat = NA, p = NA))
+        J <- length(est)
+        C <- diag(J) - matrix(1 / J, J, J)
+        Sc <- C %*% S %*% t(C)
+        s <- sqrt(pmax(diag(Sc), 0))
+        if (any(s <= 0)) return(c(stat = NA, p = NA))
+        T0 <- max(abs(est - mean(est)) / s)
+        return(c(stat = T0, p = mean(.mod_maxabs(Sc / outer(s, s)) >= T0)))
+    }
     ok <- stats::complete.cases(V)
     V <- V[ok, , drop = FALSE]
     if (!all(is.finite(est)) || nrow(V) < 20) return(c(stat = NA, p = NA))
@@ -483,9 +562,17 @@
 
 ## joint Wald test with the bootstrap covariance and the finite-B
 ## Hotelling F reference
-.mod_wald <- function(h, D) {
+.mod_wald <- function(h, D, vartype = "bootstrap") {
     D <- D[stats::complete.cases(D), , drop = FALSE]
     k <- length(h); B <- nrow(D)
+    if (vartype == "jackknife") {
+        ## jackknife covariance, chi-squared(k) reference
+        if (B <= k) return(c(stat = NA, df1 = k, df2 = NA, p = NA))
+        S <- .mod_jk_cov(D)
+        W <- tryCatch(as.numeric(t(h) %*% solve(S, h)), error = function(e) NA_real_)
+        if (!is.finite(W)) return(c(stat = NA, df1 = k, df2 = NA, p = NA))
+        return(c(stat = W, df1 = k, df2 = NA, p = stats::pchisq(W, k, lower.tail = FALSE)))
+    }
     if (B <= k + 1) return(c(stat = NA, df1 = k, df2 = NA, p = NA))
     S <- stats::cov(D)
     W <- tryCatch(as.numeric(t(h) %*% solve(S, h)), error = function(e) NA_real_)
@@ -664,12 +751,12 @@
 ## ------------------------------------------------------------------ ##
 
 .mod_run <- function(mo, opt, nboots, seed, cl, strata, boot.units, cores,
-                     cells = NULL) {
+                     cells = NULL, vartype = "bootstrap") {
     cells <- if (is.null(cells)) mo$cells else cells
     pt <- .mod_pass(cells, opt)
     draws <- NULL
     if (nboots > 0 || !is.null(boot.units)) {
-        dr <- .mod_draws(mo, nboots, seed, cl, strata, boot.units)
+        dr <- .mod_draws(mo, nboots, seed, cl, strata, boot.units, vartype)
         if (!length(dr)) return(list(pt = pt, draws = NULL))
         unit.rows <- split(seq_along(cells$u), factor(cells$u, levels = seq_len(cells$N)))
         res <- .mod_lapply(dr, function(s) {
@@ -702,11 +789,17 @@
     c(ref = match(as.character(levels[1]), lev), tgt = match(as.character(levels[2]), lev))
 }
 
-.mod_summ <- function(pt, draws, nm, alpha) {
+.mod_summ <- function(pt, draws, nm, alpha, vartype = "bootstrap") {
     est <- unname(pt[nm])
     if (is.null(draws)) {
         return(data.frame(estimate = est, se = NA_real_, ci.lower = NA_real_,
                           ci.upper = NA_real_))
+    }
+    if (vartype == "jackknife") {
+        se <- vapply(nm, function(v) .mod_jk_se(draws[, v]), numeric(1))
+        z <- stats::qnorm(1 - alpha / 2)
+        return(data.frame(estimate = est, se = unname(se), ci.lower = est - z * unname(se),
+                          ci.upper = est + z * unname(se), row.names = NULL))
     }
     ci <- t(vapply(nm, function(v) .mod_ci(draws[, v], alpha), numeric(2)))
     data.frame(estimate = est,
@@ -743,7 +836,8 @@
 #' Aggregates the gaps (observed minus imputed untreated outcomes) of a fit
 #' with a moderator, \code{fect(..., moderator = "M")}, into effect
 #' modification (EM) estimates, with a bootstrap that resamples units (or
-#' clusters) and refits the first stage in every draw.
+#' clusters) and refits the first stage in every draw, or a jackknife that
+#' leaves out one unit (or cluster) at a time.
 #'
 #' For a binary or categorical moderator it returns EM in levels (the mean
 #' gap of each moderator group), the overall EM contrast (target minus
@@ -777,17 +871,29 @@
 #'   curve (the last \code{k} pre-treatment periods held out together), for
 #'   the moderator-curve plot.
 #' @param k the number of held-out periods for \code{heldout}.
-#' @param nboots number of bootstrap draws (0: point estimates only).
+#' @param nboots number of bootstrap draws (0: point estimates only). The
+#'   jackknife ignores it, except that 0 still gives point estimates only.
+#' @param vartype \code{"bootstrap"} (default) or \code{"jackknife"}. The
+#'   bootstrap reports percentile intervals. The jackknife refits every stage
+#'   once per unit (or cluster) left out, and reports the jackknife standard
+#'   error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
+#'   \bar\theta)^2}} over the \eqn{n} replicates, with normal intervals
+#'   around the full-sample estimate. Its Wald test uses the jackknife
+#'   covariance with a chi-squared reference, and its simultaneous band and
+#'   flatness test are sup-t versions calibrated on Gaussian draws from that
+#'   covariance.
 #' @param cl a vector of cluster labels named by unit id; whole clusters
-#'   are resampled. Default: the clusters of \code{fect(..., cl = )}, else
-#'   units.
+#'   are resampled (bootstrap) or left out (jackknife). Default: the
+#'   clusters of \code{fect(..., cl = )}, else units.
 #' @param strata a vector of strata labels named by unit id; units are
 #'   resampled within strata (for example the cells of a randomized design).
+#'   Not used by the jackknife.
 #' @param boot.units a list of bootstrap draws, each a vector of unit ids
 #'   (with repeats), used instead of drawing; for reproducing earlier draws.
-#' @param seed random seed for the draws.
+#'   Not with the jackknife.
+#' @param seed random seed for the bootstrap draws.
 #' @param cores number of cores (forked processes; 1 on Windows).
-#' @param alpha level of the percentile intervals (default 0.05).
+#' @param alpha level of the intervals (default 0.05).
 #' @param keep.draws logical; keep the draws in the output.
 #' @param event.time optional event times, as a data frame with the two
 #'   index columns and a column of event times in the paper's convention
@@ -813,10 +919,12 @@
 #' }
 #' @export
 fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
-                          event.time = NULL, nboots = 200, cl = NULL, strata = NULL,
+                          event.time = NULL, nboots = 200, vartype = c("bootstrap", "jackknife"),
+                          cl = NULL, strata = NULL,
                           boot.units = NULL, seed = NULL, cores = 1,
                           alpha = 0.05, keep.draws = TRUE) {
     mo <- .mod_check(x)
+    vartype <- match.arg(vartype)
     lv <- .mod_levels(mo, levels)
     cells <- .mod_set_rel(mo, mo$cells, event.time)
     tr <- cells$D == 1
@@ -834,35 +942,36 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
         }
     }
     .mod_support_msg(cells, mo$period.fx, opt$ho$k)
-    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells)
+    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
+                  vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (mo$type == "discrete") {
         nm <- c(paste0("lev", seq_len(cells$G)), "post", "std", "nc")
-        est <- .mod_summ(pt, dr, nm, alpha)
+        est <- .mod_summ(pt, dr, nm, alpha, vartype)
         est$term <- c(paste0("EM level: ", mo$levels),
                       paste0("EM contrast: ", mo$levels[lv[2]], " - ", mo$levels[lv[1]]),
                       "standardized contrast",
                       paste0("negative control: ", mo$levels[lv[2]], " (placebo ", mo$levels[lv[1]], ")"))
         bt <- do.call(rbind, lapply(post.times, function(s) {
             nm <- c(paste0("lev", seq_len(cells$G), "_", s), paste0("post_", s))
-            e <- .mod_summ(pt, dr, nm, alpha)
+            e <- .mod_summ(pt, dr, nm, alpha, vartype)
             e$event.time <- s
             e$term <- c(mo$levels, "contrast")
             e
         }))
         curve <- NULL
     } else {
-        est <- .mod_summ(pt, dr, c("post", "avgslope"), alpha)
+        est <- .mod_summ(pt, dr, c("post", "avgslope"), alpha, vartype)
         est$term <- c("slope (least squares)", "average slope")
         bt <- do.call(rbind, lapply(post.times, function(s) {
-            e <- .mod_summ(pt, dr, paste0("post_", s), alpha)
+            e <- .mod_summ(pt, dr, paste0("post_", s), alpha, vartype)
             e$event.time <- s
             e$term <- "slope"
             e
         }))
-        curve <- .mod_curve(pt, dr, grid, "poc_", "post-treatment", alpha)
+        curve <- .mod_curve(pt, dr, grid, "poc_", "post-treatment", alpha, vartype)
         if (isTRUE(heldout)) {
-            curve <- rbind(curve, .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha))
+            curve <- rbind(curve, .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha, vartype))
         }
     }
     est <- est[, c("term", "estimate", "se", "ci.lower", "ci.upper")]
@@ -871,6 +980,7 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
     out <- list(estimates = est, by.time = bt, curve = curve, type = mo$type,
                 levels = mo$levels, contrast.levels = if (mo$type == "discrete") mo$levels[lv] else NULL,
                 moderator = mo$name, period.fx = mo$period.fx, nboots = if (is.null(dr)) 0L else nrow(dr),
+                vartype = vartype,
                 n.failed = if (is.null(dr)) 0L else sum(!stats::complete.cases(dr[, "post", drop = FALSE])),
                 alpha = alpha, pt = pt, k = opt$ho$k, grid = grid,
                 hist = if (mo$type == "continuous") list(post = cells$m[tr],
@@ -882,15 +992,27 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
     out
 }
 
-.mod_curve <- function(pt, dr, grid, prefix, panel, alpha) {
+.mod_curve <- function(pt, dr, grid, prefix, panel, alpha, vartype = "bootstrap") {
     cols <- paste0(prefix, seq_along(grid))
     if (!all(cols %in% names(pt))) return(NULL)
-    e <- .mod_summ(pt, dr, cols, alpha)
+    e <- .mod_summ(pt, dr, cols, alpha, vartype)
     sb <- if (is.null(dr)) matrix(NA_real_, length(grid), 2) else
-        .mod_simband(dr[, cols, drop = FALSE], alpha)
+        .mod_simband(dr[, cols, drop = FALSE], alpha, e$estimate, vartype)
     data.frame(panel = panel, moderator = grid, estimate = e$estimate, se = e$se,
                ci.lower = e$ci.lower, ci.upper = e$ci.upper,
                band.lower = sb[, 1], band.upper = sb[, 2])
+}
+
+## one line on how the intervals were computed
+.mod_print_vartype <- function(x) {
+    if (is.null(x$nboots) || x$nboots == 0) return(invisible())
+    if (identical(x$vartype, "jackknife")) {
+        cat("Jackknife: ", x$nboots, " leave-one-out replicates; ", round(100 * (1 - x$alpha)),
+            "% normal intervals\n", sep = "")
+    } else {
+        cat("Bootstrap: ", x$nboots, " draws; ", round(100 * (1 - x$alpha)),
+            "% percentile intervals\n", sep = "")
+    }
 }
 
 #' @export
@@ -900,10 +1022,7 @@ print.fect_moderate <- function(x, digits = 3, ...) {
     cat("Period effects:", switch(x$period.fx, specific = "moderator-specific",
                                   linear = "linear in the moderator",
                                   common = "common"), "\n")
-    if (x$nboots > 0) {
-        cat("Bootstrap: ", x$nboots, " draws; ", round(100 * (1 - x$alpha)),
-            "% percentile intervals\n", sep = "")
-    }
+    .mod_print_vartype(x)
     e <- x$estimates
     e[, -1] <- round(e[, -1], digits)
     print(e, row.names = FALSE)
@@ -940,7 +1059,11 @@ print.fect_moderate <- function(x, digits = 3, ...) {
 #' rejects when the 90\% percentile interval lies inside the margin; and,
 #' for a continuous moderator, the flatness test of the held-out curve
 #' (sup-t over the grid after removing the curve's mean, scaled by the MAD
-#' of the draws), with pointwise and simultaneous bands. Failing to reject
+#' of the draws), with pointwise and simultaneous bands. With
+#' \code{vartype = "jackknife"}, the Wald test uses the jackknife covariance
+#' and a chi-squared reference, the equivalence test uses two one-sided
+#' z-tests with the jackknife standard error, and the flatness test scales
+#' by the jackknife standard errors. Failing to reject
 #' the Wald null does not support parallel bias; the checks speak to the
 #' post-treatment condition only through an assumption that links pre- and
 #' post-treatment trend bias.
@@ -963,6 +1086,7 @@ print.fect_moderate <- function(x, digits = 3, ...) {
 #'   are sector-specific and the target is the regulated sector).
 #' @param boot.strata optional bootstrap strata: a data frame with the two
 #'   index columns and a column of strata; units are resampled within strata.
+#'   Not used by the jackknife.
 #' @param strata for \code{contrast = "nc"}: the strata, as a data frame
 #'   with the two index columns and a stratum column (default: calendar
 #'   period by event time).
@@ -990,10 +1114,11 @@ print.fect_moderate <- function(x, digits = 3, ...) {
 fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
                     contrast = c("em", "nc"), levels = NULL, target = NULL, strata = NULL,
                     post.time = NULL, margin = NULL, grid = NULL,
-                    event.time = NULL, nboots = 200, cl = NULL,
-                    boot.strata = NULL, boot.units = NULL, seed = NULL,
+                    event.time = NULL, nboots = 200, vartype = c("bootstrap", "jackknife"),
+                    cl = NULL, boot.strata = NULL, boot.units = NULL, seed = NULL,
                     cores = 1, alpha = 0.05, keep.draws = TRUE) {
     mo <- .mod_check(x)
+    vartype <- match.arg(vartype)
     k.type <- match.arg(k.type)
     contrast <- match.arg(contrast)
     lv <- if (is.null(target)) .mod_levels(mo, levels) else c(ref = 1L, tgt = 2L)
@@ -1036,27 +1161,36 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
         opt$ho.grid <- grid
     }
     .mod_support_msg(cells, mo$period.fx, k)
-    r <- .mod_run(mo, opt, nboots, seed, cl, boot.strata, boot.units, cores, cells = cells)
+    r <- .mod_run(mo, opt, nboots, seed, cl, boot.strata, boot.units, cores, cells = cells,
+                  vartype = vartype)
     pt <- r$pt; dr <- r$draws
-    blk <- .mod_summ(pt, dr, paste0("ho_", seq_len(k)), alpha)
+    blk <- .mod_summ(pt, dr, paste0("ho_", seq_len(k)), alpha, vartype)
     blk$event.time <- -seq_len(k); blk$type <- "held-out (block)"
     sg <- NULL
     if (length(singles)) {
-        sg <- .mod_summ(pt, dr, paste0("loo_", singles), alpha)
+        sg <- .mod_summ(pt, dr, paste0("loo_", singles), alpha, vartype)
         sg$event.time <- -singles; sg$type <- "held-out (single)"
     }
-    po <- .mod_summ(pt, dr, paste0("post_", post.times), alpha)
+    po <- .mod_summ(pt, dr, paste0("post_", post.times), alpha, vartype)
     po$event.time <- post.times; po$type <- "post-treatment"
     est <- rbind(blk, sg, po)
     est <- est[order(est$event.time), c("event.time", "type", "estimate", "se", "ci.lower", "ci.upper")]
     rownames(est) <- NULL
     hn <- paste0("ho_", seq_len(k))
-    wald <- if (is.null(dr)) NULL else .mod_wald(unname(pt[hn]), dr[, hn, drop = FALSE])
+    wald <- if (is.null(dr)) NULL else .mod_wald(unname(pt[hn]), dr[, hn, drop = FALSE], vartype)
     post.nm <- if (is.null(post.time)) "post" else paste0("post_", post.time)
     if (!post.nm %in% names(pt)) stop("No post-treatment cells at post.time.", call. = FALSE)
     if (is.null(margin)) margin <- abs(unname(pt[post.nm])) / 2
     equiv <- NULL
-    if (!is.null(dr)) {
+    if (!is.null(dr) && vartype == "jackknife") {
+        ## two one-sided z-tests with the jackknife se
+        a0 <- unname(pt["ho_avg"]); se <- .mod_jk_se(dr[, "ho_avg"])
+        p <- max(stats::pnorm((a0 + margin) / se, lower.tail = FALSE),
+                 stats::pnorm((a0 - margin) / se))
+        equiv <- list(estimate = a0, se = se, ci90 = a0 + c(-1, 1) * stats::qnorm(.95) * se,
+                      margin = margin, p = p, reject = isTRUE(p <= 0.05),
+                      post = unname(pt[post.nm]), post.se = .mod_jk_se(dr[, post.nm]))
+    } else if (!is.null(dr)) {
         a <- dr[, "ho_avg"]; a <- a[is.finite(a)]
         p <- max(mean(a <= -margin), mean(a >= margin))
         ci90 <- unname(stats::quantile(a, c(.05, .95)))
@@ -1066,10 +1200,10 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
     }
     flat <- NULL; curve <- NULL
     if (mo$type == "continuous") {
-        curve <- .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha)
+        curve <- .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha, vartype)
         if (!is.null(dr)) {
             cols <- paste0("hoc_", seq_along(grid))
-            flat <- .mod_flat(unname(pt[cols]), dr[, cols, drop = FALSE])
+            flat <- .mod_flat(unname(pt[cols]), dr[, cols, drop = FALSE], vartype)
         }
     }
     out <- list(estimates = est, wald = wald, equiv = equiv, flat = flat, curve = curve,
@@ -1077,7 +1211,7 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
                 type = mo$type, moderator = mo$name,
                 contrast.levels = if (!is.null(target)) c("placebo", "target") else
                     if (mo$type == "discrete") mo$levels[lv] else NULL,
-                post.time = post.time, nboots = if (is.null(dr)) 0L else nrow(dr),
+                post.time = post.time, nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype,
                 alpha = alpha, pt = pt, grid = grid, call = match.call())
     if (isTRUE(keep.draws)) out$draws <- dr
     class(out) <- "fect_pb"
@@ -1092,6 +1226,7 @@ print.fect_pb <- function(x, digits = 3, ...) {
     cat("Held-out gaps:", what, x$moderator, "\n")
     cat("Last ", x$k, " pre-treatment periods held out together (k.type = \"",
         x$k.type, "\"); ", x$n.single, " earlier periods held out one at a time\n", sep = "")
+    .mod_print_vartype(x)
     e <- x$estimates
     e[, 3:6] <- round(e[, 3:6], digits)
     print(e, row.names = FALSE)
@@ -1149,7 +1284,8 @@ print.fect_pb <- function(x, digits = 3, ...) {
 #' \eqn{H}. The GPS model is fitted on the treated cells, pooled over
 #' periods: a logit for a binary moderator, a normal linear model for a
 #' continuous one (\eqn{r_t(m \mid h)} is the normal density at \eqn{m}).
-#' Every bootstrap draw refits the first stage and the GPS model. The held-out
+#' Every bootstrap draw or jackknife replicate refits the first stage and the
+#' GPS model. The held-out
 #' gaps (the last \code{k} pre-treatment periods held out together) are
 #' weighted the same way, and the balance of \eqn{H} between moderator
 #' groups (binary) or its correlation with the moderator (continuous) is
@@ -1185,9 +1321,11 @@ print.fect_pb <- function(x, digits = 3, ...) {
 #' }
 #' @export
 fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL,
-                    nboots = 200, cl = NULL, strata = NULL, boot.units = NULL,
+                    nboots = 200, vartype = c("bootstrap", "jackknife"), cl = NULL,
+                    strata = NULL, boot.units = NULL,
                     seed = NULL, cores = 1, alpha = 0.05, keep.draws = TRUE) {
     mo <- .mod_check(x)
+    vartype <- match.arg(vartype)
     lv <- .mod_levels(mo, levels)
     if (!inherits(gps, "formula") || length(gps) != 2L) {
         stop("\"gps\" must be a one-sided formula such as ~ h1 + h2.", call. = FALSE)
@@ -1233,38 +1371,39 @@ fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL
         if (is.null(grid)) grid <- .mod_grid(cells$m[tr])
         opt$grid <- grid; opt$window <- range(grid); opt$ho.grid <- grid
     }
-    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells)
+    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
+                  vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (type == "discrete") {
         nm <- c(paste0("lev", seq_len(cells$G)), "post")
-        est <- .mod_summ(pt, dr, nm, alpha)
+        est <- .mod_summ(pt, dr, nm, alpha, vartype)
         est$term <- c(paste0("CM level: ", mo$levels),
                       paste0("CM contrast: ", mo$levels[lv[2]], " - ", mo$levels[lv[1]]))
     } else {
-        est <- .mod_summ(pt, dr, "post", alpha)
+        est <- .mod_summ(pt, dr, "post", alpha, vartype)
         est$term <- "CM slope (weighted least squares)"
     }
     est <- est[, c("term", "estimate", "se", "ci.lower", "ci.upper")]
     bt <- do.call(rbind, lapply(post.times, function(s) {
-        e <- .mod_summ(pt, dr, paste0("post_", s), alpha)
+        e <- .mod_summ(pt, dr, paste0("post_", s), alpha, vartype)
         e$event.time <- s
         e
     }))
-    ho <- .mod_summ(pt, dr, paste0("ho_", seq_len(k)), alpha)
+    ho <- .mod_summ(pt, dr, paste0("ho_", seq_len(k)), alpha, vartype)
     ho$event.time <- -seq_len(k)
     hn <- paste0("ho_", seq_len(k))
-    wald <- if (is.null(dr)) NULL else .mod_wald(unname(pt[hn]), dr[, hn, drop = FALSE])
+    wald <- if (is.null(dr)) NULL else .mod_wald(unname(pt[hn]), dr[, hn, drop = FALSE], vartype)
     ## balance on H among treated cells, before and after weighting
     w <- gfun(cells)
     bal <- .mod_balance(cells, tr, H, w, type, lv)
     curve <- if (type == "continuous") rbind(
-        .mod_curve(pt, dr, grid, "poc_", "post-treatment", alpha),
-        .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha)) else NULL
+        .mod_curve(pt, dr, grid, "poc_", "post-treatment", alpha, vartype),
+        .mod_curve(pt, dr, grid, "hoc_", "held-out", alpha, vartype)) else NULL
     out <- list(estimates = est, by.time = bt, heldout = ho, wald = wald, balance = bal,
                 curve = curve, weights = summary(w[tr]), gps = gps, type = type,
                 moderator = mo$name, levels = mo$levels,
                 contrast.levels = if (type == "discrete") mo$levels[lv] else NULL,
-                k = k, grid = grid, nboots = if (is.null(dr)) 0L else nrow(dr),
+                k = k, grid = grid, nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype,
                 alpha = alpha, pt = pt, call = match.call(),
                 hist = if (type == "continuous") list(post = cells$m[tr],
                     heldout = cells$m[cells$D == 0 & !is.na(cells$rel) & cells$rel >= -k & cells$rel <= -1]) else NULL)
@@ -1298,6 +1437,7 @@ fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL
 print.fect_cm <- function(x, digits = 3, ...) {
     cat("Causal moderation by", x$moderator, "with inverse-GPS weights, GPS model",
         deparse(x$gps), "\n")
+    .mod_print_vartype(x)
     e <- x$estimates; e[, -1] <- round(e[, -1], digits); print(e, row.names = FALSE)
     cat("\nWeighted held-out differences (last", x$k, "periods held out together):\n")
     h <- x$heldout; h[, 1:4] <- round(h[, 1:4], digits)
@@ -1327,31 +1467,33 @@ print.fect_cm <- function(x, digits = 3, ...) {
 #'   data frame of the group means and the difference by period after the
 #'   spell.
 #' @export
-fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200, cl = NULL,
+fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
+                           vartype = c("bootstrap", "jackknife"), cl = NULL,
                            strata = NULL, boot.units = NULL, seed = NULL, cores = 1,
                            alpha = 0.05, keep.draws = TRUE) {
     mo <- .mod_check(x)
+    vartype <- match.arg(vartype)
     if (mo$type != "discrete") stop("fect_carryover() needs a discrete moderator.", call. = FALSE)
     lv <- .mod_levels(mo, levels)
     L <- as.integer(L)
     opt <- list(type = mo$type, period.fx = mo$period.fx, Xmain = mo$Xmain,
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = mo$cells$G, post = FALSE,
                 carry = L)
-    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores)
+    r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
         stop("No untreated periods follow a treatment spell.", call. = FALSE)
     }
     est <- do.call(rbind, lapply(seq_len(L), function(s) {
         nm <- c(paste0("carrylev", c(lv[["ref"]], lv[["tgt"]]), "_", s), paste0("carry_", s))
-        e <- .mod_summ(pt, dr, nm, alpha)
+        e <- .mod_summ(pt, dr, nm, alpha, vartype)
         e$period.after <- s
         e$term <- c(mo$levels[lv], "difference")
         e
     }))
     est <- est[, c("period.after", "term", "estimate", "se", "ci.lower", "ci.upper")]
     out <- list(estimates = est, moderator = mo$name, L = L, pt = pt, alpha = alpha,
-                nboots = if (is.null(dr)) 0L else nrow(dr), call = match.call())
+                nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype, call = match.call())
     if (isTRUE(keep.draws)) out$draws <- dr
     class(out) <- "fect_carryover"
     out
@@ -1361,6 +1503,7 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200, cl = NULL,
 print.fect_carryover <- function(x, digits = 3, ...) {
     cat("Carryover check by", x$moderator, ": first", x$L,
         "untreated period(s) after a spell held out\n")
+    .mod_print_vartype(x)
     e <- x$estimates; e[, 3:6] <- round(e[, 3:6], digits); print(e, row.names = FALSE)
     invisible(x)
 }

@@ -18,6 +18,7 @@ fect_pb(
   grid = NULL,
   event.time = NULL,
   nboots = 200,
+  vartype = c("bootstrap", "jackknife"),
   cl = NULL,
   boot.strata = NULL,
   boot.units = NULL,
@@ -53,9 +54,6 @@ contrasts then compare target with placebo cells, while the first
 stage keeps the moderator's period effects (as when the period effects
 are sector-specific and the target is the regulated sector).}
 
-\item{boot.strata}{optional bootstrap strata: a data frame with the two
-index columns and a column of strata; units are resampled within strata.}
-
 \item{strata}{for \code{contrast = "nc"}: the strata, as a data frame
 with the two index columns and a stratum column (default: calendar
 period by event time).}
@@ -77,20 +75,36 @@ before it), to replace the ones fect computes from the treatment. Cells
 with a missing value keep fect's event time if treated and get none if
 untreated.}
 
-\item{nboots}{number of bootstrap draws (0: point estimates only).}
+\item{nboots}{number of bootstrap draws (0: point estimates only). The
+jackknife ignores it, except that 0 still gives point estimates only.}
+
+\item{vartype}{\code{"bootstrap"} (default) or \code{"jackknife"}. The
+bootstrap reports percentile intervals. The jackknife refits every stage
+once per unit (or cluster) left out, and reports the jackknife standard
+error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
+\bar\theta)^2}} over the \eqn{n} replicates, with normal intervals
+around the full-sample estimate. Its Wald test uses the jackknife
+covariance with a chi-squared reference, and its simultaneous band and
+flatness test are sup-t versions calibrated on Gaussian draws from that
+covariance.}
 
 \item{cl}{a vector of cluster labels named by unit id; whole clusters
-are resampled. Default: the clusters of \code{fect(..., cl = )}, else
-units.}
+are resampled (bootstrap) or left out (jackknife). Default: the
+clusters of \code{fect(..., cl = )}, else units.}
+
+\item{boot.strata}{optional bootstrap strata: a data frame with the two
+index columns and a column of strata; units are resampled within strata.
+Not used by the jackknife.}
 
 \item{boot.units}{a list of bootstrap draws, each a vector of unit ids
-(with repeats), used instead of drawing; for reproducing earlier draws.}
+(with repeats), used instead of drawing; for reproducing earlier draws.
+Not with the jackknife.}
 
-\item{seed}{random seed for the draws.}
+\item{seed}{random seed for the bootstrap draws.}
 
 \item{cores}{number of cores (forked processes; 1 on Windows).}
 
-\item{alpha}{level of the percentile intervals (default 0.05).}
+\item{alpha}{level of the intervals (default 0.05).}
 
 \item{keep.draws}{logical; keep the draws in the output.}
 }
@@ -128,7 +142,11 @@ within a margin, by default half the post-treatment contrast, which
 rejects when the 90\% percentile interval lies inside the margin; and,
 for a continuous moderator, the flatness test of the held-out curve
 (sup-t over the grid after removing the curve's mean, scaled by the MAD
-of the draws), with pointwise and simultaneous bands. Failing to reject
+of the draws), with pointwise and simultaneous bands. With
+\code{vartype = "jackknife"}, the Wald test uses the jackknife covariance
+and a chi-squared reference, the equivalence test uses two one-sided
+z-tests with the jackknife standard error, and the flatness test scales
+by the jackknife standard errors. Failing to reject
 the Wald null does not support parallel bias; the checks speak to the
 post-treatment condition only through an assumption that links pre- and
 post-treatment trend bias.

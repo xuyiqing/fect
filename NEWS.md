@@ -19,7 +19,9 @@ Following Zhang, Qin and Xu (2026).
   - `plot()` draws the parallel bias plot; `plot(<fect_moderate>, type = "curve")` draws the moderator curve.
 - **`fect_cm()`** estimates causal moderation (CM) by inverse generalized propensity-score weights, with covariate balance and weighted held-out differences.
 - **`fect_carryover()`** compares the groups' gaps in the untreated periods right after a treatment spell ends.
-- **Bootstrap.** Every function resamples units or clusters and refits the imputation model in each draw.
+- **Inference.** Every function resamples units or clusters and refits the imputation model in each draw (bootstrap, the default, with percentile intervals).
+  - `vartype = "jackknife"` instead leaves out one unit, or one cluster, at a time and refits every stage. It reports jackknife standard errors with normal intervals.
+  - With the jackknife, the Wald test uses the jackknife covariance and a chi-squared reference, the equivalence test uses two one-sided z-tests, and the simultaneous band and flatness test are sup-t versions.
 - **Data.** `sim_mod`, simulated with known effects, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
 - **Manual.** The effect-heterogeneity chapter is rewritten around these tools.
 

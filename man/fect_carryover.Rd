@@ -9,6 +9,7 @@ fect_carryover(
   L = 1,
   levels = NULL,
   nboots = 200,
+  vartype = c("bootstrap", "jackknife"),
   cl = NULL,
   strata = NULL,
   boot.units = NULL,
@@ -26,23 +27,36 @@ fect_carryover(
 \item{levels}{for a moderator with more than two levels, the reference
 and target levels of the contrast (default: the first two).}
 
-\item{nboots}{number of bootstrap draws (0: point estimates only).}
+\item{nboots}{number of bootstrap draws (0: point estimates only). The
+jackknife ignores it, except that 0 still gives point estimates only.}
+
+\item{vartype}{\code{"bootstrap"} (default) or \code{"jackknife"}. The
+bootstrap reports percentile intervals. The jackknife refits every stage
+once per unit (or cluster) left out, and reports the jackknife standard
+error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
+\bar\theta)^2}} over the \eqn{n} replicates, with normal intervals
+around the full-sample estimate. Its Wald test uses the jackknife
+covariance with a chi-squared reference, and its simultaneous band and
+flatness test are sup-t versions calibrated on Gaussian draws from that
+covariance.}
 
 \item{cl}{a vector of cluster labels named by unit id; whole clusters
-are resampled. Default: the clusters of \code{fect(..., cl = )}, else
-units.}
+are resampled (bootstrap) or left out (jackknife). Default: the
+clusters of \code{fect(..., cl = )}, else units.}
 
 \item{strata}{a vector of strata labels named by unit id; units are
-resampled within strata (for example the cells of a randomized design).}
+resampled within strata (for example the cells of a randomized design).
+Not used by the jackknife.}
 
 \item{boot.units}{a list of bootstrap draws, each a vector of unit ids
-(with repeats), used instead of drawing; for reproducing earlier draws.}
+(with repeats), used instead of drawing; for reproducing earlier draws.
+Not with the jackknife.}
 
-\item{seed}{random seed for the draws.}
+\item{seed}{random seed for the bootstrap draws.}
 
 \item{cores}{number of cores (forked processes; 1 on Windows).}
 
-\item{alpha}{level of the percentile intervals (default 0.05).}
+\item{alpha}{level of the intervals (default 0.05).}
 
 \item{keep.draws}{logical; keep the draws in the output.}
 }

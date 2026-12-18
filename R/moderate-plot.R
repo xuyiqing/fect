@@ -11,7 +11,7 @@
 #' event time: the last \code{k} pre-treatment periods held out together
 #' (orange), the earlier periods held out one at a time (grey) and the
 #' post-treatment contrasts from the full first stage (blue), with
-#' percentile intervals. The joint Wald test's p-value is printed in the
+#' percentile (bootstrap) or normal (jackknife) intervals. The joint Wald test's p-value is printed in the
 #' corner.
 #'
 #' @param x a \code{fect_pb} object.
