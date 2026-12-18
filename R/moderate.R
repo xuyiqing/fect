@@ -48,6 +48,10 @@
              "first stage has unit effects, moderator-specific period effects ",
              "and covariates.", call. = FALSE)
     }
+    if (isTRUE(ev("binary", FALSE))) {
+        stop("\"moderator\" does not support binary = TRUE in this version: ",
+             "the first stage is linear.", call. = FALSE)
+    }
     if (isTRUE(cm)) {
         stop("\"moderator\" and \"cm = TRUE\" are two routes to moderation; use ",
              "one. For causal moderation with a moderator, see fect_cm().",

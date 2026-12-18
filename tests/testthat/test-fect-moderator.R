@@ -41,6 +41,10 @@ test_that("argument checks", {
                  "fe")
     expect_error(fect(Y ~ D, data = d, index = c("id", "time"), moderator = "M",
                       moderator.fe = "bogus"))
+    ## a binary outcome stops rather than fitting the linear first stage
+    d$Yb <- as.integer(d$Y > 0)
+    expect_error(fect(Yb ~ D, data = d, index = c("id", "time"), moderator = "M",
+                      binary = TRUE), "binary")
 })
 
 test_that("a moderator that varies before treatment is fixed at its last pre-treatment value", {
