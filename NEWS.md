@@ -1,27 +1,87 @@
 <!-- markdownlint-disable MD025 -->
 # fect 2.5.3
 
-New tools for treatment effects that differ by a moderator, following Zhang, Qin and Xu (2026). Existing calls and their results do not change.
+Calls without `moderator` do not change.
 
-* `fect(..., moderator = "M")` fits the imputation first stage with period effects that differ by the moderator: one set per group for a binary or categorical moderator, or period effects linear in a continuous one (`moderator.fe = "common"` shares them across groups). The moderator is fixed at each unit's last value before treatment, with a message if it varies before that (`moderator.fix = FALSE` uses it as observed). Available with `method = "fe"`.
-* `fect_moderate()` returns effect modification (EM) in levels, the EM contrast, the contrast standardized by period and time since treatment, and the negative control (NC) estimate. For a continuous moderator it returns the least-squares slope, the average slope and a local-linear kernel curve with pointwise and simultaneous bands. Intervals come from a bootstrap that resamples units or clusters and refits the first stage in every draw.
-* `fect_pb()` holds the last `k` pre-treatment periods out of the first stage (and earlier periods one at a time) and returns their EM or NC contrasts, a joint Wald test and an equivalence test; for a continuous moderator, a flatness test and a simultaneous band. `plot()` draws the parallel bias plot, and `plot(<fect_moderate>, type = "curve")` the moderator-curve plot.
-* `fect_cm()` estimates causal moderation (CM) by weighting the gaps with the inverse of a generalized propensity score fitted on pre-treatment covariates, and reports covariate balance and weighted held-out differences. `fect_carryover()` compares the groups' gaps in the untreated periods right after a treatment spell ends.
-* New datasets: `sim_mod`, a simulated panel with a known truth, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
-* The user manual's effect-heterogeneity chapter is rewritten around these tools.
+## New: tools for treatment effects that differ by a moderator
+
+Following Zhang, Qin and Xu (2026).
+
+- **`fect(..., moderator = "M")`** fits the imputation model with period effects that differ by the moderator.
+  - A binary or categorical moderator gets one set of period effects per group. A continuous one gets period effects linear in M. `moderator.fe = "common"` shares them across groups.
+  - M is fixed at each unit's last value before treatment, with a message if it varies before that. `moderator.fix = FALSE` uses it as observed.
+  - Works with `method = "fe"`.
+- **`fect_moderate()`** reports effect modification (EM).
+  - Discrete moderator: EM in levels, the EM contrast, the contrast standardized by period and time since treatment, and the negative-control (NC) estimate.
+  - Continuous moderator: the least-squares slope, the average slope, and a kernel curve with pointwise and simultaneous bands.
+- **`fect_pb()`** tests parallel bias on held-out pre-treatment periods.
+  - It returns the held-out EM or NC contrasts, a joint Wald test and an equivalence test, and for a continuous moderator a flatness test and a simultaneous band.
+  - `plot()` draws the parallel bias plot; `plot(<fect_moderate>, type = "curve")` draws the moderator curve.
+- **`fect_cm()`** estimates causal moderation (CM) by inverse generalized propensity-score weights, with covariate balance and weighted held-out differences.
+- **`fect_carryover()`** compares the groups' gaps in the untreated periods right after a treatment spell ends.
+- **Bootstrap.** Every function resamples units or clusters and refits the imputation model in each draw.
+- **Data.** `sim_mod`, simulated with known effects, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
+- **Manual.** The effect-heterogeneity chapter is rewritten around these tools.
 
 # fect 2.5.2
 
-* `dloo = TRUE` with covariates now uses the fit's own covariate coefficients by default, the ones behind the treatment effects, as Li and Strezhnev recommend (#204). Each bootstrap or jackknife replicate uses its own refitted coefficients. From 2.4.6 to 2.5.1 the coefficients were re-estimated for each cohort and tested period. That lets them differ by cohort and period in the placebos only, so the placebos could stay flat when the covariate model behind the effects was wrong: in the example in #204, both pre-trend tests passed while the estimated ATT was 3.48 against a true 2. The old behavior is available with the new argument `dloo.beta = "cohort"`. Without covariates, results do not change. Thanks to Anton Strezhnev (University of Wisconsin--Madison) for the report and the analysis behind the change.
-* `dloo = TRUE` now uses the weights (`W`, `W.est`, `W.agg`); before, it ignored them without a message. Each placebo is the weighted average of its two-by-two differences-in-differences (Li and Strezhnev, Appendix, "Weighted imputation"), applied unit by unit to match fect's unit fixed effects: each two-by-two compares the same units, at the same weights, in both periods. The fit weights weight the later-adopting and never-treated units and the two-by-two terms; the aggregation weights weight the tested cohort and the average over cohorts. When every unit's share of its cohort's weight is the same in all periods (unit weights, or a unit weight times a period weight) this is the paper's formula in weighted cohort means, and it equals re-fitting the weighted imputation model on each comparison sample. When weights vary within units in other ways, comparing the same units keeps changes in a cohort's weighted makeup out of the placebos, as the unit fixed effects keep them out of the treatment effects. The placebos then no longer equal the weighted re-fit, and fect says so in a message. `dloo.beta = "cohort"` with covariates stops when the fit weights differ across observations; the default `"common"` uses the fit's weighted coefficients. *Changes results:* weighted fits with `dloo`. Unweighted fits are unchanged.
-* `W` and `W.est` now enter the model fit of `method = "gsynth"`, and of `method = "ife"` with `time.component.from = "nevertreated"`, when no never-treated unit has a missing observation. Before, such a fit left the weights out of the model without a message, although cross-validation scored the candidate numbers of factors with them, and one missing control observation was enough to bring them in. Weighted estimates on such panels change. Unweighted fits, fits with equal weights, fits with `W.agg` alone, and panels with a missing control observation do not. A weighted fit of this kind now iterates, so it takes longer (#207). Thanks to Jiye Shin (jayhaja on GitHub) for the report and the proposed fix.
-* With `CV = TRUE`, `max.iteration` now applies to `method = "gsynth"` and to `method = "ife"` and `"cfe"` with `time.component.from = "nevertreated"`. Before, these fits stopped after 1,000 rounds whatever `max.iteration` was, also under its default of 5,000, and a fit that stopped there gave no convergence warning. A fit changes only if it needed more than 1,000 rounds, or if `max.iteration` was set below the rounds it used (#208). Thanks to Jiye Shin for the report.
-* `loo = TRUE`: the pre-treatment estimates were wrong in periods where units had to be dropped. Holding out a period can leave some units with fewer than `min.T0` untreated observations, and `fect()` then drops those units. In that case it also put the held-out observations of the remaining units back into the first stage, so the estimates for that period were in-sample residuals, pulled toward zero. The held-out observations now stay out. *Changes results:* in those periods, the estimates in `pre.est.att`, their standard errors and intervals, and the tests and plots that use them (`loo.test.out`, `plot(fit, loo = TRUE)`). A period is affected if its `count.on` in `pre.est.att` is smaller than its `count` in `est.att`. Other periods, the treatment effects, the placebo and carryover tests, and `dloo` do not change. In the same periods, `loo = TRUE` with `cl` stopped with the error "dim(X) must have a positive length", and `method = "cfe"` with `time.component.from = "nevertreated"` gave some units the extra fixed effects and covariates of other units; both are fixed.
-* `loo = TRUE` with GSC (`method = "gsynth"`, and `"ife"` or `"cfe"` with `time.component.from = "nevertreated"`): the treated units' loadings and unit effects were fitted on the first rows of the panel, as many as each unit had pre-treatment periods left. When a period in the middle was held out, it therefore went back into the fit and the last pre-treatment period was left out, and with different adoption dates outcomes were matched with other periods' factors. Every tested period but 0 was wrong, also when no unit was dropped. `placeboTest = TRUE` with a `placebo.period` window that does not end at 0 had the same problem. They now use each unit's own periods. *Changes results:* those pre-treatment estimates, their standard errors and intervals, and the tests and plots that use them. Placebo windows that end at 0, fits without `loo` or a placebo window, and the treatment effects do not change.
-* `loo = TRUE` with `method = "cfe"` and the default `time.component.from` refitted each period without the extra fixed effects and covariates: a `cfe` fit reports `method = "fe"` or `"ife"`, and the refits used that. They now refit the `cfe` model. *Changes results:* the pre-treatment estimates and tests of those fits.
-* `permute = TRUE` with `method = "cfe"` and the default `time.component.from`, or with `group.fe` (which fits a `cfe` model), ran the permutation refits as plain FE or IFE, without the extra fixed effects and covariates: a `cfe` fit reports `method = "fe"` or `"ife"`, which passed the check that stops methods the permutation test has no estimator for. The permuted ATTs were those of the plain model, and the p-value compared them with the `cfe` estimate. Such calls now stop before the fit. With `time.component.from = "nevertreated"` they already stopped, but only after the fit. The permutation test runs for `"fe"`, `"ife"` and `"mc"`.
-* `loo = TRUE` with `vartype = "jackknife"` stopped with the error "number of items to replace is not a multiple of replacement length". It now runs. Its `pre.att.boot` has one column per unit, the unit left out; where a period's refit dropped that unit, the column holds the refit's own estimate, since leaving out a unit the refit does not use changes nothing.
-* The F test and the equivalence F test of a jackknife fit (`test.out`, `loo.test.out`, and the tests of `dloo`) treated the leave-one-unit-out estimates as bootstrap draws. Those estimates vary about 1/(N - 1) as much as the estimate itself, so F was about N times too large and its p-values far too small. The tests now use the jackknife covariance, the one behind the reported standard errors. *Changes results:* the F statistics and their p-values, for every `vartype = "jackknife"` fit, and the plots that print them. Estimates, standard errors, intervals and the TOST do not change.
+## New
+
+- **Binary outcomes work again (`binary = TRUE`).** A probit model with interactive fixed effects for a 0/1 outcome, the estimator of Liu and Xu ("Causal Panel Analysis with Binary Outcomes"). From v2.4.7 to v2.5.1 it stopped with a message (issue #160).
+  - It fits on all untreated observations, so treatment reversals are allowed and switch-off effects are reported.
+  - Inference: the jackknife or the nonparametric bootstrap, with the selected number of factors held fixed.
+  - Cross-validation scores the predicted probabilities and also reports the classification error. Rolling cross-validation uses the training floor of the linear models, `max(min.T0, 2 * (r.max + 1))`. `CV.out` also reports fect 1.1.x's information criterion as `PC`.
+  - Weights, `time.component.from = "nevertreated"` and `cm = TRUE` stop with a message.
+  - Liu and Xu's replication files use the tag `gsynth-binary-psrm-r1` (v2.4.5 plus binary). Binary results from this version can differ from it, because cross-validation now uses the training floor and selection rule of v2.4.7.
+- **`group` may vary over time within units**, for example regime type by country-year.
+  - The cohort ATT is then the average effect over each group's treated observations. Cohort-specific dynamic effects are not reported in that case.
+  - A `group` that is constant within units works as before.
+- **`dloo` runs with `method = "ife"` and no factors** (`r = 0`, or no `r`, with `CV = FALSE`), the same model as `method = "fe"` (issue #216).
+  - Set `min.T0 = 1` to keep the units `method = "fe"` keeps; for `"ife"` it defaults to 5.
+  - Factor models with r > 0 or with cross-validation still stop.
+  - An explicit `r = 0` now prints the message that FEct is applied, as a missing `r` already did.
+  - Thanks to Andrew Liang (University of California, San Diego) for the suggestions.
+
+## Changed (results move)
+
+- **`dloo` with covariates uses the fit's own coefficients**, the ones behind the treatment effects, as Li and Strezhnev recommend (issue #204).
+  - Before (v2.4.6 to v2.5.1), the coefficients were re-estimated for each cohort and tested period. A covariate model that was wrong for the effects could then pass the pre-trend tests: in the example in #204, both tests passed while the ATT was 3.48 against a true 2.
+  - `dloo.beta = "cohort"` keeps the old behavior. Fits without covariates do not change.
+  - Thanks to Anton Strezhnev (University of Wisconsin--Madison) for the report and the analysis behind the change.
+- **`dloo` uses the weights** (`W`, `W.est`, `W.agg`), which it ignored without a message.
+  - Each placebo is the weighted average of its two-by-two comparisons, each comparing the same units at the same weights in both periods.
+  - With unit weights, or a unit weight times a period weight, this equals re-fitting the weighted model. Otherwise fect says in a message that it does not.
+  - With covariates, `dloo.beta = "cohort"` stops when the fit weights differ across observations.
+  - Unweighted fits do not change.
+
+## Fixed (results move)
+
+- **Weights now enter GSC fits on a balanced control panel** (`method = "gsynth"`, or `"ife"` with `time.component.from = "nevertreated"`; issue #207).
+  - Before, `W` and `W.est` were left out of the fit without a message when no never-treated unit had a missing observation.
+  - Example: on `simgsynth` with unit weights 1, 2 and 3, the ATT moves from 5.543 to 5.533, the value from copying each control unit as many times as its weight.
+  - Unweighted fits, equal weights, `W.agg` alone, and panels with a missing control observation do not change. Weighted fits of this kind now take longer.
+  - Thanks to Jiye Shin (jayhaja on GitHub) for the report and the proposed fix.
+- **`max.iteration` applies under cross-validation on the never-treated paths** (issue #208).
+  - Before, these fits stopped after 1,000 rounds whatever `max.iteration` was, with no convergence warning.
+  - A fit changes only if it needed more than 1,000 rounds, or if `max.iteration` was set below the rounds it used.
+  - Thanks to Jiye Shin for the report.
+- **`loo = TRUE` keeps the held-out period out of the fit when units are dropped.**
+  - Before, the held-out observations of the remaining units went back into the fit, so those LOO estimates were in-sample residuals, pulled toward zero.
+  - A period is affected if its `count.on` in `pre.est.att` is smaller than its `count` in `est.att`. Its estimates, intervals, and F and TOST tests change.
+  - Example: in the LOO example of the user manual, the last pre-treatment period drops 2 of 226 units; its MC estimate moves from 0.39 to 1.04, and the TOST no longer rejects.
+  - In the same periods, `loo = TRUE` with `cl` no longer stops with an error, and `cfe` with `"nevertreated"` no longer gives units other units' extra fixed effects.
+- **`loo = TRUE` and placebo windows with GSC hold out the right periods.**
+  - Before, a held-out middle period went back into the fit and the last pre-treatment period was left out. Every LOO estimate but period 0 was wrong, and so was a `placebo.period` window not ending at 0.
+  - Placebo windows ending at 0, as in the user manual, do not change.
+- **`loo = TRUE` with `method = "cfe"` refits the `cfe` model**, keeping the extra fixed effects and covariates.
+- **Jackknife F tests use the jackknife variance.**
+  - Before, F was about N times too large and its p-values far too small, for every `vartype = "jackknife"` fit (`test.out`, `loo`, `dloo`).
+  - Estimates, standard errors, intervals and the TOST do not change.
+
+## Fixed (now runs, or now stops)
+
+- **`loo = TRUE` with `vartype = "jackknife"` runs**; it stopped with an error.
+- **`permute = TRUE` with `method = "cfe"` or `group.fe` stops before the fit.** The permutation test has no estimator for `cfe`, and its p-value compared the `cfe` estimate with a plain FE or IFE model.
 
 # fect 2.5.1
 
