@@ -831,11 +831,21 @@ fect.default <- function(
         ## latent-factor / matrix-completion models before the fit. (group.fe
         ## keeps method = "fe" here and is coerced to the cfe backend later, so
         ## it is unaffected.) The default method is already "fe".
-        if (!is.null(method) && !method %in% c("fe")) {
+        ## method = "ife" with no factors is the same model as "fe" (fect turns
+        ## "fe" into "ife" with r = 0 below), so it is allowed when the number
+        ## of factors is fixed at zero: a single r = 0 with CV off, or no r
+        ## with CV = FALSE (which falls back to r = 0). Issue #216. Note that
+        ## min.T0 defaults to 5 for "ife" and 1 for "fe", so the two drop
+        ## different units unless min.T0 is set.
+        dloo.ife.r0 <- identical(method, "ife") && !isTRUE(CV) &&
+            ((length(r) == 1 && isTRUE(r == 0)) ||
+             (is.null(r) && identical(CV, FALSE)))
+        if (!is.null(method) && !method %in% c("fe") && !dloo.ife.r0) {
             stop("\"dloo\" is only supported for additive two-way fixed-effects ",
-                 "imputation (method = \"fe\"). It is not yet validated for ",
-                 "latent-factor / matrix-completion models (ife, mc, gsynth, ",
-                 "both, cfe).")
+                 "imputation (method = \"fe\", or method = \"ife\" with r = 0 ",
+                 "and CV = FALSE). It is not yet validated for ",
+                 "latent-factor / matrix-completion models (ife with r > 0 or ",
+                 "CV, mc, gsynth, both, cfe).")
         }
         ## dloo's closed-form placebo is the not-yet-treated two-way FE model.
         ## Checked here, before the bootstrap it forces, rather than by the
@@ -1413,6 +1423,7 @@ fect.default <- function(
         carryover.rm <- NULL
     }
 
+    min.T0.given <- !is.null(min.T0)
     if (is.null(min.T0)) {
         if (method == "fe") {
             min.T0 <- 1
@@ -1433,6 +1444,7 @@ fect.default <- function(
     ## does. For fe / cfe / binary models, no r means no factors. (Before
     ## 2.4.7 the default was r = 0 and `method = "ife"` without r silently ran
     ## the two-way FE model; the manual's own LOO example did exactly that.)
+    r.given <- !is.null(r)
     if (is.null(r)) {
         if (method == "both") {
             r <- 0:5
@@ -1451,6 +1463,19 @@ fect.default <- function(
         } else {
             r <- 0
         }
+    }
+    ## r = 0 given with method = "ife" and CV off is the same FEct model; say
+    ## so as above, since r is often passed on from another fit's r.cv
+    ## without a look at its value (issue #216).
+    if (r.given && method == "ife" && binary == 0 && length(r) == 1 &&
+        isTRUE(r == 0) && !isTRUE(CV)) {
+        message(
+            "r = 0 and CV = FALSE: FEct (no factors) is applied, the model of ",
+            "method = \"fe\".",
+            if (!min.T0.given) paste0(
+                " min.T0 is 5 here and 1 with method = \"fe\"; set min.T0 = 1 ",
+                "to keep the units method = \"fe\" keeps.")
+        )
     }
 
     ## the default setting of CV
@@ -4484,7 +4509,10 @@ fect.default <- function(
     ## do not cleanly cancel in the DiD, so we hard-stop (backstop to the
     ## argument-level check; also catches any r.cv > 0 path).
     if (isTRUE(dloo)) {
-        if (!is.null(output$method) && !output$method %in% c("fe") ||
+        dloo.ife.ok <- identical(output$method, "ife") &&
+            !is.null(output$r.cv) && isTRUE(output$r.cv == 0)
+        if (!is.null(output$method) && !output$method %in% c("fe") &&
+            !dloo.ife.ok ||
             (!is.null(output$r.cv) && isTRUE(output$r.cv > 0))) {
             stop("\"dloo\" is only supported for additive two-way fixed-effects ",
                  "imputation (method = \"fe\"). It is not yet validated for ",
