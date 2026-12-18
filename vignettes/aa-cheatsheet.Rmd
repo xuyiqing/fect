@@ -54,7 +54,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | **Setting** | **What fect does** | **Notice** |
 |:------------|:-------------------|:--------------|
 | `loo = TRUE` | Sets `se = TRUE`, and turns off `placeboTest` and `carryoverTest`. | messages |
-| `dloo = TRUE` | Sets `se = TRUE`. Needs `method = "fe"` (or `"ife"` with `r = 0` and `CV = FALSE`), `time.component.from = "notyettreated"`, no treatment reversal, a balanced panel before treatment, and `vartype = "bootstrap"` or `"jackknife"`; cannot be combined with `loo`, `placeboTest`, `carryoverTest` or `permute`. Otherwise stops. | message; error |
+| `dloo = TRUE` | Sets `se = TRUE`. Needs `method = "fe"` (or `"ife"` with `r` = 0 and `CV = FALSE`), `time.component.from = "notyettreated"`, no treatment reversal, a balanced panel before treatment, and `vartype = "bootstrap"` or `"jackknife"`; cannot be combined with `loo`, `placeboTest`, `carryoverTest` or `permute`. Otherwise stops. | message; error |
 | `placeboTest = TRUE` without `placebo.period`; `carryoverTest = TRUE` without `carryover.period` | Stops. | error |
 | `placeboTest = TRUE` and `carryoverTest = TRUE` | Stops. | error |
 | `placeboTest` or `carryoverTest` with cross-validation | Stops. This includes `"ife"` or `"gsynth"` without `r`, and `"mc"` without `lambda`, since they cross-validate by default. Give a single `r` or `lambda`. | error |
