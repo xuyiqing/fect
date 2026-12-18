@@ -43,10 +43,10 @@ Following Zhang, Qin and Xu (2026). [Chapter @sec-hte] shows them in use.
 - **`group` may vary over time within units**, for example regime type by country-year.
   - The cohort ATT is then the average effect over each group's treated observations. Cohort-specific dynamic effects are not reported in that case.
   - A `group` that is constant within units works as before.
-- **`dloo` runs with `method = "ife"` and no factors** (`r = 0`, or no `r`, with `CV = FALSE`), the same model as `method = "fe"` (issue #216).
+- **`dloo` runs with `method = "ife"` and no factors** (`r` = 0, or no `r`, with `CV = FALSE`), the same model as `method = "fe"` (issue #216).
   - Set `min.T0 = 1` to keep the units `method = "fe"` keeps; for `"ife"` it defaults to 5.
   - Factor models with r > 0 or with cross-validation still stop.
-  - An explicit `r = 0` now prints the message that FEct is applied, as a missing `r` already did.
+  - An explicit `r` = 0 now prints the message that FEct is applied, as a missing `r` already did.
   - Thanks to Andrew Liang (University of California, San Diego) for the suggestions.
 
 ### Changed (results move)
