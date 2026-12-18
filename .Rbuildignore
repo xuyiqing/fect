@@ -1,5 +1,6 @@
 ^src/.*\.(o|so|dll)$
 ^\.github$
+^\.git$
 ^pkgdown/.*$
 ^.*\.Rproj$
 ^\.Rproj\.user$
@@ -22,3 +23,4 @@
 ^Rplots\.pdf$
 ^\.git$
 ^AGENT_GUIDE\.md$
+^CHANGELOG_binary_merge\.md$

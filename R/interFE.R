@@ -20,11 +20,11 @@ interFE <- function(formula = NULL,
                     binary = FALSE,
                     QR = FALSE,
                     normalize = FALSE) {
-    ## binary outcome (probit) models are not supported in this version
+    ## interFE() has no binary path (it failed with an internal error, #160);
+    ## binary outcomes are fitted by fect(binary = TRUE)
     if (isTRUE(binary == TRUE)) {
-        stop("binary = TRUE is not supported in this version of fect: ",
-             "binary outcome (probit) models cannot be fitted. ",
-             "Leave binary = FALSE (the default).", call. = FALSE)
+        stop("interFE() does not fit binary outcomes: use fect(binary = TRUE) ",
+             "for a Probit model with interactive fixed effects.", call. = FALSE)
     }
     UseMethod("interFE")
 }
