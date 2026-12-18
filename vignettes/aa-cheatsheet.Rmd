@@ -54,7 +54,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | **Setting** | **What fect does** | **Notice** |
 |:------------|:-------------------|:--------------|
 | `loo = TRUE` | Sets `se = TRUE`, and turns off `placeboTest` and `carryoverTest`. | messages |
-| `dloo = TRUE` | Sets `se = TRUE`. Needs `method = "fe"`, `time.component.from = "notyettreated"`, no treatment reversal, a balanced panel before treatment, and `vartype = "bootstrap"` or `"jackknife"`; cannot be combined with `loo`, `placeboTest`, `carryoverTest` or `permute`. Otherwise stops. | message; error |
+| `dloo = TRUE` | Sets `se = TRUE`. Needs `method = "fe"` (or `"ife"` with `r = 0` and `CV = FALSE`), `time.component.from = "notyettreated"`, no treatment reversal, a balanced panel before treatment, and `vartype = "bootstrap"` or `"jackknife"`; cannot be combined with `loo`, `placeboTest`, `carryoverTest` or `permute`. Otherwise stops. | message; error |
 | `placeboTest = TRUE` without `placebo.period`; `carryoverTest = TRUE` without `carryover.period` | Stops. | error |
 | `placeboTest = TRUE` and `carryoverTest = TRUE` | Stops. | error |
 | `placeboTest` or `carryoverTest` with cross-validation | Stops. This includes `"ife"` or `"gsynth"` without `r`, and `"mc"` without `lambda`, since they cross-validate by default. Give a single `r` or `lambda`. | error |
@@ -151,9 +151,9 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | Input | **Description** | **Applicable Methods** |
 |------------------------|------------------------|------------------------|
 | `loo` | Leave-one-period-out goodness-of-fit test (`TRUE/FALSE`). | fe, ife, mc, gsynth |
-| `dloo` | Double (cohort-wise) leave-one-out pre-trend placebos, computed from the in-sample fit without re-fitting (`TRUE/FALSE`). Staggered adoption and a balanced pre-treatment panel only. | fe |
-| `dloo.adjust` | With `dloo = TRUE`: use the pre-treatment-average baseline of @liu2025cohort (`TRUE/FALSE`). | fe |
-| `dloo.beta` | With `dloo = TRUE` and covariates: `"common"` (default) uses the fit's own coefficients; `"cohort"` re-estimates them for each cohort and tested period. | fe |
+| `dloo` | Double (cohort-wise) leave-one-out pre-trend placebos, computed from the in-sample fit without re-fitting (`TRUE/FALSE`). Staggered adoption and a balanced pre-treatment panel only. | fe, ife (r = 0) |
+| `dloo.adjust` | With `dloo = TRUE`: use the pre-treatment-average baseline of @liu2025cohort (`TRUE/FALSE`). | fe, ife (r = 0) |
+| `dloo.beta` | With `dloo = TRUE` and covariates: `"common"` (default) uses the fit's own coefficients; `"cohort"` re-estimates them for each cohort and tested period. | fe, ife (r = 0) |
 | `carryoverTest` | Tests for carryover effects in post-treatment periods (`TRUE/FALSE`). | fe, ife, mc, cfe |
 | `carryover.period` | Range of post-treatment periods for the carryover test (vector). | fe, ife, mc, cfe |
 | `permute` | Permutation test (`TRUE/FALSE`). | fe, ife, mc |
