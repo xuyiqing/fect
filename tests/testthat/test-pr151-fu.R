@@ -377,22 +377,23 @@ test_that("K8: estimand() on a jackknife fit defaults to ci.method = 'normal' fo
 })
 
 
-## -- K9  binary = TRUE stops at once (#160) --------------------------------
+## -- K9  binary = TRUE fits in fect(); interFE() stops with a plain message (#160) --
 
-test_that("K9: binary = TRUE stops at once in fect() and interFE() with a plain message", {
+test_that("K9: binary = TRUE fits in fect() and stops at once in interFE()", {
   skip_on_cran()
   simgsynth <- .fu_data("simgsynth")
   d <- simgsynth
   d$Yb <- as.numeric(d$Y > stats::median(d$Y))
   for (frc in c("two-way", "none")) {
-    expect_error(fect::fect(Yb ~ D + X1 + X2, data = d, index = c("id", "time"),
+    fit <- suppressMessages(fect::fect(Yb ~ D + X1 + X2, data = d, index = c("id", "time"),
                             binary = TRUE, force = frc, r = 0, CV = FALSE,
-                            se = FALSE, parallel = FALSE),
-                 "binary = TRUE is not supported in this version of fect")
+                            se = FALSE, parallel = FALSE))
+    expect_true(is.finite(fit$att.avg))
+    expect_true(all(fit$Y.ct.full >= 0 & fit$Y.ct.full <= 1, na.rm = TRUE))
   }
   expect_error(fect::interFE(Yb ~ D + X1 + X2, data = d, index = c("id", "time"),
                              r = 1, force = "two-way", binary = TRUE, se = FALSE),
-               "binary = TRUE is not supported in this version of fect")
+               "interFE\\(\\) does not fit binary outcomes")
 })
 
 

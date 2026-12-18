@@ -495,7 +495,8 @@ fect_boot <- function(
   dloo.beta = "common",    # dloo with covariates: "cohort" re-estimates beta per cell
   dloo.controls = "not-yet-treated",
   dloo.rawtime = NULL,     # calendar time per row (for cohort/event alignment)
-  dloo.group.map = NULL    # rawgroup<->newgroup map for the per-group breakdown
+  dloo.group.map = NULL,   # rawgroup<->newgroup map for the per-group breakdown
+  cv.seed = NULL           # seed for the binary CV inside each replicate
 ) {
   do_parallel_boot <- isTRUE(parallel) || "boot" %in% as.character(parallel)
   ## dloo overlay bookkeeping: the pre-trend draws are collected per replicate
@@ -825,6 +826,15 @@ fect_boot <- function(
         T.on = T.on,
         T.off = T.off,
         k = k,
+        seed = cv.seed,
+        cv.prop = cv.prop,
+        cv.method = cv.method,
+        cv.nobs = cv.nobs,
+        cv.buffer = cv.buffer,
+        cv.donut = cv.donut,
+        min.T0 = min.T0,
+        cv.rule = cv.rule,
+        max.iteration = max.iteration,
         r = r,
         r.end = r.end,
         QR = QR,
@@ -839,6 +849,9 @@ fect_boot <- function(
       }
     }
   }
+
+  # Rank-zero Probit remains on the binary IFE resampling path.
+  if (binary) method <- "ife"
 
   ## output
   validX <- out$validX
