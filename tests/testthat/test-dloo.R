@@ -331,6 +331,35 @@ test_that("dloo hard-stops on non-fe methods (ife / mc)", {
         "two-way fixed-effects")
 })
 
+test_that("dloo runs for ife with no factors and matches fe (issue #216)", {
+    dat <- make_panel()
+    for (adj in c(FALSE, TRUE)) {
+        fe <- fit_dloo(dat, correct = adj, min.T0 = 1)
+        ## r = 0 with CV off, and no r with CV = FALSE (falls back to r = 0)
+        for (rr in list(0, NULL)) {
+            fi <- suppressMessages(fect(
+                Y ~ D, data = dat, index = c("id", "time"),
+                method = "ife", r = rr, CV = FALSE, force = "two-way",
+                dloo = TRUE, dloo.adjust = adj, min.T0 = 1,
+                parallel = FALSE, nboots = 50, seed = 1))
+            expect_equal(fi$pre.est.att, fe$pre.est.att, tolerance = 1e-10)
+            expect_equal(fi$est.avg, fe$est.avg, tolerance = 1e-10)
+        }
+    }
+})
+
+test_that("dloo still stops for ife with factors or with CV", {
+    dat <- make_panel()
+    for (args in list(list(r = 1, CV = FALSE), list(r = 0, CV = TRUE),
+                      list(r = c(0, 2)))) {
+        expect_error(
+            suppressMessages(do.call(fect, c(list(
+                Y ~ D, data = dat, index = c("id", "time"),
+                method = "ife", dloo = TRUE, parallel = FALSE), args))),
+            "two-way fixed-effects")
+    }
+})
+
 test_that("dloo CIs follow ci.method, matching fect's own machinery", {
     dat <- make_panel()
     fn <- fit_dloo(dat)                                   # normal (default)

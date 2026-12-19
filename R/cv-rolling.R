@@ -135,6 +135,8 @@
 #'   `seed + fold_id` for reproducibility. Default `NULL` (use the
 #'   ambient RNG).
 #' @param verbose If TRUE (default), print per-fold per-r MSPE.
+#' @param binary Fit a Probit IFE model and score probability MSPE. Requires
+#'   `method = "ife"`; treatment reversals are allowed. Default FALSE.
 #' @param ... Additional arguments forwarded to `fect()`. For
 #'   `method = "cfe"`, the user holds CFE structural arguments (`Z`,
 #'   `gamma`, `Q`, `Q.type`, `Q.bspline.degree`, `kappa`, etc.) fixed
@@ -170,9 +172,33 @@ r.cv.rolling <- function(formula,
                           force = "unit",
                           seed = NULL,
                           verbose = TRUE,
+                          binary = FALSE,
                           ...) {
     cv.rule <- match.arg(cv.rule)
     method  <- match.arg(method)
+    if (isTRUE(binary)) {
+        if (method != "ife") stop("Binary rolling CV requires method = 'ife'.")
+        dots <- list(...)
+        reserved <- intersect(names(dots), c("CV", "se", "r", "cv.method", "binary"))
+        if (length(reserved)) stop("Binary rolling CV controls these arguments: ", paste(reserved, collapse=", "))
+        fit <- do.call(fect, c(list(formula=formula, data=data, index=index,
+            method="ife", binary=TRUE, CV=TRUE, se=FALSE, r=c(0,r.max),
+            cv.method="rolling", cv.rule=cv.rule, k=k, cv.nobs=cv.nobs,
+            cv.buffer=cv.buffer, cv.prop=cv.prop, min.T0=min.T0,
+            force=force, seed=seed), dots))
+        losses <- fit$cv.loss.per.fold
+        return(list(r.cv=fit$r.cv, cv.rule=fit$cv.rule,
+            mspe=data.frame(r=fit$CV.out[,"r"], mspe=fit$CV.out[,"MSPE"],
+                se=fit$CV.out[,"MSPE.SE"], pc=fit$CV.out[,"PC"],
+                loglik=fit$CV.out[,"Log-likelihood"], n_holdout=sum(fit$cv.counts),
+                n_folds_used=rowSums(is.finite(losses))),
+            mspe.per.fold=losses, pooled.mspe=fit$cv.pooled.mspe,
+            classification.per.fold=fit$cv.classification.per.fold,
+            folds=fit$cv.folds, failures=fit$cv.failures,
+            k=k, cv.nobs=cv.nobs, cv.buffer=cv.buffer, cv.prop=cv.prop,
+            n.units.masked=length(unique(unlist(lapply(fit$cv.folds,
+                function(f) (f$est.id-1L) %/% nrow(fit$Y.dat)+1L))))))
+    }
     fect_method <- method
     ## Only "gsynth" uses the nevertreated factor estimation sample;
     ## "ife" and "cfe" use notyettreated. On every path the held-out cells
