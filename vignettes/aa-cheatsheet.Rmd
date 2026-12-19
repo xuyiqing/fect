@@ -48,6 +48,9 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `loading.bound = "simplex"` with a method other than `"ife"` or `"gsynth"`, or with `"notyettreated"` | Stops. When the chosen `r` is 0, the bound has no effect. | error; message |
 | `cm = TRUE` with a method other than `"fe"` or `"ife"`, or with `"nevertreated"` | Stops. | error |
 | `method = "both"` with `criterion = "pc"` | Stops. | error |
+| `moderator` with a method other than `"fe"`, or with `binary = TRUE`, `cm = TRUE`, weights, `"nevertreated"`, extra `index` columns, `Z`, a `force` other than `"two-way"`, or `carryover.rm` / `carryover.period` | Stops. | error |
+| `moderator` that varies within a unit before its first treated period | Fixes it at the unit's last value before that period (`moderator.fix = FALSE` keeps it as observed). | message |
+| `moderator` numeric with more than two distinct values | Treats it as continuous: period effects linear in the moderator. | nothing |
 
 ### Tests
 
@@ -77,6 +80,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `para.error` with `vartype` other than `"parametric"` | Ignored. | nothing |
 | `vartype = "jackknife"` with `cl` | Ignores `cl`, since the jackknife leaves out one unit at a time. | warning |
 | `vartype = "jackknife"` with `ci.method = "basic"` | Stops. | error |
+| `vartype = "jackknife"` in `fect_moderate()`, `fect_pb()`, `fect_cm()` or `fect_carryover()` | Leaves out one unit at a time, or one cluster with `cl`, and refits every stage; normal intervals from jackknife standard errors. Ignores bootstrap strata (`strata`, or `boot.strata` in `fect_pb()`); stops with `boot.units` or with fewer than 3 units or clusters. | message for strata or for more than 1000 refits; error |
 | `cl` equal to the unit index (`index[1]`) | The same as no `cl`: the bootstrap resamples units. | nothing |
 | `ci.method = "basic"` with `nboots` below 1000 | Fits as asked. | warning |
 | `CV = TRUE` | The folds use `max(tol, 1e-3)`; the chosen model is then refitted at `tol`. | nothing |
@@ -136,13 +140,21 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | **status** | Treatment status by period for all units. | Any fit. |
 | **box** | Box plot of the cell-level effects by period. | Any fit. |
 | **calendar** | ATT by calendar time. | Any fit; intervals need `se = TRUE`. |
-| **heterogeneous** or **hte** | ATT by a covariate. | `covariate`: the name of a covariate of the fit, or a T x N matrix. |
+| **heterogeneous** or **hte** | ATT by a covariate; with `cm = TRUE`, the outcome-model causal moderation estimates. | `covariate`: the name of a covariate of the fit, or a T x N matrix. `cm = TRUE` needs a fit made with `cm = TRUE`. |
 | **factors** | Estimated factors. | `method = "ife"` or `"gsynth"` with at least one factor. |
 | **loadings** | Estimated factor loadings. | The same as **factors**. |
 | **loading.overlap** | Treated units' factor loadings against the convex hull of the control loadings. | The same as **factors**. |
 | **sens** | Rambachan & Roth (2023) sensitivity analysis for the average effect over the post-treatment periods. | The output of `fect_sens()`. |
 | **sens_es** | Sensitivity analysis by event time. | The output of `fect_sens()`. |
 | **cumul** | Cumulative treatment effects over time. | The output of `effect()`; for new code use `estimand(fit, "att.cumu", "event.time")` with `esplot()` (see [Chapter @sec-estimands]). |
+
+*The moderation tools have their own* `plot()` *methods* ([Section @sec-plots-moderation]).
+
+| **Call** | **Description** | **Needs** |
+|------------------------|------------------------|------------------------|
+| `plot(<fect_moderate>)` | Each group's mean gap by event time and their contrast (`type = "time"`, the default for a discrete moderator). | A discrete moderator; intervals need `nboots > 0` or `vartype = "jackknife"`. |
+| `plot(<fect_moderate>, type = "curve")` | Moderator-curve plot: kernel curves of post-treatment and held-out gaps, with pointwise and simultaneous bands (the default for a continuous moderator). | A continuous moderator. |
+| `plot(<fect_pb>)` | Parallel bias plot: held-out and post-treatment contrasts with the Wald p-value. | The output of `fect_pb()`; intervals need `nboots > 0` or `vartype = "jackknife"`. |
 
 ## Tests as Options
 
@@ -307,6 +319,11 @@ In addition to the main `fect()` function, the package provides several utility 
 | `overlap_check()` | (v2.5.0) Overlap check without a rank: can each treated unit's pretreatment path be rebuilt from the never-treated units as well as they rebuild one another? See [Section @sec-gsynth-checks]. | `formula`, `data`, `index`, `level`, `max.heldout`, `groups`, `seed` |
 | `fect_rank()` | (v2.5.0) GSC at every rank; the forward and leave-one-out rank rules, the window check, and the estimate at every rank. | `formula`, `data`, `index`, `r`, `se`, `...` (to `fect()`) |
 | `loading_check()` | (v2.5.0) Loading check at the chosen rank for a GSC fit, the extrapolation share, and with `trim = TRUE` the estimate without the flagged units. | `fit`, `level`, `trim`, `data`, `r` |
+| `fect_moderate()` | (v2.5.3) Effect modification from a fit with `moderator`: EM levels, EM contrast, standardized contrast and negative-control estimate; slopes and a kernel curve for a continuous moderator. See [Chapter @sec-ddd]. | `x`, `levels`, `nboots`, `vartype`, `cl`, `strata`, `seed`, `cores` |
+| `fect_pb()` | (v2.5.3) Held-out gaps and the tests of parallel bias: joint Wald test, equivalence test, flatness test; `plot()` draws the parallel bias plot. | `x`, `k`, `n.single`, `contrast`, `target`, `margin`, `nboots`, `vartype`, `boot.strata` |
+| `fect_cm()` | (v2.5.3) Causal moderation by inverse-GPS weights on the gaps, with a balance table. | `x`, `gps`, `data`, `trim`, `nboots`, `vartype`, `strata` |
+| `fect_carryover()` | (v2.5.3) Gaps by moderator group in the untreated periods right after a treatment spell ends. | `x`, `L`, `nboots`, `vartype` |
+| `fect_iden()` | Specification test for the outcome-model route to causal moderation (`cm = TRUE`): regresses the residuals on squares and interactions, for the treated and the untreated model. See [Section @sec-plots-cm]. | `x`, `moderator`, `covariates`, `quadratic`, `interaction` |
 | `estimand()` | Unified post-hoc estimand dispatcher: per-event-time and overall ATT, cumulative ATT, APTT, log-ATT, with bootstrap or jackknife CIs. See [Chapter @sec-estimands]. | `fit`, `type`, `by`, `cells`, `weights`, `window`, `direction`, `vartype`, `conf.level`, `ci.method` |
 | `imputed_outcomes()` | Long-form accessor: cell-level imputed potential-outcome surface for custom estimands. | `fit`, `cells`, `replicates`, `direction` |
 | `att.cumu()` | (Soft-deprecated; use `estimand(fit, "att.cumu", "overall", window = ...)`.) Cumulative treatment effects over a specified period range. | `x`, `period`, `weighted`, `type` |
