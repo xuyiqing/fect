@@ -13,6 +13,7 @@ Every method in **fect** works in the same three steps. It fits a model of the u
 | Few treated units (as few as one), treatment never switches off, and many never-treated units | `"gsynth"` | The `"ife"` model with the factors estimated from the never-treated units only (`time.component.from = "nevertreated"`). The treated units' pre-treatment cells are then used only to estimate their own loadings and unit effects. Allows the parametric bootstrap (`vartype = "parametric"`), which [Chapter @sec-gsynth] recommends when treated units are few. |
 | The form of the confounding is known, such as shocks shared by a group in a period (for example region-by-year), time-invariant covariates whose effect changes over time, or unit-specific trends | `"cfe"` | Fixed effects plus the terms named in the call: extra fixed effects (`index[3:]` or `group.fe`), `Z` with `gamma`, `Q` or `Q.type` with `kappa`, and optional factors `r`. See [Chapter @sec-cfe]. |
 | Cross-validation should choose between IFE and MC | `"both"`, with `CV = TRUE` | Cross-validates `"ife"` over `r` and `"mc"` over `lambda`, then fits the one with the lower error. |
+| The outcome is binary (0 or 1) | `binary = TRUE`, with `"ife"` or `"fe"` | A probit model: unit and period effects, the covariates and, with `"ife"`, `r` latent factors, all on the latent index. Fitted on all untreated cells; effects are changes in the probability that the outcome is 1 ([Chapter @sec-binary]). |
 
 `"ife"` and `"gsynth"` fit the same model. The only difference is `time.component.from`: `"ife"` estimates the factors from all untreated cells (`"notyettreated"`, the default), and `"gsynth"` from the never-treated units only. `method = "ife"` with `time.component.from = "nevertreated"` is the same fit as `method = "gsynth"`, and the fit reports `method = "gsynth"`.
 
@@ -48,6 +49,8 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `loading.bound = "simplex"` with a method other than `"ife"` or `"gsynth"`, or with `"notyettreated"` | Stops. When the chosen `r` is 0, the bound has no effect. | error; message |
 | `cm = TRUE` with a method other than `"fe"` or `"ife"`, or with `"nevertreated"` | Stops. | error |
 | `method = "both"` with `criterion = "pc"` | Stops. | error |
+| `binary = TRUE` without `r` | Fits `r` = 0 (no factors) without cross-validation. Give a range, such as `r` = `c(0, 3)`, with `CV = TRUE` to choose it. | nothing |
+| `binary = TRUE` with a method other than `"ife"` or `"fe"`; with `time.component.from = "nevertreated"`, `cm = TRUE`, weights, `criterion` other than `"mspe"`, `dloo` or `moderator` | Stops. | error |
 | `moderator` with a method other than `"fe"`, or with `binary = TRUE`, `cm = TRUE`, weights, `"nevertreated"`, extra `index` columns, `Z`, a `force` other than `"two-way"`, or `carryover.rm` / `carryover.period` | Stops. | error |
 | `moderator` that varies within a unit before its first treated period | Fixes it at the unit's last value before that period (`moderator.fix = FALSE` keeps it as observed). | message |
 | `moderator` numeric with more than two distinct values | Treats it as continuous: period effects linear in the moderator. | nothing |
@@ -68,6 +71,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `carryover.rm` with `time.component.from = "nevertreated"` (and so `method = "gsynth"`) | Ignored: these fits use no cell of a treated unit, so there is nothing to remove. | warning |
 | `carryover.rm` when no treated unit leaves treatment within the panel | Removes nothing. | message |
 | `fill.missing` without `balance.period` | Ignored. | nothing |
+| an equivalence test on a binary fit: `plot(type = "equiv")`, or `stats` with `"equiv.p"` | Stops: there is no equivalence margin on the probability scale. Check pre-trends with the pre-treatment estimates or a placebo test. | error |
 
 ### Inference
 
@@ -83,6 +87,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `vartype = "jackknife"` in `fect_moderate()`, `fect_pb()`, `fect_cm()` or `fect_carryover()` | Leaves out one unit at a time, or one cluster with `cl`, and refits every stage; normal intervals from jackknife standard errors. Ignores bootstrap strata (`strata`, or `boot.strata` in `fect_pb()`); stops with `boot.units` or with fewer than 3 units or clusters. | message for strata or for more than 1000 refits; error |
 | `cl` equal to the unit index (`index[1]`) | The same as no `cl`: the bootstrap resamples units. | nothing |
 | `ci.method = "basic"` with `nboots` below 1000 | Fits as asked. | warning |
+| `binary = TRUE` with `vartype` other than `"bootstrap"` or `"jackknife"` | Stops. | error |
 | `CV = TRUE` | The folds use `max(tol, 1e-3)`; the chosen model is then refitted at `tol`. | nothing |
 
 ### Data
@@ -126,6 +131,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | **mc** | Matrix completion method | Athey et al. (2021) |
 | **cfe** | "Complex" or multi-level fixed effects | – |
 | **gsynth** | Interactive fixed effects model with the factors estimated from the never-treated units only (`time.component.from = "nevertreated"`) | Xu (2017) |
+| **ife** or **fe** with `binary = TRUE` | Probit model for a binary outcome, with the factors (if any) estimated from all untreated observations | Liu & Xu (2026) |
 
 ## Plot Types
 

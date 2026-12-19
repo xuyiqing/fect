@@ -33,6 +33,10 @@ Following Zhang, Qin and Xu (2026). [Chapter @sec-ddd] shows them in use.
 - **Data.** `sim_mod`, simulated with known effects, and `lawall`, the field experiment of @lawall2025 (CC0 1.0).
 - **Manual.** A new chapter, "Triple Differences" ([Chapter @sec-ddd]), replaces the effect-heterogeneity chapter. It defines the four estimands with a causal diagram and shows each tool on `sim_mod` and `lawall`. The box, calendar and covariate plots are in [Chapter @sec-plots], now with the outcome-model route to causal moderation (`cm = TRUE`, `fect_iden()`).
 
+### Binary outcomes in the manual
+
+- **A new chapter, "Binary Outcomes"** ([Chapter @sec-binary]), shows `binary = TRUE` on `sim_binary`, a new simulated panel with a 0/1 outcome and known effects on the probability scale.
+
 ## v2.5.2
 
 [Development version, not yet on CRAN.]{.text-muted}

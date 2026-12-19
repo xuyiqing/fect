@@ -12,6 +12,7 @@ source("_common.R")
 - Follow the five checks in [Section @sec-gsynth-checks]: count the data; check overlap; choose the rank forward from treated units; use out-of-sample inference; report the choices.
 - Rolling CV remains the default of `CV = TRUE`, but for GSC it scores control cells and can miss a factor on which treated and control units differ. Choose the rank with the forward rule (Step 3).
 - Bounded factor loadings (`loading.bound = "simplex"`) are experimental and not recommended for reported results. They do not replace the overlap checks.
+- For a binary (0/1) outcome, use `binary = TRUE`, which estimates the factors from all untreated cells rather than from never-treated units only ([Chapter @sec-binary]).
 - Basic estimation comes first. Cross-validation options, plots, staggered adoption, unbalanced panels, bounded loadings, and inference follow the five checks.
 
 The standalone **gsynth** package is a wrapper of **fect**. Use its [old syntax](https://yiqingxu.org/packages/gsynth/) if needed.

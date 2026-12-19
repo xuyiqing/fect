@@ -24,7 +24,7 @@ A plot type can only draw what the fit stores. The table lists, for each `type`,
 |:-------|:--------------|:------------------|
 | `"gap"` (or `"es"`), the default | Any fit. A fit made with `placeboTest = TRUE` or `carryoverTest = TRUE` needs `se = TRUE`. `plot(loo = TRUE)` and `plot(dloo = TRUE)` need a fit made with `loo = TRUE` or `dloo = TRUE`. | Point estimates only, with a message; `plot.ci = "0.95"` stops. |
 | `"gap"` with `id` | The chosen units must be treated units of the fit. A band needs `vartype = "parametric"` and `keep.sims = TRUE`; other fits draw the estimates with a message ([Section @sec-gap-id]); a conformal fit draws the estimates without a band, with a message. | Point estimates only. |
-| `"equiv"` | `se = TRUE`. Uses the (1 - 2`alpha`) intervals, 90% by default. A conformal fit stops (no pre-treatment intervals). | Stops. |
+| `"equiv"` | `se = TRUE`. Uses the (1 - 2`alpha`) intervals, 90% by default. A conformal fit stops (no pre-treatment intervals), and so does a binary fit (no equivalence margin on the probability scale; [Chapter @sec-binary]). | Stops. |
 | `"exit"` | Treatment that switches off (the fit has `att.off`). | Point estimates only. |
 | `"counterfactual"` (or `"ct"`) | Any fit. | Draws the averages. |
 | `"status"` | Any fit. | Draws the plot. |
