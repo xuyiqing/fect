@@ -36,7 +36,7 @@ A plot type can only draw what the fit stores. The table lists, for each `type`,
 | `"sens"`, `"sens_es"` | The output of `fect_sens()` ([Chapter @sec-panel-sens]). | --- |
 | `"cumul"` | The output of `effect()`, which needs `se = TRUE` and `keep.sims = TRUE` ([Section @sec-cumul]). | --- |
 
-A fit made with `placeboTest = TRUE` or `carryoverTest = TRUE` but `se = FALSE` can draw only `"status"` (and `"exit"` for a placebo fit); the other types stop. `plot()` does not check the names of its arguments, so a misspelled argument, such as `colr = "red"`, is dropped without a message.
+A fit made with `placeboTest = TRUE` or `carryoverTest = TRUE` but `se = FALSE` can draw only `"status"` (and `"exit"` for a placebo fit); the other types stop. `plot()` does not check the names of its arguments, so a misspelled argument, such as `colr = "red"`, is dropped without a message. The objects returned by `fect_moderate()` and `fect_pb()` have their own `plot()` methods ([Section @sec-plots-moderation]).
 
 ------------------------------------------------------------------------
 
@@ -574,7 +574,69 @@ plot(out, type = "hte", covariate = "cand_H_all",
      ylab = "Effect on Asian Donation Share")
 ```
 
-Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE). Axis, text size, and color parameters apply as usual. For more on HTE analysis, see [Chapter @sec-hte].
+Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE). Axis, text size, and color parameters apply as usual. For the estimands behind a comparison of effects across moderator groups, and the tools that estimate and check them, see [Chapter @sec-ddd].
+
+### Outcome-model causal moderation (`cm = TRUE`) {#sec-plots-cm}
+
+`fect()` has a second route to causal moderation, separate from `fect_cm()` in [Chapter @sec-ddd]. With `cm = TRUE`, it fits separate imputation models for treated and untreated outcomes, with the moderator entering linearly as a covariate. It is available for the `"fe"` and `"ife"` methods. The moderator is a covariate of the fit, `X1` below, so it may vary over time; the triple-differences chapter instead fixes the moderator before treatment, and `fect(..., moderator = )` stops if combined with `cm = TRUE`.
+
+```{r plot-cm-fit, cache = TRUE, message = FALSE, results = 'hide'}
+data(sim_base)
+out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
+               method = "fe", force = "two-way", se = TRUE, seed = 1234,
+               cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+```
+
+With `cm = TRUE` in `plot()`, the `"hte"` plot draws the causal moderation estimates instead of the effect modification estimates.
+
+```{r plot-cm-hte, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
+     xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
+```
+
+`fect_iden()` tests the linear specification. It regresses the residuals on squares and interactions of the moderator and the covariates, once for the treated and once for the untreated outcome model, and reports $n R^2$ against a $\chi^2$ reference.
+
+```{r plot-cm-iden, cache = TRUE, message = FALSE}
+iden.test <- fect_iden(out.cm, moderator = "X1")
+c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
+```
+
+### Moderation plots {#sec-plots-moderation}
+
+The moderation tools of [Chapter @sec-ddd] return their own objects with their own `plot()` methods. They are not `type` values of `plot(<fect>)` and do not take the shared parameters of [Section @sec-param-ref]. The time plot and the parallel bias plot return a ggplot object, so further layers can be added; the moderator-curve plot draws itself and returns its ggplot parts invisibly.
+
+| Call | What it draws | Arguments |
+|:---|:---|:---|
+| `plot(<fect_moderate>)`, discrete moderator (`type = "time"`) | Each group's mean gap by event time, and their contrast, in two panels | `xlab`, `ylab`, `base.size` |
+| `plot(<fect_moderate>, type = "curve")`, continuous moderator | The kernel curve of post-treatment gaps next to the curve of held-out gaps, with pointwise (dark) and simultaneous (light) 95% bands and the moderator's histogram below | `xlab`, `ylab`, `base.size` |
+| `plot(<fect_pb>)` | The parallel bias plot: held-out contrasts (orange for the held-out block, grey for single periods) and post-treatment contrasts (blue), with the Wald p-value | `xlim`, `ylim`, `xlab`, `ylab`, `main`, `show.wald`, `base.size` |
+
+: Moderation plots {#tbl-plots-moderation tbl-colwidths="[30,48,22]"}
+
+`type` defaults to `"time"` for a discrete moderator and `"curve"` for a continuous one; asking for the other stops with an error. The intervals come from the object: 95% percentile intervals with the bootstrap, normal intervals from jackknife standard errors with `vartype = "jackknife"`, and none with `nboots = 0`, in which case the plots draw point estimates only.
+
+```{r plot-mod-fit, cache = TRUE, message = FALSE}
+data(sim_mod)
+fit.mod <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+em.mod <- fect_moderate(fit.mod, nboots = 200, seed = 1)
+pb.mod <- fect_pb(fit.mod, nboots = 200, seed = 1)
+```
+
+```{r plot-mod-time, cache = TRUE, fig.width = 7, fig.height = 3.5}
+plot(em.mod, ylab = "Observed minus imputed outcome", base.size = 10)
+```
+
+```{r plot-mod-pb, cache = TRUE, fig.width = 6, fig.height = 4}
+plot(pb.mod, xlim = c(-4, 6), ylim = c(-1, 2), main = "Parallel bias plot", show.wald = FALSE)
+```
+
+`xlim` keeps the event times inside the range, so the call above drops the three earliest single held-out periods. For a continuous moderator, `type = "curve"` draws the two curves side by side.
+
+```{r plot-mod-curve, cache = TRUE, message = FALSE, fig.width = 8, fig.height = 4.5}
+fit.mc <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.mc <- fect_moderate(fit.mc, nboots = 200, seed = 1)
+plot(em.mc, type = "curve", xlab = "Moderator (Mc)")
+```
 
 ------------------------------------------------------------------------
 
@@ -756,7 +818,7 @@ Legends appear automatically when multiple visual encodings are present (e.g., s
 
 ### Parameter applicability table
 
-The table below summarizes which parameters apply to each plot type. Parameters not listed are either universal (e.g., `main`, `theme.bw`) or internal.
+The table below summarizes which parameters apply to each plot type. Parameters not listed are either universal (e.g., `main`, `theme.bw`) or internal. The moderation plots take only their own arguments ([Section @sec-plots-moderation]).
 
 | Parameter | gap | equiv | exit | box | calendar | counterfactual | status | factors | loadings | esplot |
 |:------|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|:-----:|

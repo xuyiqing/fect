@@ -8,6 +8,7 @@ library(ggplot2)
 library(panelView)
 data(gs2020)
 data(hh2019)
+data(simdata)
 ls()
 
 
@@ -17,13 +18,13 @@ out <- fect(Y = "general_sharetotal_A_all",
             X = c("cand_H_all", "cand_B_all"),
             index = c("district_final", "cycle"),
             data = gs2020, method = "fe",
-            force = "two-way", se = TRUE,
+            force = "two-way", se = TRUE, seed = 1234,
             parallel = TRUE, cores = 16, nboots = 1000)
 
 out.hh <- fect(nat_rate_ord ~ indirect,
                data = hh2019,
                index = c("bfs","year"),
-               method = 'fe', se = TRUE,
+               method = 'fe', se = TRUE, seed = 1234,
                parallel = TRUE, cores = 16, nboots = 1000,
                keep.sims = TRUE)
 
@@ -139,6 +140,22 @@ plot(out,
      main = "Line Customization")
 
 
+## ----gap-id-------------------------------------------------------------------
+out.sim <- fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
+                method = "fe", force = "two-way", se = FALSE)
+plot(out.sim, type = "gap", id = 101)
+plot(out.sim, type = "gap", id = c(101, 130, 213))
+
+
+## ----gap-id-band--------------------------------------------------------------
+data(simgsynth)
+out.gs <- fect(Y ~ D + X1 + X2, data = simgsynth, index = c("id", "time"),
+               method = "gsynth", r = 2, CV = FALSE, se = TRUE,
+               vartype = "parametric", nboots = 200, keep.sims = TRUE,
+               seed = 1)
+plot(out.gs, type = "gap", id = 101)
+
+
 ## ----counterfactual-----------------------------------------------------------
 plot(out, type = "counterfactual",
      main = "Grumbach & Sahn (2020): Treated vs. Counterfactuals",
@@ -187,7 +204,7 @@ plot(out, type = "counterfactual",
 out_fe_placebo <- fect(Y = "general_sharetotal_A_all", D = "cand_A_all", X = c("cand_H_all", "cand_B_all"), data = gs2020,
                        index = c("district_final", "cycle"), force = "two-way",
                        method = "fe", CV = FALSE, parallel = TRUE, cores = 16,
-                       se = TRUE, nboots = 1000, placeboTest = TRUE,
+                       se = TRUE, seed = 1234, nboots = 1000, placeboTest = TRUE,
                        placebo.period = c(-2, 0))
 
 
@@ -239,7 +256,7 @@ plot(out_fe_placebo, type = "exit")
 ## ----carryover_fit, cache = TRUE----------------------------------------------
 out_fe_carryover <- fect(Y = "general_sharetotal_A_all", D = "cand_A_all", X = c("cand_H_all", "cand_B_all"), data = gs2020,
                        index = c("district_final", "cycle"), force = "two-way",
-                         parallel = TRUE, cores = 16, se = TRUE, CV = FALSE,
+                         parallel = TRUE, cores = 16, se = TRUE, seed = 1234, CV = FALSE,
                          nboots = 1000, carryoverTest = TRUE,
                          carryover.period = c(1, 3))
 
@@ -278,7 +295,7 @@ out_no_reversals <- fect(Y = "general_sharetotal_A_all",
                          data = gs2020_no_reversals,
                          method = "fe",
                          force =  "two-way",
-                         se = TRUE, parallel = TRUE, cores = 16,
+                         se = TRUE, seed = 1234, parallel = TRUE, cores = 16,
                          nboots = 1000,
                          keep.sims = TRUE)
 
@@ -314,6 +331,44 @@ plot(out, type = "hte", covariate = "cand_H_all",
      ylab = "Effect on Asian Donation Share")
 
 
+## ----plot-cm-fit, cache = TRUE, message = FALSE, results = 'hide'-------------
+data(sim_base)
+out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
+               method = "fe", force = "two-way", se = TRUE, seed = 1234,
+               cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+
+
+## ----plot-cm-hte, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5----
+plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
+     xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
+
+
+## ----plot-cm-iden, cache = TRUE, message = FALSE------------------------------
+iden.test <- fect_iden(out.cm, moderator = "X1")
+c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
+
+
+## ----plot-mod-fit, cache = TRUE, message = FALSE------------------------------
+data(sim_mod)
+fit.mod <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+em.mod <- fect_moderate(fit.mod, nboots = 200, seed = 1)
+pb.mod <- fect_pb(fit.mod, nboots = 200, seed = 1)
+
+
+## ----plot-mod-time, cache = TRUE, fig.width = 7, fig.height = 3.5-------------
+plot(em.mod, ylab = "Observed minus imputed outcome", base.size = 10)
+
+
+## ----plot-mod-pb, cache = TRUE, fig.width = 6, fig.height = 4-----------------
+plot(pb.mod, xlim = c(-4, 6), ylim = c(-1, 2), main = "Parallel bias plot", show.wald = FALSE)
+
+
+## ----plot-mod-curve, cache = TRUE, message = FALSE, fig.width = 8, fig.height = 4.5----
+fit.mc <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.mc <- fect_moderate(fit.mc, nboots = 200, seed = 1)
+plot(em.mc, type = "curve", xlab = "Moderator (Mc)")
+
+
 ## ----status-------------------------------------------------------------------
 plot(out_fe_carryover, type = "status",
      status.treat.color      = "#D55E00",
@@ -325,11 +380,11 @@ plot(out_fe_carryover, type = "status",
 
 
 ## ----est-ife, cache = TRUE----------------------------------------------------
-out_ife <- fect(nat_rate_ord ~ indirect,
-                data = hh2019,
-                index = c("bfs", "year"),
-                method = "ife", r = 2,
-                se = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+out_ife <- fect(Y ~ D + X1 + X2, data = simdata,
+                index = c("id", "time"),
+                method = "ife", r = 2, force = "two-way",
+                se = TRUE, seed = 1234, parallel = TRUE, cores = 16,
+                nboots = 200)
 
 
 ## ----plot-factors-------------------------------------------------------------
@@ -350,9 +405,10 @@ plot(out_ife, type = "loading.overlap")
 
 
 ## ----loading-overlap-r1-fit, cache = TRUE, message = FALSE, warning = FALSE----
-out_ife_r1 <- fect(nat_rate_ord ~ indirect, data = hh2019,
-                   index = c("bfs", "year"), method = "ife", r = 1,
-                   se = TRUE, parallel = TRUE, cores = 16, nboots = 500)
+out_ife_r1 <- fect(Y ~ D + X1 + X2, data = simdata,
+                   index = c("id", "time"), method = "ife", r = 1,
+                   force = "two-way",
+                   se = TRUE, seed = 1234, parallel = TRUE, cores = 16, nboots = 500)
 
 
 ## ----plot-loading-overlap-r1, fig.width = 6, fig.height = 5, message = FALSE, warning = FALSE----
@@ -393,4 +449,20 @@ esplot(es_data, Period = "Time",
        main = "Highlighting Key Periods",
        ylab = "Estimated ATT",
        xlim = c(-15, 5), ylim = c(-0.3, 0.7))
+
+
+## ----sample-fect-fit, message=FALSE, warning=FALSE----------------------------
+library(fect); library(panelView)
+data(hh2019, package = "fect")
+
+fit <- fect(nat_rate_ord ~ indirect, data = hh2019,
+            index = c("bfs", "year"),
+            method = "ife", r = 0, se = FALSE, CV = FALSE,
+            min.T0 = 2)
+
+
+## ----sample-fect-plot, fig.width=12, fig.height=8, out.width="100%"-----------
+panelview(fit, type = "treat", by.timing = TRUE,
+          axis.lab = "off", display.all = TRUE,
+          gridOff = TRUE, xlab = "", ylab = "")
 

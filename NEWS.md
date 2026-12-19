@@ -28,7 +28,7 @@ Following Zhang, Qin and Xu (2026).
   - `vartype = "jackknife"` instead leaves out one unit, or one cluster, at a time and refits every stage. It reports jackknife standard errors with normal intervals.
   - With the jackknife, the Wald test uses the jackknife covariance and a chi-squared reference, the equivalence test uses two one-sided z-tests, and the simultaneous band and flatness test are sup-t versions.
 - **Data.** `sim_mod`, simulated with known effects, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
-- **Manual.** The effect-heterogeneity chapter is rewritten around these tools.
+- **Manual.** A new chapter, "Triple Differences", replaces the effect-heterogeneity chapter. It defines the four estimands with a causal diagram and shows each tool on `sim_mod` and `lawall`. The box, calendar and covariate plots are in the Plots chapter, now with the outcome-model route to causal moderation (`cm = TRUE`, `fect_iden()`).
 
 # fect 2.5.2
 

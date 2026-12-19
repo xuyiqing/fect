@@ -10,7 +10,7 @@ email recipients. In a \eqn{2 \times 2} design, each fundraising email randomly
 paired a negative or positive identity appeal with an issue or party identity
 cue. The outcome columns are cumulative donations counted from the start of
 day \eqn{-7} before the email to day 14 after it. Only the columns used in the
-user manual's effect-heterogeneity chapter are kept; the code that builds the
+user manual's triple-differences chapter are kept; the code that builds the
 data from the replication archive is in the package source,
 \code{data-raw/lawall.R}.
 }

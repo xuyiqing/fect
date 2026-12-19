@@ -5,15 +5,12 @@
 source("_common.R")
 ```
 
-This Quarto book serves as a user manual for the **fect** package in R, which implements counterfactual (imputation) estimators for causal inference with panel data---without feedback---and performs diagnostic tests.
-
-**fect** covers a series of counterfactual estimators, including the five estimators from the last version and integrating the latest version of the **gsynth** package ([User Manual](https://yiqingxu.org/packages/gsynth/)) for the generalized synthetic control method (Gsynth). This Quarto book also facilitates the application of various new difference-in-differences (DID) estimators. For details of these methods, see
+This Quarto book is the user manual for the **fect** package in R, which implements counterfactual (imputation) estimators and diagnostic tests for causal inference with panel data without feedback. **fect** integrates the generalized synthetic control (GSC) program **gsynth** ([User Manual](https://yiqingxu.org/packages/gsynth/)) and also facilitates the application of modern difference-in-differences (DID) estimators. For methodological details, see:
 
 -   @Xu2017 for Gsynth \[<a href="https://www.cambridge.org/core/journals/political-analysis/article/generalized-synthetic-control-method-causal-inference-with-interactive-fixed-effects-models/B63A8BD7C239DD4141C67DA10CD0E4F3" target="_blank">Paper</a>\]
-
 -   @LWX2024 for counterfactual estimators \[<a href="https://onlinelibrary.wiley.com/doi/full/10.1111/ajps.12723" target="_blank">Paper</a>\]
-
--   @CLLX2026 for a survey of the new DID estimators \[<a href="https://www.cambridge.org/core/journals/american-political-science-review/article/causal-panel-analysis-under-parallel-trends-lessons-from-a-large-reanalysis-study/219275E0CE901F099F2CFFBA07079243" target="_blank">Paper</a>\]
+-   @CLLX2026 for a survey of new DID estimators \[<a href="https://www.cambridge.org/core/journals/american-political-science-review/article/causal-panel-analysis-under-parallel-trends-lessons-from-a-large-reanalysis-study/219275E0CE901F099F2CFFBA07079243" target="_blank">Paper</a>\]
+-   @liuxu2026conformal for conformal inference \[<a href="https://arxiv.org/abs/2611.19209" target="_blank">Paper</a>\]
 
 ::: {.callout-note appearance="simple"}
 ### Source Code and Version
@@ -43,114 +40,93 @@ If your assistant cannot open web links, download [AGENT_GUIDE.md](https://githu
 
 ## Why Counterfactual Estimators?
 
-There are several reasons why you might consider using counterfactual estimators for your panel data applications:
+Several features make counterfactual (imputation) estimators attractive for panel data applications:
 
--   Because "causal inference is a missing data problem" [@holland1986statistics], it is natural to impute treated counterfactuals when the ATT, if well defined, is the primary quantity of interest.
--   Counterfactual estimators help avoid the (negative) weighting problem, which has been highlighted in recent applied econometrics literature regarding TWFE models, e.g., @CDH2020; @goodman2021difference.\
--   Among the newer estimators that accommodate heterogeneous treatment effects, the fixed effect counterfactual estimator (imputation based on TWFE) is the most efficient under homoskedasticity [@BJS2024].\
--   Counterfactual estimators enable the use of more complex modeling strategies, such as linear factor models and matrix completion methods, which naturally connect to the synthetic control setting.
+-   Because "causal inference is a missing data problem" [@holland1986statistics], imputing treated counterfactuals is a natural way to estimate a well-defined ATT.
+-   Counterfactual estimators avoid the negative-weighting problem in two-way fixed effects (TWFE) models under heterogeneous treatment effects [@CDH2020; @goodman2021difference].
+-   Among newer estimators allowing heterogeneous treatment effects, the fixed effects counterfactual estimator (FEct, imputation based on TWFE) is most efficient under homoskedasticity [@BJS2024].
+-   The imputation framework extends naturally to factor models and matrix completion, connecting DID designs to the synthetic control setting.
 
-However, these counterfactual estimators come with important limitations:
+These estimators also carry important limitations:
 
--   Most rely on some form of the parallel trends assumption or a low-rank structure.\
--   They generally do not accommodate dynamic treatment assignment given past outcomes or covariates---i.e., "feedback"---based on sequential ignorability.\
--   Methods for continuous treatments are still underdeveloped and are not currently covered by **fect**.
+-   Most rely on parallel trends or a low-rank structure.
+-   They do not accommodate feedback---dynamic treatment assignment that depends on past outcomes or covariates under sequential ignorability.
+-   Continuous treatments are not currently covered by **fect**.
 
-@CLLX2026 reanalyze 49 published studies in political science and offer justifications for adopting these estimators.
+@CLLX2026 reanalyze 49 published political science studies and motivate adopting these estimators.
 
 ## Why the Merge?
 
-I have decided to merge the two packages, **gsynth** and **fect**, as **gsynth** is fundamentally a counterfactual estimator based on `ife`. The two packages increasingly share similar code modules and features, including core algorithms (the `ife` and `mc` methods in both packages are essentially identical), tuning methods, and visualization tools. This merge will greatly simplify package maintenance moving forward.
+I merged **gsynth** into **fect** because Gsynth is a counterfactual estimator based on `ife` and the two packages shared core code. The **gsynth** package is now a wrapper around **fect**, and `method = "gsynth"` reproduces its behavior. All new features go into **fect**.
 
-Moving forward, I will discontinue maintaining **gsynth** and focus on adding more functionalities to **fect**.
+## Choosing an Analysis
 
-## Two Research Settings
+Recent work behind **fect** advises starting from the question and data rather than the estimator [@ZQX2026; @liuxu2026conformal; @iwasakixu2026overlap]. Every method in **fect** fits a model of the untreated outcome on untreated cells, predicts it for treated cells, and averages the observed-minus-predicted differences. An analysis answers four questions in order.
 
-The differences between **gsynth** and **fect** reflect a broader distinction in panel data methods. We separate two research settings.
+### What is the target?
 
-The **Synth** (synthetic control) setting learns time components from never-treated units, optionally via dimension reduction (e.g., factor models), and projects counterfactuals for treated units through vertical regression. This is the setting of **gsynth** [@Xu2017]. Designed for block or staggered adoption without treatment reversal, it is well suited for a small number of treated units (including $N_{tr} = 1$). The estimand is SATT.
+Define the estimand first [@ZQX2026]. By default, **fect** targets the average treatment effect on the treated (ATT; [Chapter @sec-fect]); alternative estimands---cumulative ATT, APTT, log-scale ATT, and window ATT---appear in [Chapter @sec-estimands]. When interacting treatment with a moderator, @ZQX2026 distinguish four uses---effect modification in levels, an effect-modification contrast, a negative control, and causal moderation---each with its own estimand and assumptions ([Chapter @sec-ddd]).
 
-The **DID/TWFE** setting imputes treated counterfactuals using all not-yet-treated observations, including both never-treated units and pre-treatment periods of treated units. This accommodates treatment reversal and uses more data. The estimand is PATT.
+### What do untreated outcomes satisfy?
 
-Inference differs across the two settings. The Synth setting conditions on fixed pre-treatment information $X$ and uses predictive uncertainty, implemented via a two-stage parametric bootstrap (`vartype = "parametric"`) or conformal intervals (`vartype = "conformal"`). The DID/TWFE setting relies on super-population inference, for which nonparametric bootstrap (`vartype = "bootstrap"`) or jackknife (`vartype = "jackknife"`) are appropriate.
-
-### Estimation and Inference
-
-Starting from `v2.2.0`, `time.component.from` determines which setting governs estimation. It specifies how time components, such as time fixed effects, latent factors, and temporal dynamics, are learned from the data. The table summarizes compatibility.
+Under parallel trends, start with FEct (`method = "fe"`, the default; [Chapter @sec-fect]). When parallel trends are implausible, interactive fixed effects (`"ife"` with `r` factors), matrix completion (`"mc"`), complex fixed effects (`"cfe"`), or `"both"` (cross-validating `"ife"` and `"mc"`) relax them ([Chapter @sec-ife-mc], [Chapter @sec-cfe], [Chapter @sec-gsynth]; see [Section @sec-cheatsheet-choose] for the method table). The `time.component.from` argument sets where time components (time fixed effects and latent factors) are learned: `"notyettreated"` (default) uses all untreated cells and handles treatment that switches on and off, whereas `"nevertreated"` uses never-treated units only (`method = "gsynth"` requires an absorbing treatment).
 
 | Method | Description | `time.component.from` |
 |:------------------|:-----------------------|:----------------------------|
-| `"fe"` | Two-way fixed effects ($r = 0$) | Both |
-| `"ife"` | Interactive fixed effects ($r \geq 0$) | Both |
+| `"fe"` | Two-way fixed effects | Both |
+| `"ife"` | Interactive fixed effects (`r` factors) | Both |
 | `"cfe"` | Complex fixed effects | Both |
 | `"mc"` | Matrix completion | `"notyettreated"` only |
-| `"gsynth"` | Equivalent to `"ife"` with `time.component.from = "nevertreated"` | `"nevertreated"` |
+| `"gsynth"` | Equivalent to `"ife"` with `"nevertreated"` | `"nevertreated"` |
 
-The two values correspond to the two settings. `"notyettreated"` (default) uses all not-yet-treated observations to learn components. `"nevertreated"` uses only never-treated controls.
+### How many treated units?
 
-### How Should I Choose?
+The decision tree in [Section @sec-decision-tree] starts from the number of treated units; @liuxu2026conformal advise counting the treated units first and then matching the procedure to the estimator. With many treated units, use the bootstrap (`vartype = "bootstrap"`, default; cluster with `cl`). With few treated units, use the jackknife (`"jackknife"`), the parametric bootstrap (`"parametric"`, Gsynth only; since v2.5.0 **fect** refuses it for IFE-EM), or conformal intervals (`"conformal"`). Under an absorbing treatment and exchangeable prediction errors across units, `"conformal"` gives Jackknife+ intervals for `"gsynth"`, `"ife"`, and `"mc"` and full conformal inference for `"fe"` (`conformal_sc()` covers synthetic control), needing roughly 20 never-treated controls for a 95% interval, or $K/\alpha$ for `conformal.block = TRUE` over $K$ treated units ([Chapter @sec-conformal]).
 
-Choose based on estimand and inference. If the target is unit-specific and conditions on $X$, use the Synth setting. If the target is a population parameter, use the DID framework. The table below gives recommendations based on feasibility in common scenarios.
+### Which checks support it?
 
-| Scenario | Recommended Settings |
-|:-----------------------|:-----------------------------------------------|
-| Treatment switches on and off | `time.component.from = "notyettreated"` (default) |
-| No reversal, many treated units | Either setting |
-| No reversal, few treated units | `time.component.from = "nevertreated"`, `vartype = "parametric"` or `"conformal"` |
-| Reproduce **gsynth** | `method = "gsynth"` or `method = "ife"`, `time.component.from = "nevertreated"` |
+Start with pre-treatment estimates in the gap plot (F test and equivalence test), `placeboTest`, `carryoverTest`, and leave-one-period-out estimates (`loo`; [Chapter @sec-fect], [Chapter @sec-plots]). A close pre-treatment fit and cross-validation on the controls examine the model on the controls, while the estimate depends on predicting the treated units; @iwasakixu2026overlap therefore recommend checking overlap (`overlap_check()`), forward rank selection (`fect_rank()`, `cv.method = "forward"`), and out-of-sample inference for GSC ([Section @sec-gsynth-checks]). Few treated units---even one---can be analyzed with GSC only when the never-treated controls can represent them (overlap) and the pre-treatment window is long enough (about 15 periods for the forward rank rule with up to five factors). Pair these with `conformal.diag` ([Chapter @sec-conformal]), parallel bias and moderator-curve plots ([Chapter @sec-ddd]), and sensitivity analysis via `fect_sens()` ([Chapter @sec-panel-sens]).
+
+Common scenarios map to starting settings as follows.
+
+| Scenario | Recommended Settings | Chapter |
+|:-----------------------|:-----------------------------------------------|:-----------------------|
+| Treatment switches on and off | `time.component.from = "notyettreated"`, `vartype = "bootstrap"` or `"jackknife"` | [Chapter @sec-fect], [Chapter @sec-ife-mc] |
+| Few treated units and no reversal | `vartype = "conformal"` (or `"parametric"` / `"jackknife"`); check overlap for GSC | [Chapter @sec-conformal], [Chapter @sec-gsynth] |
+| An effect that differs by a moderator | Moderator-specific period effects; parallel bias and moderator-curve plots | [Chapter @sec-ddd] |
+| Reproducing **gsynth** | `method = "gsynth"` (or `method = "ife"`, `time.component.from = "nevertreated"`) | [Chapter @sec-gsynth] |
 
 ## Organization
 
-The user guide is structured into five parts. Most users only need the **Basics** part to perform a complete analysis with the fixed effects counterfactual estimator; the remaining parts are referenced as needed.
+The manual is organized into five parts. Most users need only **Basics** for a complete analysis with FEct; consult the remaining parts as needed.
 
 ### Basics
 
--   [Chapter @sec-start]\
-    Installation instructions and datasets.
+-   [Chapter @sec-start]: Installation and datasets.
+-   [Chapter @sec-fect]: The FEct estimator, basic inference, and `group.fe` for group-level treatment.
+-   [Chapter @sec-estimands]: Alternative estimands (cumulative ATT, APTT, log-scale ATT, and window ATT).
 
--   [Chapter @sec-fect]\
-    The fixed effects counterfactual estimator (FEct), including estimation, basic inference, and the `group.fe` argument for sub-group treatment (e.g., counties nested in states with a state-level policy).
+### Beyond parallel trends
 
--   [Chapter @sec-estimands]\
-    Alternative estimands and the unified post-hoc estimand interface: cumulative ATT, APTT, log-scale ATT, window-restricted ATT, and the long-form accessor for custom estimands.
-
-### Advanced estimators
-
--   [Chapter @sec-ife-mc]\
-    Interactive fixed effects (IFE) and matrix completion (MC) methods, cross-validation, and diagnostic tests.
-
--   [Chapter @sec-cfe]\
-    The complex fixed effects (CFE) estimator: multi-level fixed effects, time-invariant covariates with time-varying coefficients, unit-specific time trends, in addition to interactive fixed effects.
-
--   [Chapter @sec-gsynth]\
-    The Gsynth program --- the synthetic control setting using `time.component.from = "nevertreated"` --- originally developed in the **gsynth** package, with CFE extensions.
+-   [Chapter @sec-ife-mc]: IFE and MC estimators, cross-validation, and diagnostics.
+-   [Chapter @sec-cfe]: CFE---multi-level fixed effects, time-invariant covariates with time-varying coefficients, unit-specific time trends, and factors.
+-   [Chapter @sec-gsynth]: GSC with never-treated controls, the five checks, and CFE extensions.
 
 ### Inference
 
--   [Chapter @sec-inference]\
-    A decision tree for choosing the uncertainty estimate, then the bootstrap, jackknife and parametric bootstrap in depth: the `vartype` × `ci.method` × `para.error` matrix, p-values, the number of replicates, and an empirical coverage study.
+-   [Chapter @sec-inference]: Decision tree, bootstrap, jackknife, parametric bootstrap, and coverage study.
+-   [Chapter @sec-conformal]: Conformal intervals for few treated units, block Jackknife+, pre-treatment diagnostics, and the relabeling test.
 
--   [Chapter @sec-conformal]\
-    Conformal intervals (`vartype = "conformal"`) for few treated units: the idea, the conditions behind the finite-sample guarantee, the block Jackknife+ for averages over treated units, pre-treatment diagnostics, and the relabeling test of no effect.
+### Designs and robustness
 
-### Diagnostics and extensions
-
--   [Chapter @sec-hte]\
-    Effect heterogeneity: box plots, calendar-time trends, and covariate-based HTE. Triple difference-in-differences designs (in development).
-
--   [Chapter @sec-panel]\
-    Application of various "modern" DID estimators.
-
--   [Chapter @sec-panel-sens]\
-    Sensitivity analysis for the counterfactual estimators.
+-   [Chapter @sec-ddd]: Triple differences---the four uses, moderator-specific period effects, parallel bias and moderator-curve plots, causal moderation with inverse-propensity weights, and negative controls.
+-   [Chapter @sec-panel]: Other modern DID estimators.
+-   [Chapter @sec-panel-sens]: Sensitivity analysis.
 
 ### Reference
 
--   [Chapter @sec-plots]\
-    Detailed reference for plot options and customization, with examples for factor diagnostics, HTE, and modern-DID visualizations.
-
--   [Chapter @sec-cheatsheet]\
-    Quick reference for methods, parameters, plotting, and diagnostics.
+-   [Chapter @sec-plots]: Plot options.
+-   [Chapter @sec-cheatsheet]: Quick reference and choosing a method.
 
 ## Contributors
 
