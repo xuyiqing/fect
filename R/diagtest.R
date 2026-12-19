@@ -18,7 +18,10 @@ diagtest <- function(
     }
 
     if (is.null(tost.threshold) == TRUE) {
-        tost.threshold <- 0.36 * sqrt(x$sigma2.fect)
+        ## A binary (probit) fit has no residual variance on the outcome's
+        ## scale, so there is no default margin: its equivalence p-values are
+        ## NA unless tost.threshold is set (a change in probability).
+        tost.threshold <- if (isTRUE(x$binary)) NA_real_ else 0.36 * sqrt(x$sigma2.fect)
     }
     if (is.null(f.threshold) == TRUE) {
         f.threshold <- 0.6

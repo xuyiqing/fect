@@ -1374,6 +1374,13 @@ fect.default <- function(
         if (!is.null(W)) stop("Binary IFE currently requires unweighted observations.")
         if (cm) stop("Binary IFE does not support cm = TRUE.")
         if (criterion != "mspe") stop("Binary CV uses probability MSPE; set criterion = 'mspe'.")
+        ## the probit model has unit and period effects and, with method = "ife",
+        ## latent factors learned from all untreated cells; method = "fe" is the
+        ## same model with no factors. Other methods would be ignored.
+        if (!method %in% c("ife", "fe"))
+            stop("binary = TRUE fits a probit model with method = \"ife\" (factors) ",
+                 "or method = \"fe\" (no factors); method = \"", method,
+                 "\" is not available for binary outcomes.")
         method <- "ife"
         normalize <- FALSE
     }
@@ -4587,8 +4594,9 @@ fect.default <- function(
     }
 
     ## conformal fits have no bootstrap draws, so the bootstrap-based F and
-    ## equivalence tests (diagtest) do not apply
-    if (se == 1 && vartype != "conformal" && !binary) {
+    ## equivalence tests (diagtest) do not apply. Binary fits get the tests too;
+    ## their equivalence p-values need tost.threshold (no default margin).
+    if (se == 1 && vartype != "conformal") {
         suppressWarnings(
             test.out <- diagtest(
                 output,
@@ -4605,7 +4613,7 @@ fect.default <- function(
     if (loo == TRUE) {
         output$loo <- TRUE
     }
-    if (loo == TRUE && se == 1 && !binary) {
+    if (loo == TRUE && se == 1) {
         suppressWarnings(
             test.out <- diagtest(
                 output,

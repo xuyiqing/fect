@@ -2924,6 +2924,12 @@ plot.fect <- function(
       }
       # Min range
       minbound <- c(-minBound, minBound)
+      if (bound.old %in% c("equiv", "both") &&
+          (length(tost.threshold) != 1 || is.na(tost.threshold))) {
+        stop("Binary (probit) fits have no default equivalence margin. Set ",
+             "\"tost.threshold\" to the change in probability you would treat ",
+             "as negligible, or use bound = \"min\" or \"none\".", call. = FALSE)
+      }
       equiv.range <- c(-1 * tost.threshold, tost.threshold)
 
       # bound period
@@ -3273,7 +3279,9 @@ plot.fect <- function(
       }
 
       # If a value was determined for the current statistic, store it
-      if (!is.null(value_to_store)) {
+      ## an equivalence p-value is NA when a binary fit has no margin
+      ## (tost.threshold unset): leave it out of the label
+      if (!is.null(value_to_store) && !(length(value_to_store) == 1 && is.na(value_to_store))) {
         stats_labels <- c(stats_labels, stat_label_text_from_user)
         stats_values <- c(stats_values, as.numeric(value_to_store)) # Ensure it's stored as numeric
         p.label.lines <- c(p.label.lines, paste0(stat_label_text_from_user, ": ", sprintf("%.3f", value_to_store)))

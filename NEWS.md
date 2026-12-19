@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD025 -->
 # fect 2.5.3
 
-Calls without `moderator` do not change.
+Calls without `moderator` do not change, except binary fits (below).
 
 ## New: tools for treatment effects that differ by a moderator
 
@@ -24,6 +24,12 @@ Following Zhang, Qin and Xu (2026).
   - With the jackknife, the Wald test uses the jackknife covariance and a chi-squared reference, the equivalence test uses two one-sided z-tests, and the simultaneous band and flatness test are sup-t versions.
 - **Data.** `sim_mod`, simulated with known effects, and `lawall`, the field experiment of Lawall, Turnbull-Dugarte, Foos and Townsley (2025) (CC0 1.0).
 - **Manual.** The effect-heterogeneity chapter is rewritten around these tools.
+
+## Binary outcomes (`binary = TRUE`)
+
+- **Pre-trend tests now run for binary fits.** With `se = TRUE`, `test.out` reports the F test, and the placebo, carryover and leave-one-out tests when requested. Before, binary fits skipped them, and `plot(type = "equiv")` stopped with an internal error.
+  - There is no default equivalence margin on the probability scale. Set `tost.threshold`, in `fect()` or `plot()`, to the change in probability you would treat as negligible; without it the equivalence p-values are `NA`, are left out of plot labels, and `plot(type = "equiv")` asks for a margin.
+- **`method` other than `"ife"` or `"fe"` stops with a message.** `"gsynth"`, `"mc"`, `"cfe"` and `"both"` were ignored without a message: `"gsynth"` fit the probit with factors on all untreated cells, and `"mc"`, `"cfe"` and `"both"` fit it with no factors. `method = "fe"` is the probit with no factors, as before.
 
 # fect 2.5.2
 
