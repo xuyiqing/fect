@@ -13,6 +13,7 @@ book:
     - 03-estimands.Rmd
     - 04-ife-mc.Rmd
     - 05-cfe.Rmd
+    - 05b-binary.Rmd
     - 06-gsynth.Rmd
     - 07-inference.Rmd
     - 08-conformal.Rmd

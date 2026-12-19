@@ -1,0 +1,198 @@
+# Binary Outcomes {#sec-binary}
+
+This chapter shows how to estimate causal effects when the outcome is binary (0 or 1) using `binary = TRUE` in `fect()`. The method implements the probit interactive fixed effects estimator of @liuxu2026binary, building on the EM-based interactive fixed effects framework in [Chapter @sec-ife-mc]. The R script for this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/05b-binary.R).
+
+```{r .common, include = FALSE}
+source("_common.R")
+```
+
+```{r setup-binary, echo = FALSE}
+set.seed(1234)
+```
+
+```{r load-binary, message = FALSE, warning = FALSE}
+data(sim_binary)
+```
+
+------------------------------------------------------------------------
+
+## Why a separate model
+
+Consider two units whose latent index rises by the same 0.5 over time. The treated unit starts at an index of -1, where the probability of a positive outcome is 0.159. The never-treated unit starts at 0, where the probability is 0.500. After both indexes rise by 0.5, the treated unit moves to 0.309, a gain of 0.150. The never-treated unit moves to 0.691, a gain of 0.191.
+
+Both units get the same shift on the latent index, but their probabilities change by different amounts, because they sit on different parts of the normal curve. A linear DID or linear interactive fixed effects model assumes that time shocks and latent factors act additively on the probability scale. When baseline probabilities differ across units, that assumption fails. The probit model instead places the additive fixed effects and latent factors on the latent index.
+
+```{r binary-why}
+## two units whose latent index rises by the same 0.5
+p.before <- pnorm(c(treated = -1, never.treated = 0))
+p.after <- pnorm(c(treated = -1, never.treated = 0) + 0.5)
+round(rbind(before = p.before, after = p.after, change = p.after - p.before), 3)
+```
+
+The model for the untreated outcome is
+
+$$
+\Pr(Y_{it}^{0} = 1) = \Phi\left(X_{it}'\beta + \alpha_i + \xi_t + \lambda_i' f_t\right),
+$$
+
+where $\Phi$ is the standard normal cumulative distribution function, $\alpha_i$ and $\xi_t$ are unit and period fixed effects, and $\lambda_i' f_t$ represents $r$ latent factors with unit-specific loadings.
+
+`fect()` estimates this model by an EM algorithm on all untreated cells, including pre-treatment cells of treated units and cells after a unit leaves treatment. Because `method = "ife"` uses all untreated cells, treatment can switch off as well as on. For each treated cell, `fect()` predicts the counterfactual probability $\Pr(Y_{it}^{0} = 1)$ and defines the cell-level treatment effect as $Y_{it}$ minus that predicted probability. The ATT averages these differences over all treated cells, so it is a change in probability. See @liuxu2026binary for the identification conditions and asymptotic theory.
+
+## The simulated data
+
+We illustrate the workflow with `sim_binary`, a simulated panel of 200 units observed over 40 periods. Four cohorts of 20 units adopt treatment at periods 26, 29, 32, and 35, so each treated unit has at least 25 untreated periods. Ten units in the first cohort leave treatment starting at period 36, and the remaining 120 units are never treated.
+
+Treated units have lower baseline rates and larger loadings on one latent factor that trends upward over time and moves around that trend. The covariates `X1` and `X2` enter the latent index with coefficients -1 and 1. The treatment effect on the index grows with time since adoption and levels off after five periods. The column `eff` records each treated cell's true effect on the probability that `Y = 1`.
+
+| Variable | Description |
+|---|---|
+| `id`, `time` | unit (1--200) and period (1--40) |
+| `Y` | binary outcome |
+| `D` | treatment indicator |
+| `X1`, `X2` | time-varying covariates |
+| `eff` | true effect of `D` on the probability that `Y = 1` (0 in untreated cells) |
+
+```{r binary-truth}
+true.att <- mean(sim_binary$eff[sim_binary$D == 1])
+round(true.att, 3)
+```
+
+Averaging `eff` across all treated cells gives a true ATT of 0.126. We plot the treatment schedule with `panelview()` to see the four adoption cohorts and the period-36 exits.
+
+```{r binary-panelview, fig.width = 7, fig.height = 5, message = FALSE, warning = FALSE}
+library(panelView)
+panelview(Y ~ D, data = sim_binary, index = c("id", "time"),
+          axis.lab = "time", xlab = "Time", ylab = "Unit",
+          background = "white", main = "Treatment status")
+```
+
+## Estimation
+
+```{r binary-fit, cache = TRUE, message = FALSE}
+out.bin <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                binary = TRUE, method = "ife", r = 1, CV = FALSE,
+                se = TRUE, vartype = "jackknife", parallel = TRUE, cores = 4)
+out.bin$est.avg
+```
+
+With `binary = TRUE`, `method = "ife"`, and `r` = 1, the estimated ATT is 0.112, against the true ATT of 0.126. The jackknife standard error is 0.028, giving a 95% confidence interval from 0.057 to 0.167.
+
+```{r binary-coef}
+out.bin$est.beta      # on the latent index
+out.bin$est.marginal  # on the probability scale
+```
+
+`fect()` returns covariate estimates on two scales. `est.beta` gives the coefficients on the latent index, which have no direct reading as changes in probability. `est.marginal` gives the average marginal effects: the average change in the probability that `Y = 1` per unit increase in each covariate. Here `X1` lowers the probability by 0.251 and `X2` raises it by 0.228. Report `est.marginal`.
+
+The EM algorithm stops when the change in average log-likelihood per untreated observation between iterations falls below `tol` (default `1e-5`). To see how much the estimate depends on this stopping rule, refit with a smaller tolerance such as `tol = 1e-7`. A tighter rule needs more iterations, so raise `max.iteration` (default 5000) too. In `sim_binary`, the default fit stops after 105 iterations, and the refit converges after about 5,000. The estimated ATT moves from 0.112 to 0.116. With real data, run this check before reporting results. If the estimate moves a lot, report it.
+
+```{r binary-tol, cache = TRUE, message = FALSE}
+out.tol <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                binary = TRUE, method = "ife", r = 1, CV = FALSE,
+                tol = 1e-7, max.iteration = 10000, se = FALSE)
+round(c(default.tol = out.bin$att.avg, tol.1e7 = out.tol$att.avg), 3)
+```
+
+## Choosing the number of factors
+
+```{r binary-cv, cache = TRUE, message = FALSE}
+out.cv <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+               binary = TRUE, method = "ife", r = c(0, 3), CV = TRUE, se = FALSE)
+out.cv$CV.out
+out.cv$r.cv
+```
+
+In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.213 with no factors) and the lowest classification error (0.300, against 0.314). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
+
+When the number of factors is unknown, supply a range of `r` with `CV = TRUE`. Without `r`, `binary = TRUE` fits `r` = 0 (no factors) and does not cross-validate. Rolling cross-validation, the default, holds out untreated cells, predicts their outcome probabilities, and scores those predictions. `CV.out` reports MSPE (the mean squared error of predicted probabilities, which `fect()` uses to choose `r`), its standard error, classification error, log-likelihood, and two information criteria (`IC` and `PC`). For a unit to enter training under rolling cross-validation, it must have at least `max(min.T0, 2 * (r.max + 1))` pre-treatment periods.
+
+## Uncertainty
+
+For binary outcomes, `fect()` estimates uncertainty with either the jackknife (`vartype = "jackknife"`, leaving out one unit at a time) or the nonparametric bootstrap (`vartype = "bootstrap"`, resampling units with replacement). Both procedures hold the number of factors fixed across refits. See [Chapter @sec-fect] for guidance on choosing between the jackknife and the bootstrap. The parametric bootstrap and conformal intervals are not available for binary outcomes.
+
+```{r binary-boot, cache = TRUE, message = FALSE}
+out.boot <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                 binary = TRUE, method = "ife", r = 1, CV = FALSE,
+                 se = TRUE, vartype = "bootstrap", nboots = 200,
+                 parallel = TRUE, cores = 4)
+out.boot$est.avg
+```
+
+With 200 bootstrap draws, the standard error is 0.027 and the 95% confidence interval runs from 0.059 to 0.166, closely matching the jackknife standard error of 0.028.
+
+## Plots and diagnostics
+
+The default `plot()` displays period-by-period treatment effect estimates on $\Pr(Y = 1)$, and `type = "counterfactual"` compares observed and predicted counterfactual probabilities for treated units.
+
+```{r binary-gap, fig.width = 7, fig.height = 5}
+plot(out.bin, main = "Estimated effects on Pr(Y = 1)")
+```
+
+```{r binary-ct, fig.width = 7, fig.height = 5}
+plot(out.bin, type = "counterfactual")
+```
+
+Following @liuxu2026binary, check pre-trends by reading the pre-treatment estimates in the gap plot and running a placebo test. Setting `placeboTest = TRUE` and `placebo.period = c(-2, 0)` holds out the last three pre-treatment periods, refits the model, and tests whether the average estimate in those periods differs from zero. Equivalence tests are not available for binary outcomes because there is no natural equivalence margin on the probability scale; calling `plot(out.bin, type = "equiv")` stops with a message stating this.
+
+```{r binary-placebo, cache = TRUE, message = FALSE}
+out.placebo <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                    binary = TRUE, method = "ife", r = 1, CV = FALSE,
+                    se = TRUE, vartype = "jackknife", parallel = TRUE, cores = 4,
+                    placeboTest = TRUE, placebo.period = c(-2, 0))
+out.placebo$est.placebo
+```
+
+The average placebo estimate over the three held-out periods is 0.031 with a standard error of 0.038 (95% CI from -0.042 to 0.105, `p` = 0.405), giving no evidence of a pre-trend.
+
+```{r binary-placebo-plot, fig.width = 7, fig.height = 5}
+plot(out.placebo)
+```
+
+Because 10 units in the first cohort leave treatment at period 36, `plot(out.bin, type = "exit")` plots estimated effects by time since exit. After treatment ends, the estimates lie near zero and every confidence interval covers zero, matching the simulation design with no carryover.
+
+```{r binary-exit, fig.width = 7, fig.height = 5}
+plot(out.bin, type = "exit")
+```
+
+## Compared with linear models
+
+```{r binary-linear, cache = TRUE, message = FALSE}
+out.lin.ife <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                    method = "ife", r = 1, CV = FALSE, se = FALSE)
+out.lin.fe <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+                   method = "fe", se = FALSE)
+round(c(truth = true.att, probit.ife = out.bin$att.avg,
+        linear.ife = out.lin.ife$att.avg, linear.fe = out.lin.fe$att.avg), 3)
+```
+
+Against the true ATT of 0.126, probit IFE estimates 0.112, linear IFE (`r` = 1) estimates 0.114, and linear FE estimates 0.443. Linear FE omits the latent factor, so it attributes the treated units' upward trend to treatment. Here, both factor models land close to the truth. They differ in where they put the factor: probit on the latent index, linear on the probability scale. The linear model's error grows when units' baseline probabilities sit far apart or near 0 or 1, as the opening example shows. In 20 repeated draws from this design, probit IFE has smaller error (root mean squared error 0.024 against 0.036 for linear IFE).
+
+## What it does not do
+
+With `binary = TRUE`, these options stop with a message:
+
+- weights (`W`);
+- causal moderation (`cm = TRUE`) and the `moderator` argument;
+- `time.component.from = "nevertreated"`, and so `method = "gsynth"` ([Chapter @sec-gsynth]);
+- `method = "mc"`, `"cfe"` or `"both"`: only `"ife"` and `"fe"` are available;
+- `vartype = "parametric"` or `"conformal"`;
+- the cohort-wise leave-one-out placebos (`dloo = TRUE`);
+- `criterion` other than `"mspe"`;
+- equivalence tests, including `plot(type = "equiv")`.
+
+`interFE()` fits linear models only.
+
+Placebo tests (`placeboTest = TRUE`), carryover tests (`carryoverTest = TRUE`), leave-one-period-out tests (`loo = TRUE`) and effects by group (`group`) run with `binary = TRUE`.
+
+## Summary
+
+The table below summarizes the main `fect()` arguments when `binary = TRUE`.
+
+| Argument | What it does with `binary = TRUE` |
+|---|---|
+| `method` | `"ife"` (factors) or `"fe"` (no factors) |
+| `r`, `CV` | number of factors, or cross-validation over probability predictions |
+| `vartype` | `"jackknife"` or `"bootstrap"`; the number of factors stays fixed |
+| `placeboTest` | placebo test on held-out pre-treatment periods; equivalence tests are not available |
+| `tol` | EM stopping rule (default `1e-5`) |

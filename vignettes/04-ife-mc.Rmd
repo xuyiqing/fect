@@ -38,6 +38,8 @@ panelview(Y ~ D, data = simdata, index = c("id", "time"),
 
 In addition to FEct, **fect** supports the interactive fixed effects counterfactual (IFEct) method proposed by @Gobillon2016 and @Xu2017 and the matrix completion (MC) method proposed by @Athey2021---`method = "ife"` and `method = "mc"`, respectively. The EM algorithm is used to impute the counterfactuals of treated observations.
 
+When the outcome is binary (0 or 1), `binary = TRUE` fits a probit version of the IFE model; see [Chapter @sec-binary].
+
 For the IFE approach, we need to specify the number of factors using option `r`. By default, the algorithm will select an optimal hyper-parameter via a built-in cross-validation procedure (see the **Cross-validation** section below).
 
 We specify an interval of candidate number of unobserved factors in option `r` like `r=c(0,5)`. When cross-validation is switched off, the first element in `r` will be set as the number of factors. Below we use the MSPE criterion and search the number of factors from 0 to 5.

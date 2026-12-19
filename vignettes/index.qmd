@@ -11,6 +11,7 @@ This Quarto book is the user manual for the **fect** package in R, which impleme
 -   @LWX2024 for counterfactual estimators \[<a href="https://onlinelibrary.wiley.com/doi/full/10.1111/ajps.12723" target="_blank">Paper</a>\]
 -   @CLLX2026 for a survey of new DID estimators \[<a href="https://www.cambridge.org/core/journals/american-political-science-review/article/causal-panel-analysis-under-parallel-trends-lessons-from-a-large-reanalysis-study/219275E0CE901F099F2CFFBA07079243" target="_blank">Paper</a>\]
 -   @liuxu2026conformal for conformal inference \[<a href="https://arxiv.org/abs/2611.19209" target="_blank">Paper</a>\]
+-   @liuxu2026binary for binary outcomes
 
 ::: {.callout-note appearance="simple"}
 ### Source Code and Version
@@ -65,11 +66,11 @@ Recent work behind **fect** advises starting from the question and data rather t
 
 ### What is the target?
 
-Define the estimand first [@ZQX2026]. By default, **fect** targets the average treatment effect on the treated (ATT; [Chapter @sec-fect]); alternative estimands---cumulative ATT, APTT, log-scale ATT, and window ATT---appear in [Chapter @sec-estimands]. When interacting treatment with a moderator, @ZQX2026 distinguish four uses---effect modification in levels, an effect-modification contrast, a negative control, and causal moderation---each with its own estimand and assumptions ([Chapter @sec-ddd]).
+Define the estimand first [@ZQX2026]. By default, **fect** targets the average treatment effect on the treated (ATT; [Chapter @sec-fect]); alternative estimands---cumulative ATT, APTT, log-scale ATT, and window ATT---appear in [Chapter @sec-estimands]. For a 0/1 outcome, `binary = TRUE` fits a probit factor model targeting the average risk difference among treated observations [@liuxu2026binary]; see [Chapter @sec-binary]. When interacting treatment with a moderator, @ZQX2026 distinguish four uses---effect modification in levels, an effect-modification contrast, a negative control, and causal moderation---each with its own estimand and assumptions ([Chapter @sec-ddd]).
 
 ### What do untreated outcomes satisfy?
 
-Under parallel trends, start with FEct (`method = "fe"`, the default; [Chapter @sec-fect]). When parallel trends are implausible, interactive fixed effects (`"ife"` with `r` factors), matrix completion (`"mc"`), complex fixed effects (`"cfe"`), or `"both"` (cross-validating `"ife"` and `"mc"`) relax them ([Chapter @sec-ife-mc], [Chapter @sec-cfe], [Chapter @sec-gsynth]; see [Section @sec-cheatsheet-choose] for the method table). The `time.component.from` argument sets where time components (time fixed effects and latent factors) are learned: `"notyettreated"` (default) uses all untreated cells and handles treatment that switches on and off, whereas `"nevertreated"` uses never-treated units only (`method = "gsynth"` requires an absorbing treatment).
+Under parallel trends, start with FEct (`method = "fe"`, the default; [Chapter @sec-fect]). When parallel trends are implausible, interactive fixed effects (`"ife"` with `r` factors), matrix completion (`"mc"`), complex fixed effects (`"cfe"`), or `"both"` (cross-validating `"ife"` and `"mc"`) relax them ([Chapter @sec-ife-mc], [Chapter @sec-cfe], [Chapter @sec-gsynth]; see [Section @sec-cheatsheet-choose] for the method table). The `time.component.from` argument sets where time components (time fixed effects and latent factors) are learned: `"notyettreated"` (default) uses all untreated cells and handles treatment that switches on and off, whereas `"nevertreated"` uses never-treated units only (`method = "gsynth"` requires an absorbing treatment). With `binary = TRUE`, **fect** fits on all untreated observations and does not work with `time.component.from = "nevertreated"`.
 
 | Method | Description | `time.component.from` |
 |:------------------|:-----------------------|:----------------------------|
@@ -93,6 +94,7 @@ Common scenarios map to starting settings as follows.
 |:-----------------------|:-----------------------------------------------|:-----------------------|
 | Treatment switches on and off | `time.component.from = "notyettreated"`, `vartype = "bootstrap"` or `"jackknife"` | [Chapter @sec-fect], [Chapter @sec-ife-mc] |
 | Few treated units and no reversal | `vartype = "conformal"` (or `"parametric"` / `"jackknife"`); check overlap for GSC | [Chapter @sec-conformal], [Chapter @sec-gsynth] |
+| A binary outcome | `binary = TRUE`, `vartype = "bootstrap"` or `"jackknife"` | [Chapter @sec-binary] |
 | An effect that differs by a moderator | Moderator-specific period effects; parallel bias and moderator-curve plots | [Chapter @sec-ddd] |
 | Reproducing **gsynth** | `method = "gsynth"` (or `method = "ife"`, `time.component.from = "nevertreated"`) | [Chapter @sec-gsynth] |
 
@@ -110,6 +112,7 @@ The manual is organized into five parts. Most users need only **Basics** for a c
 
 -   [Chapter @sec-ife-mc]: IFE and MC estimators, cross-validation, and diagnostics.
 -   [Chapter @sec-cfe]: CFE---multi-level fixed effects, time-invariant covariates with time-varying coefficients, unit-specific time trends, and factors.
+-   [Chapter @sec-binary]: Binary outcomes (probit factor model on the simulated panel `sim_binary`).
 -   [Chapter @sec-gsynth]: GSC with never-treated controls, the five checks, and CFE extensions.
 
 ### Inference
