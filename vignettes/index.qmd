@@ -135,8 +135,8 @@ The user guide is structured into five parts. Most users only need the **Basics*
 
 ### Diagnostics and extensions
 
--   [Chapter @sec-hte]\
-    Effect heterogeneity: box plots, calendar-time trends, and covariate-based HTE. Triple difference-in-differences designs (in development).
+-   [Chapter @sec-ddd]\
+    Triple differences: the four estimands behind a treatment--moderator comparison (effect modification in levels and as a contrast, negative control, causal moderation), moderator-specific period effects, the parallel bias plot and its tests, and a randomized-moderator example.
 
 -   [Chapter @sec-panel]\
     Application of various "modern" DID estimators.

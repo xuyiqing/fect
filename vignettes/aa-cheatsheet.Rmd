@@ -48,6 +48,9 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `loading.bound = "simplex"` with a method other than `"ife"` or `"gsynth"`, or with `"notyettreated"` | Stops. When the chosen `r` is 0, the bound has no effect. | error; message |
 | `cm = TRUE` with a method other than `"fe"` or `"ife"`, or with `"nevertreated"` | Stops. | error |
 | `method = "both"` with `criterion = "pc"` | Stops. | error |
+| `moderator` with a method other than `"fe"`, or with `binary = TRUE`, `cm = TRUE`, weights, `"nevertreated"`, extra `index` columns, `Z`, a `force` other than `"two-way"`, or `carryover.rm` / `carryover.period` | Stops. | error |
+| `moderator` that varies within a unit before its first treated period | Fixes it at the unit's last value before that period (`moderator.fix = FALSE` keeps it as observed). | message |
+| `moderator` numeric with more than two distinct values | Treats it as continuous: period effects linear in the moderator. | nothing |
 
 ### Tests
 
@@ -307,6 +310,10 @@ In addition to the main `fect()` function, the package provides several utility 
 | `overlap_check()` | (v2.5.0) Overlap check without a rank: can each treated unit's pretreatment path be rebuilt from the never-treated units as well as they rebuild one another? See [Section @sec-gsynth-checks]. | `formula`, `data`, `index`, `level`, `max.heldout`, `groups`, `seed` |
 | `fect_rank()` | (v2.5.0) GSC at every rank; the forward and leave-one-out rank rules, the window check, and the estimate at every rank. | `formula`, `data`, `index`, `r`, `se`, `...` (to `fect()`) |
 | `loading_check()` | (v2.5.0) Loading check at the chosen rank for a GSC fit, the extrapolation share, and with `trim = TRUE` the estimate without the flagged units. | `fit`, `level`, `trim`, `data`, `r` |
+| `fect_moderate()` | (v2.5.3) Effect modification from a fit with `moderator`: EM levels, EM contrast, standardized contrast and negative-control estimate; slopes and a kernel curve for a continuous moderator. See [Chapter @sec-ddd]. | `x`, `levels`, `nboots`, `vartype`, `cl`, `strata`, `seed`, `cores` |
+| `fect_pb()` | (v2.5.3) Held-out gaps and the tests of parallel bias: joint Wald test, equivalence test, flatness test; `plot()` draws the parallel bias plot. | `x`, `k`, `n.single`, `contrast`, `target`, `margin`, `nboots`, `vartype`, `boot.strata` |
+| `fect_cm()` | (v2.5.3) Causal moderation by inverse-GPS weights on the gaps, with a balance table. | `x`, `gps`, `data`, `trim`, `nboots`, `vartype`, `strata` |
+| `fect_carryover()` | (v2.5.3) Gaps by moderator group in the untreated periods right after a treatment spell ends. | `x`, `L`, `nboots`, `vartype` |
 | `estimand()` | Unified post-hoc estimand dispatcher: per-event-time and overall ATT, cumulative ATT, APTT, log-ATT, with bootstrap or jackknife CIs. See [Chapter @sec-estimands]. | `fit`, `type`, `by`, `cells`, `weights`, `window`, `direction`, `vartype`, `conf.level`, `ci.method` |
 | `imputed_outcomes()` | Long-form accessor: cell-level imputed potential-outcome surface for custom estimands. | `fit`, `cells`, `replicates`, `direction` |
 | `att.cumu()` | (Soft-deprecated; use `estimand(fit, "att.cumu", "overall", window = ...)`.) Cumulative treatment effects over a specified period range. | `x`, `period`, `weighted`, `type` |

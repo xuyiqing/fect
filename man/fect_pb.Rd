@@ -92,8 +92,8 @@ covariance.}
 are resampled (bootstrap) or left out (jackknife). Default: the
 clusters of \code{fect(..., cl = )}, else units.}
 
-\item{boot.strata}{optional bootstrap strata: a data frame with the two
-index columns and a column of strata; units are resampled within strata.
+\item{boot.strata}{optional bootstrap strata: a vector of strata labels
+named by unit id; units are resampled within strata.
 Not used by the jackknife.}
 
 \item{boot.units}{a list of bootstrap draws, each a vector of unit ids

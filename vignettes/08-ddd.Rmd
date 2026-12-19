@@ -1,0 +1,379 @@
+# Triple Differences {#sec-ddd}
+
+```{r .common, include = FALSE}
+source("_common.R")
+```
+
+```{r setup-ddd, echo = FALSE, message = FALSE, warning = FALSE}
+set.seed(1234)
+data(sim_mod)
+data(lawall)
+```
+
+Researchers often interact a treatment with a third variable, a moderator $M$, in a two-way fixed effects (TWFE) regression. This strategy is colloquially called a triple difference. Applied work uses this single interaction to make four distinct claims:
+
+- **Effect modification (EM) in levels** asks for the treatment effect within each moderator group.
+- **The EM contrast** asks whether the treatment effect differs between groups.
+- **Negative control (NC)** asks for the treatment effect in a target group, using a placebo group to remove bias.
+- **Causal moderation (CM)** asks whether changing the moderator would change the treatment effect.
+
+Following @ZQX2026, each of these four claims targets its own estimand and requires its own identifying assumptions, even when researchers estimate the same regression. Start by choosing the estimand, then state the identifying assumptions, pick an estimator that is valid under them, and check what the data can test.
+
+[Section @sec-ddd-estimands] defines the four estimands with a causal diagram and maps each to its identifying assumptions. [Section @sec-ddd-estimation] estimates all four with `fect` on a simulated panel (`sim_mod`) with known truth. [Section @sec-ddd-diagnostics] introduces the diagnostics, [Section @sec-ddd-lawall] applies the workflow to the field experiment of @lawall2025, where the moderator was randomized, and [Section @sec-ddd-summary] summarizes the functions.
+
+The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/08-ddd.R).
+
+## Estimands {#sec-ddd-estimands}
+
+This section defines the four estimands behind a triple difference and states the identifying assumptions each requires. It begins with a causal diagram to establish the one requirement all four share, writes each estimand in potential outcomes, and maps them to `fect` functions.
+
+### The causal diagram {#sec-ddd-dag}
+
+Consider a panel of units $i$ over periods $t$, with outcome $Y_{it}$, a binary treatment $D_{it}$ that may switch on and off, a moderator $M_i$, and pre-moderator history $H_i$ (covariates fixed before the moderator). @fig-ddd-dag illustrates one period. In panel (a), history $H$ affects the moderator $M$, the treatment $D$, and the outcome $Y$. The moderator $M$ affects $D$ and $Y$, treatment $D$ affects $Y$, and unobserved causes $U$ (dashed) affect $M$, $D$, and $Y$.
+
+All four estimands require that the treatment does not affect the moderator. A variable that meets this requirement is an admissible moderator. Panel (b) adds red arrows from the current treatment and from an earlier treatment into $M$, turning $M$ into a mediator to which none of the four estimands applies. A moderator fixed before treatment begins is admissible as long as units do not change it in anticipation of treatment. If treatment can change the moderator, use its pre-treatment value or turn to mediation analysis. For this reason, `fect()` fixes the moderator at each unit's last value before its first treated period ([Section @sec-ddd-period]).
+
+```{dot}
+//| label: fig-ddd-dag
+//| fig-cap: "A causal diagram for one period. (a) An admissible moderator: neither the current nor an earlier treatment affects $M$. (b) If treatment affects $M$ (red arrows), $M$ is a mediator, and none of the four estimands applies."
+digraph DAG {
+  graph [rankdir = LR, nodesep = 0.35, ranksep = 0.45, fontname = "Helvetica", fontsize = 12, newrank = true];
+  node [shape = box, style = rounded, fontname = "Helvetica", fontsize = 11, width = 1, height = 0.45];
+  edge [arrowsize = 0.6, color = "grey25"];
+  subgraph cluster_b {
+    label = "(b) Treatment affects the moderator"; labeljust = l; color = white;
+    Hb [label = "History H"]; Mb [label = "Moderator M"];
+    Db [label = "Treatment D"]; Yb [label = "Outcome Y"];
+    Pb [label = "Earlier D"];
+    Ub [label = "Unobserved U", style = "rounded,dashed"];
+    Hb -> Mb; Db -> Yb;
+    Hb -> Db; Hb -> Yb; Mb -> Yb;
+    Ub -> Mb [style = dashed]; Ub -> Db [style = dashed]; Ub -> Yb [style = dashed];
+    Db -> Mb [color = "#a8003b", penwidth = 1.6];
+    Pb -> Mb [color = "#a8003b", penwidth = 1.6];
+  }
+  subgraph cluster_a {
+    label = "(a) Admissible moderator"; labeljust = l; color = white;
+    Ha [label = "History H"]; Ma [label = "Moderator M"];
+    Da [label = "Treatment D"]; Ya [label = "Outcome Y"];
+    Ua [label = "Unobserved U", style = "rounded,dashed"];
+    Ha -> Ma; Ma -> Da; Da -> Ya;
+    Ha -> Da; Ha -> Ya; Ma -> Ya;
+    Ua -> Ma [style = dashed]; Ua -> Da [style = dashed]; Ua -> Ya [style = dashed];
+  }
+}
+```
+
+### Four estimands {#sec-ddd-four}
+
+Let $Y_{it}(d, m)$ denote the potential outcome under treatment $d$ and moderator value $m$, and define the treatment response at moderator value $m$ as $R_{it}(m) = Y_{it}(1, m) - Y_{it}(0, m)$. We assume no anticipation of future treatment and no carryover of past treatment into untreated periods. EM in levels is the average treatment effect among treated units observed with moderator value $m$,
+
+$$q_{em}(m) = E[R_{it}(M_i) \mid D_{it} = 1, M_i = m].$$
+
+The EM contrast, $\tau_{em} = q_{em}(1) - q_{em}(0)$, is the difference in effects between two groups as they exist in the data.
+
+NC targets the same estimand as an EM level, namely the target group's effect $q_{em}(1)$. What sets NC apart is its identification strategy, which uses a placebo group ($M = 0$) in which the treatment should have no effect.
+
+CM asks what the average effect among treated units would be if an intervention set every treated unit's moderator to $m$,
+
+$$q_{cm}(m) = E[R_{it}(m) \mid D_{it} = 1], \qquad \tau_{cm} = q_{cm}(1) - q_{cm}(0).$$
+
+With many periods, each estimand averages over treated cells (one unit in one period), and `fect` also reports estimates by event time (time since treatment, where 1 is the first treated period and -1 is the last untreated period before it).
+
+In @fig-ddd-dag, history $H$ affects both $M$ and $Y$, which is why EM and CM can differ. EM averages over the treated units observed at each value of $M$, so if $H$ differs between groups and also changes the treatment effect, the EM contrast absorbs that difference. CM instead averages over all treated units at each value of $M$, holding $H$ fixed. When $M$ is randomized, as in @lawall2025, the two coincide. In short, EM describes how effects vary across subpopulations, whereas CM asks about changing the moderator itself.
+
+### Assumptions and tools {#sec-ddd-roadmap}
+
+Within a moderator group, trend bias measures how far the untreated outcome trend of treated units departs from the trend of comparison units (the units used to predict untreated outcomes). Each group's DID equals that group's effect plus its trend bias. The difference between two groups' DIDs is the DDD, a statistical quantity computed from observed outcomes. Subtracting one group's DID from the other shows that the DDD equals the difference in their effects plus the difference in their trend biases.
+
+This decomposition determines the identifying assumptions for each estimand. EM in levels requires parallel trends within each group (zero trend bias in each group). The EM contrast requires only parallel bias (equal trend bias in the two groups) [@ZQX2026]. NC adds exclusion, requiring a zero effect in the placebo group. Alongside parallel trends or parallel bias given $H$, CM requires exchangeability (treated units with different moderator values are comparable once $H$ is fixed) and overlap (every moderator value occurs at every value of $H$).
+
+@tbl-ddd-roadmap lists each estimand, its identifying assumptions, and the `fect` function that estimates it. Every estimand in the table also requires an admissible moderator.
+
+| Estimand | Question | Identifying assumption | fect |
+|:---|:---|:---|:---|
+| EM in levels | What was the effect in each group? | parallel trends within each group | `fect_moderate()` |
+| EM contrast | Does the effect differ between groups? | parallel bias | `fect_moderate()`, checked by `fect_pb()` |
+| Negative control | What was the effect in the target group? | parallel bias and exclusion | `fect_moderate()`, `fect_pb(contrast = "nc")` |
+| Causal moderation | Would changing the moderator change the effect? | exchangeability and overlap given $H$, and parallel trends or parallel bias given $H$ | `fect_cm()` |
+
+: Estimands, assumptions and tools {#tbl-ddd-roadmap tbl-colwidths="[17,28,33,22]"}
+
+## Estimation {#sec-ddd-estimation}
+
+This section estimates all four estimands in `fect` on a simulated panel where the true effects are known. It walks through moderator-specific period fixed effects, discrete and continuous moderators, negative control, and causal moderation.
+
+### The simulated panel {#sec-ddd-sim}
+
+The dataset `sim_mod` has 300 units observed over 12 periods. Two thirds of the units are treated, half from period 7 and half from period 9, and the remaining 100 units are never treated. Each unit has a binary moderator `M`, a continuous moderator `Mc`, and a binary covariate `H`, all measured before treatment and fixed within units. Units with `H = 1` are more likely to have `M = 1`, following $P(M = 1 \mid H) = 0.3 + 0.4H$, while `Mc` is drawn independently.
+
+The untreated outcomes combine unit effects, period effects, extra period effects for units with `M = 1` (or period effects that change linearly with `Mc` for `Y_c`), and AR(1) errors. In addition, eventually treated units follow a linear trend in every period, both before and after treatment, whereas never-treated units have no such trend. Parallel trends therefore fail within each moderator group.
+
+Four outcomes share this untreated base (@tbl-ddd-sim), while `tau` and `tau_c` store the true effects. For `Y`, the data-generating design implies a true EM contrast of about 1.2 (1.18 among the treated cells of this sample): the effect is 1 higher when `M = 1`, and units with `M = 1` are also more likely to have `H = 1`, adding $0.5 \times 0.4 = 0.2$. The true CM contrast is 1, reflecting the effect of changing `M` alone.
+
+| Outcome | Trend of treated units | Treatment effect | What it shows |
+|:---|:---|:---|:---|
+| `Y` | the same in both groups | $1 + M + 0.5H$ | parallel bias holds |
+| `Y_fail` | steeper when `M = 1` | $1 + M + 0.5H$ | parallel bias fails |
+| `Y_nc` | the same in both groups | $2M$ | a placebo group with no effect |
+| `Y_c` | the same for all | $1 + 0.5\,Mc$ | a continuous moderator |
+
+: Outcomes in `sim_mod` {#tbl-ddd-sim tbl-colwidths="[12,28,22,38]"}
+
+```{r sim_head}
+head(sim_mod)
+```
+
+### Moderator-specific period effects {#sec-ddd-period}
+
+All tools in this chapter build on the imputation estimator [@LWX2024; @BJS2024]. Its first stage fits unit and period fixed effects to the untreated cells and predicts each treated cell's untreated outcome. The gap of a cell is its observed outcome minus this predicted untreated outcome.
+
+When untreated outcomes trend differently across moderator groups, common period fixed effects (shared by both groups) cannot fit both trends, so each group's gaps absorb the trend difference. Moderator-specific period fixed effects instead fit a separate set of period effects for each group. Set `moderator = "M"` in `fect()` to fit moderator-specific period fixed effects, or add `moderator.fe = "common"` to share period effects across groups and compare the two. The same issue arises in a TWFE interaction regression [@ZQX2026]. With common period fixed effects, comparison units drop out of the interaction coefficient, which then recovers the difference in effects only if treated units in both groups share an untreated trend. With moderator-specific period fixed effects and two periods, the interaction coefficient equals the DDD.
+
+By default, `fect()` fixes the moderator at each unit's last value before its first treated period (and at the last period's value for never-treated units), printing a message if the moderator varies earlier. Set `moderator.fix = FALSE` to use the moderator as observed. A factor, character, or logical moderator is treated as discrete regardless of its number of levels, and so is a numeric moderator with two distinct values; a numeric moderator with more than two distinct values is treated as continuous ([Section @sec-ddd-cont]). When a discrete moderator has more than two levels, `fect_moderate()` compares the first two unless `levels` names the reference and target levels, while `fect_cm()` supports only a binary or a continuous moderator.
+
+In this version, `moderator` works with `method = "fe"` only and allows covariates. It stops with an error when combined with `binary = TRUE`, `cm = TRUE`, weights (`W`, `W.est`, `W.agg`), `time.component.from = "nevertreated"`, extra index columns, `Z`, a `force` other than `"two-way"`, or `carryover.rm` and `carryover.period`. The returned object is an ordinary `fect` object, so `plot(fit)` and `print(fit)` work as usual while carrying what the moderation functions need.
+
+```{r mod_fit, cache = TRUE, message = FALSE}
+fit <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+fit.common <- fect(Y ~ D, data = sim_mod, index = c("id", "time"),
+                   moderator = "M", moderator.fe = "common")
+```
+
+Pass the fitted object to `fect_moderate()` to obtain EM estimates, starting with the fit using common period fixed effects.
+
+```{r mod_common, cache = TRUE}
+em.common <- fect_moderate(fit.common, nboots = 200, seed = 1)
+em.common$estimates
+```
+
+With common period fixed effects, the EM contrast is 2.07, far from the truth of about 1.2 (1.18 in this sample), because the extra period effects of the `M = 1` units enter their gaps. Next, estimate the same model with moderator-specific period fixed effects.
+
+```{r mod_em, cache = TRUE}
+em <- fect_moderate(fit, nboots = 200, seed = 1)
+em
+```
+
+With moderator-specific period fixed effects, the EM contrast drops to 1.15, close to the truth.
+
+### EM in levels and the contrasts {#sec-ddd-em}
+
+The `fect_moderate()` output has five rows. The EM levels are the mean gaps of treated cells in each moderator group: 1.93 for `M = 0` and 3.08 for `M = 1`, against true levels of 1.15 and 2.33. Both are biased upward by about 0.75 because the treated units' own trend enters their gaps when parallel trends fail in each group.
+
+The EM contrast is the difference between the two levels. It is unbiased under parallel bias, when both groups share the same trend bias. In `Y`, treated units follow the same trend in both groups, so the overall contrast is 1.15 with a 95% interval of [0.82, 1.48], recovering the sample truth of 1.18 even though neither level does.
+
+The standardized contrast compares the two groups within strata of calendar period and event time using common weights (the pooled share of treated cells in strata where both groups have treated cells). When the groups are treated at different times, the overall contrast mixes differences in effects with differences in timing, whereas the standardized contrast removes the timing component. Because the overall contrast and standardized contrast target different estimands, they can differ even when neither identifying assumption fails. Here both equal 1.15. [Section @sec-ddd-nc] covers the negative control row.
+
+Inference uses a bootstrap that resamples units, refits the first stage in every draw, and reports 95% percentile intervals. Set `cl` to resample clusters instead (defaulting to the clusters of `fect(..., cl = )`), `strata` to resample within strata such as the cells of a randomized design (passed as a vector of strata labels named by unit id), `cores` to run draws in parallel, or `nboots = 0` for point estimates only. Alternatively, set `vartype = "jackknife"` to leave out one unit (or cluster) at a time, refit every stage, and report jackknife standard errors with normal intervals; the jackknife ignores bootstrap strata.
+
+```{r em_jack, cache = TRUE}
+em.jk <- fect_moderate(fit, vartype = "jackknife")
+em.jk$estimates
+```
+
+Here the jackknife standard error of the EM contrast is 0.175, compared with 0.167 from the bootstrap. Estimates by event time are stored in `em$by.time`, and `plot(em)` draws them by group.
+
+```{r mod_em_plot, cache = TRUE, fig.width = 7, fig.height = 3.5}
+plot(em)
+```
+
+### A continuous moderator {#sec-ddd-cont}
+
+With a continuous moderator, moderator-specific period fixed effects become period effects that change linearly with the moderator. `fect()` switches to this specification whenever the moderator is numeric with more than two distinct values. Calling `fect_moderate()` then reports two summaries of how the gaps vary with the moderator: the least-squares slope fits a line through the gaps of treated cells, whereas the average slope averages the local slope of a kernel (local-linear) curve over treated cells between the 5th and 95th percentiles of the moderator without assuming linearity in $M$.
+
+```{r cont_fit, cache = TRUE, message = FALSE}
+fit.c <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.c <- fect_moderate(fit.c, nboots = 200, seed = 1)
+em.c
+```
+
+For `Y_c`, the least-squares slope is 0.37 with a 95% interval of [0.20, 0.57], and the average slope is 0.43 with a 95% interval of [0.20, 0.67]; both intervals cover the true slope of 0.5. Calling `plot(em.c, type = "curve")` draws the moderator-curve plot, placing the kernel curve of post-treatment gaps next to the same curve for held-out gaps (the last three pre-treatment periods held out of the first stage; see [Section @sec-ddd-diagnostics]).
+
+```{r cont_curve, cache = TRUE, fig.width = 8, fig.height = 4.5}
+plot(em.c, type = "curve")
+```
+
+In the moderator-curve plot, dark bands show pointwise 95% intervals, light bands show simultaneous 95% bands that cover the whole curve with 95% probability, and the histograms show where the data lie.
+
+### Negative control {#sec-ddd-nc}
+
+A negative control targets the same estimand as an EM level, the effect in a target group, using a placebo group in which the treatment should have no effect. Under parallel bias and exclusion (a zero effect in the placebo group), subtracting the placebo group's gaps removes the trend bias from the target group's gaps. Exclusion is a substantive assumption about the placebo units that the data cannot check. In `Y_nc`, the true effect is 2 in the target group (`M = 1`) and 0 in the placebo group (`M = 0`).
+
+```{r nc, cache = TRUE, message = FALSE}
+fit.nc <- fect(Y_nc ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+nc <- fect_moderate(fit.nc, nboots = 200, seed = 1)
+nc$estimates
+```
+
+Parallel trends fail in both groups, so both EM levels are biased: the placebo group's EM level is 0.78, reflecting the trend bias, and the target group's EM level is 2.76. The negative control row compares the two groups within strata of calendar period and event time, weighted by the target group's own treated cells. It gives 1.97 with a 95% interval of [1.65, 2.28], recovering the true effect of 2. It differs from the standardized contrast only in its weights because it targets the target group's own effect.
+
+When the placebo cells are not a moderator group of the same units, as when a legislator's other sectors serve as placebos for the sector their committee regulates, pass the target and placebo cells to `fect_pb(..., contrast = "nc", target = , strata = )`. Supply `target` as a data frame with the two index columns and a 0/1 column (1 for target, 0 for placebo), and `strata` as a data frame with the two index columns and a stratum column (defaulting to calendar period by event time). In `fect_pb()`, `strata` defines these negative-control strata; bootstrap strata go in `boot.strata` as a vector of strata labels named by unit id (the same form as `strata` in `fect_moderate()` and `fect_cm()`).
+
+### Causal moderation {#sec-ddd-cm}
+
+For `Y`, the EM contrast is about 1.2 (1.18 in this sample), whereas changing `M` alone changes the effect by 1. The difference comes from `H`, which differs between the groups (64% of `M = 1` units have `H = 1`, against 32% of `M = 0` units) and also changes the effect. Estimating CM therefore requires holding `H` fixed.
+
+`fect_cm()` fits a model for the moderator given pre-moderator history `H` among treated cells (the generalized propensity score, or GPS, estimated by logit for a binary moderator and a normal linear model for a continuous one). It weights each treated cell's gap by one over the estimated probability of its own moderator value, giving the weighted groups the same distribution of `H` without modeling how the outcome depends on `M`. Pass only GPS covariates that are fixed within units and measured before the moderator. `fect_cm()` stops with an error if a covariate varies within units, but it cannot verify when covariates were measured, so ensuring they precede the moderator is the user's responsibility. Set `trim` to drop cells with very large weights. Every bootstrap draw refits both the first stage and the GPS model.
+
+```{r cm_gps, cache = TRUE}
+cm <- fect_cm(fit, gps = ~ H, data = sim_mod, nboots = 200, seed = 1)
+cm
+```
+
+For `Y`, `fect_cm()` returns a CM contrast of 1.01 with a 95% interval of [0.63, 1.33], close to the truth of 1. The balance table shows that the standardized mean difference in `H` between the groups drops from 0.77 before weighting to 0 after weighting. The weighted held-out contrasts (computed from held-out gaps in the last three pre-treatment periods held out together; see [Section @sec-ddd-pbplot]) are -0.20, -0.29, and -0.10, with all intervals covering zero and a joint Wald test p-value of 0.69.
+
+The weighted contrast estimates the CM contrast if `H` includes every factor that drives both the moderator and the effect. No data can check this exchangeability assumption. Restricting to treated units also raises a selection problem: in @fig-ddd-dag, both $M$ and unobserved causes $U$ affect treatment $D$, so among treated units ($D_{it} = 1$), $M$ and $U$ can become related even if they are unrelated in the population.
+
+## Diagnostics {#sec-ddd-diagnostics}
+
+This section shows how to check the testable pre-treatment implications of parallel bias using `fect_pb()`. It covers the parallel bias plot, the Wald and equivalence tests, the flatness test for a continuous moderator, and the limits of pre-treatment checks.
+
+### The parallel bias plot {#sec-ddd-pbplot}
+
+Parallel bias cannot be tested after treatment, so `fect_pb()` checks its pre-treatment counterpart. By default, it holds the last `k = 3` untreated periods before treatment out of the first stage together, refits the first stage on the remaining untreated cells, predicts the held-out periods, and computes the EM contrast of these held-out gaps. It also holds out each of `n.single = 4` earlier periods one at a time. If trend bias is the same in both groups before treatment, the held-out contrasts should be close to zero.
+
+The default `k.type = "common"` uses the same `k` for every unit, whereas `k.type = "unit"` keeps at least one untreated cell per unit in the first stage. These held-out refits are computed separately and do not use `fect(loo = TRUE)`.
+
+```{r pb_hold, cache = TRUE}
+pb <- fect_pb(fit, nboots = 200, seed = 1)
+pb
+```
+
+Calling `plot(pb)` draws the parallel bias plot, showing the held-out contrasts (orange for the held-out block, grey for single periods) next to the post-treatment contrasts (blue), with 95% intervals and the Wald p-value.
+
+```{r pb_hold_plot, cache = TRUE, fig.width = 6, fig.height = 4}
+plot(pb)
+```
+
+For `Y`, the held-out contrasts lie between -0.28 and 0.28, with every 95% interval covering zero, while the post-treatment contrasts run from 0.81 to 1.49.
+
+### The Wald and equivalence tests {#sec-ddd-tests}
+
+The `fect_pb()` printout reports two tests. The joint Wald test asks whether the `k` held-out contrasts are all zero, using the covariance from the bootstrap draws and a Hotelling $F$ reference (an $F$ reference that accounts for the finite number of bootstrap draws). A small p-value indicates that the pre-treatment data conflict with parallel bias. For `Y`, the Wald test gives $W = 2.51$ with $p = 0.48$ and does not reject.
+
+A Wald test that does not reject is weak evidence when the intervals are wide, so `fect_pb()` also reports an equivalence test. Its null hypothesis is that the average held-out contrast lies outside a chosen margin, so rejecting the null is the result that supports parallel bias. The test rejects when the 90% interval of the average lies inside the margin (two one-sided tests at 5%). The default margin is half the absolute post-treatment contrast; set `post.time` to pick an event time for the margin instead, or set `margin` directly. For `Y`, the average held-out contrast is -0.13 with a 90% interval of [-0.39, 0.22], which lies inside the default margin of $\pm 0.58$, so the equivalence test rejects.
+
+With `vartype = "jackknife"`, the Wald test uses the jackknife covariance with a chi-squared reference, and the equivalence test uses two one-sided $z$-tests with the jackknife standard error. The `fect` equivalence plot for the main pretrend test, `plot(fit, type = "equiv")`, is a different test (see [Chapter @sec-plots]).
+
+In `Y_fail`, treated units with `M = 1` have a steeper trend than those with `M = 0`, so parallel bias fails and the held-out contrasts rise toward treatment.
+
+```{r pb_fail, cache = TRUE, message = FALSE, fig.width = 6, fig.height = 4}
+fit.fail <- fect(Y_fail ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+pb.fail <- fect_pb(fit.fail, nboots = 200, seed = 1)
+pb.fail$equiv[c("estimate", "ci90", "margin", "reject")]
+pb.fail.m <- fect_pb(fit.fail, nboots = 200, seed = 1, margin = 0.5)
+pb.fail.m
+plot(pb.fail.m)
+```
+
+The held-out block contrasts are 0.88, 0.79, and 1.47, and the Wald test rejects with $W = 38.2$ and $p < 0.001$. Because the bias inflates the post-treatment contrast to 3.29 against a true 1.2, the default margin widens to $\pm 1.64$, and the equivalence test rejects (average 1.05, 90% interval [0.80, 1.42]) even though parallel bias fails. With `margin = 0.5`, the equivalence test does not reject. Set `margin` to a value that matters substantively in the application, chosen before looking at the results.
+
+### Flatness along a continuous moderator {#sec-ddd-flat}
+
+With a continuous moderator, the held-out contrast is the least-squares slope of the held-out gaps on the moderator, and parallel bias along the moderator implies that the held-out curve in the moderator-curve plot ([Section @sec-ddd-cont]) should be flat. `fect_pb()` checks this with a flatness test reported as `flat`, which computes a sup-$t$ statistic (the largest absolute $t$-statistic over the grid) after removing the curve's mean.
+
+```{r cont_pb, cache = TRUE}
+pb.c <- fect_pb(fit.c, nboots = 200, seed = 1)
+pb.c$flat
+```
+
+For `Y_c`, the flatness statistic is 2.08 with $p = 0.25$ and does not reject, while the Wald test on the held-out slopes gives $p = 0.50$.
+
+### What the checks cannot show {#sec-ddd-limits}
+
+Every check in this chapter uses periods before treatment and therefore tests the pre-treatment counterpart of an identifying assumption. Carrying that result over to post-treatment periods requires a further untestable assumption that the trend bias continues as before. A held-out contrast near zero is what parallel bias predicts, yet other patterns of bias can produce it too. A Wald test that does not reject may only reflect noisy data, a limitation that the equivalence test and interval widths help diagnose.
+
+Several core assumptions lie outside any pre-treatment check. Exclusion in a negative control is a substantive assumption about the placebo units, and CM requires that $H$ include every factor that drives both the moderator and the effect. No pre-treatment check can establish either. The moderator must also be measured before treatment, because a moderator the treatment can change is a mediator to which none of the four estimands applies.
+
+When treatment switches off, the imputation model also assumes no carryover into the untreated periods after a spell. For a discrete moderator, `fect_carryover()` holds out the first `L` untreated periods after each spell, refits the first stage, and reports each group's mean held-out gap and their difference, as in the carryover test of @LWX2024. Because treatment never switches off in `sim_mod`, we do not run an example here.
+
+## A randomized moderator: @lawall2025 {#sec-ddd-lawall}
+
+This section applies the workflow to the field experiment of @lawall2025, where both the treatment and the moderator were randomized. It compares cue-specific and common day effects, checks GPS weighting for causal moderation, and inspects the parallel bias plot.
+
+### Data and fit {#sec-ddd-lawall-fit}
+
+@lawall2025 ran a preregistered field experiment with a British political party. In a $2 \times 2$ design with 17,988 recipients per cell (71,952 in all), each fundraising email randomly paired a negative or positive identity appeal (the treatment) with an issue or party identity cue (the moderator), and the outcome is donations. The study also included a control group that received no email; `lawall` keeps only the four email arms. Because the cue was randomized, it is an admissible moderator, and EM and CM coincide.
+
+The `lawall` dataset has one row per recipient, recording the cue (`issue`), the appeal (`negative`), baseline covariates, and cumulative donations since the start of day -7 through day 14 around the email (`don_m7` to `don_14`). Reshape it into a long panel of cumulative donations per 100 recipients with days numbered 1 to 21, where day 8 is the first day after the email.
+
+```{r lawall_long, cache = TRUE}
+days <- c(paste0("don_m", 7:1), paste0("don_", 1:14))
+lw <- data.frame(id = rep(lawall$id, each = 21), day = rep(1:21, nrow(lawall)),
+                 Y = 100 * as.vector(t(as.matrix(lawall[, days]))),
+                 issue = rep(lawall$issue, each = 21))
+lw$D <- as.integer(rep(lawall$negative, each = 21) == 1 & lw$day >= 8)
+## the four randomized cells, for the bootstrap
+cell <- setNames(paste(lawall$negative, lawall$issue), lawall$id)
+```
+
+Negative-email recipients are the treated units, and positive-email recipients are the comparison units. Because the comparison units also received an email, the contrast compares a negative email against a positive email rather than an email against no email. Setting `moderator = "issue"` fits cue-specific day effects in the first stage, and passing `strata = cell` resamples recipients within the four randomized cells during the bootstrap.
+
+```{r lawall_fit, cache = TRUE, message = FALSE}
+fit.lw <- fect(Y ~ D, data = lw, index = c("id", "day"), moderator = "issue")
+em.lw <- fect_moderate(fit.lw, nboots = 200, seed = 1, strata = cell, cores = 8)
+subset(em.lw$by.time, event.time == 7)
+```
+
+The rows shown are day 7 after the email (event time 7), the day reported in @ZQX2026. Cumulative donations per 100 recipients through day 7 are -0.06 under the party cue and 0.39 under the issue cue, giving an EM contrast of 0.45 cumulative donations per 100 recipients. Estimates for every day after the email are stored in `em.lw$by.time`.
+
+### Cue-specific versus common day effects {#sec-ddd-lawall-fe}
+
+Because every treated recipient is first treated on the same day and the panel is balanced, the day-7 contrast with cue-specific day effects equals a DDD computed by hand. Subtract each recipient's mean cumulative donations over the seven days before the email from day-7 cumulative donations, compute the negative-minus-positive difference under each cue, and then take the issue-minus-party difference of the two.
+
+```{r lawall_ddd, cache = TRUE}
+W <- 100 * as.matrix(lawall[, days])
+chg <- W[, "don_7"] - rowMeans(W[, 1:7])  # day 7 minus the mean before the email
+m <- tapply(chg, list(negative = lawall$negative, issue = lawall$issue), mean)
+(m["1", "1"] - m["0", "1"]) - (m["1", "0"] - m["0", "0"])
+```
+
+Both estimates equal 0.4535, matching to the sixth decimal. Now compare this result with common day effects, which the authors do not use.
+
+```{r lawall_common, cache = TRUE, message = FALSE}
+fit.lw.common <- fect(Y ~ D, data = lw, index = c("id", "day"),
+                      moderator = "issue", moderator.fe = "common")
+em.lw.common <- fect_moderate(fit.lw.common, nboots = 0)
+subset(em.lw.common$by.time, event.time == 7)
+m["0", "1"] - m["0", "0"]  # the cue difference among positive-email recipients
+```
+
+With common day effects, positive-email recipients drop out of the contrast. The day-7 contrast becomes the difference between the two cues' mean changes among negative-email recipients, which is 0.315. The shift of -0.138 equals the cue difference among positive-email recipients, which common day effects force to zero. Randomization balances recipients across cues before the email, yet the cue can still affect cumulative donations of positive-email recipients afterward. Even in an experiment, choosing between cue-specific day effects and common day effects changes the estimand the contrast targets.
+
+### Causal moderation and the parallel bias plot {#sec-ddd-lawall-cm}
+
+Because the cue was randomized, GPS weights fitted on the baseline covariates should change the estimate little.
+
+```{r lawall_cm, cache = TRUE}
+h <- c("block", "member", "fundraiser", "membership_amount", "volunteer",
+       "donor_1yr", "double_ask", "region")
+cm.lw <- fect_cm(fit.lw, gps = ~ block + member + fundraiser + membership_amount +
+                   volunteer + donor_1yr + double_ask + region,
+                 data = merge(lw, lawall[, c("id", h)], by = "id"),
+                 nboots = 200, seed = 1, strata = cell, cores = 8)
+subset(cm.lw$by.time, event.time == 7)
+cm.lw$balance
+```
+
+Standardized mean differences before weighting are all within 0.011 in absolute value, and the weighted day-7 CM contrast is 0.45 cumulative donations per 100 recipients, matching the EM contrast to two decimals. Calling `fect_pb()` then produces the parallel bias plot, holding out the last three days before the email together and four earlier days one at a time, and passing `boot.strata = cell` to resample within the four randomized cells.
+
+```{r lawall_pb, cache = TRUE, fig.width = 6, fig.height = 4}
+pb.lw <- fect_pb(fit.lw, nboots = 200, seed = 1, cores = 8, boot.strata = cell)
+pb.lw$wald
+plot(pb.lw, xlim = c(-7, 14))
+```
+
+The joint Wald test does not reject ($p = 0.65$), consistent with parallel bias before the email.
+
+## Summary of functions {#sec-ddd-summary}
+
+| Function | What it does |
+|:---|:---|
+| `fect(..., moderator = "M")` | first stage with moderator-specific period effects (`moderator.fe = "common"` for shared ones; linear in a continuous moderator) |
+| `fect_moderate()` | EM levels, EM contrast, standardized contrast and NC estimate; slopes and kernel curve for a continuous moderator |
+| `fect_pb()` | held-out gaps, joint Wald test, equivalence test; flatness test and simultaneous band for a continuous moderator |
+| `fect_cm()` | CM by inverse-GPS weights on the gaps, with a balance table |
+| `fect_carryover()` | gaps by group in the untreated periods right after a treatment spell ends |
+| `plot(<fect_pb>)` | parallel bias plot |
+| `plot(<fect_moderate>, type = "curve")` | moderator-curve plot |
+| `vartype = "jackknife"` | in every function above: leave-one-unit-out (or cluster) jackknife instead of the bootstrap |

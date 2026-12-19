@@ -574,7 +574,32 @@ plot(out, type = "hte", covariate = "cand_H_all",
      ylab = "Effect on Asian Donation Share")
 ```
 
-Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE). Axis, text size, and color parameters apply as usual. For more on HTE analysis, see [Chapter @sec-hte].
+Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE). Axis, text size, and color parameters apply as usual. For the estimands behind a comparison of effects across moderator groups, and the tools that estimate and check them, see [Chapter @sec-ddd].
+
+### Outcome-model causal moderation (`cm = TRUE`)
+
+`fect()` has a second route to causal moderation, separate from `fect_cm()` in [Chapter @sec-ddd]. With `cm = TRUE`, it fits separate imputation models for treated and untreated outcomes, with the moderator entering linearly as a covariate. It is available for the `"fe"` and `"ife"` methods. The moderator is a covariate of the fit, `X1` below, so it may vary over time; the triple-differences chapter instead fixes the moderator before treatment, and `fect(..., moderator = )` stops if combined with `cm = TRUE`.
+
+```{r plot-cm-fit, cache = TRUE, message = FALSE, results = 'hide'}
+data(sim_base)
+out.cm <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id", "time"),
+               method = "fe", force = "two-way", se = TRUE, seed = 1234,
+               cm = TRUE, parallel = TRUE, cores = 16, nboots = 1000)
+```
+
+With `cm = TRUE` in `plot()`, the `"hte"` plot draws the causal moderation estimates instead of the effect modification estimates.
+
+```{r plot-cm-hte, cache = TRUE, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.cm, type = "hte", covariate = "X1", cm = TRUE,
+     xlab = "Moderator (X1)", ylab = "Effect on Y", ylim = c(-0.5, 5))
+```
+
+`fect_iden()` tests the linear specification. It regresses the residuals on squares and interactions of the moderator and the covariates, once for the treated and once for the untreated outcome model, and reports $n R^2$ against a $\chi^2$ reference.
+
+```{r plot-cm-iden, cache = TRUE, message = FALSE}
+iden.test <- fect_iden(out.cm, moderator = "X1")
+c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
+```
 
 ------------------------------------------------------------------------
 
