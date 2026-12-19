@@ -1,10 +1,12 @@
 # The honest-sensitivity engine is internal: fect exports what dev exports and nothing else.
 
 test_that("fect exports exactly the dev names and no honest-engine name", {
-  # The 18 names exported by dev (commit 45ec576), from `export()` lines of its NAMESPACE.
+  # The 18 names exported by dev (commit 45ec576), from `export()` lines of its NAMESPACE, plus the four
+  # moderation functions added in 2.5.3.
   dev_exports <- c("att.cumu", "conformal_sc", "did_wrapper", "effect", "esplot", "estimand", "fect",
                    "fect_iden", "fect_mspe", "fect_rank", "fect_sens", "get.cohort", "imputed_outcomes",
-                   "interFE", "loading_check", "overlap_check", "plot.fect", "r.cv.rolling")
+                   "interFE", "loading_check", "overlap_check", "plot.fect", "r.cv.rolling",
+                   "fect_moderate", "fect_pb", "fect_cm", "fect_carryover")
   expect_setequal(getNamespaceExports("fect"), dev_exports)
   expect_false(any(c("createSensitivityResults", "createSensitivityResults_relativeMagnitudes",
                      "constructOriginalCS", "createSensitivityPlot", "createSensitivityPlot_relativeMagnitudes",

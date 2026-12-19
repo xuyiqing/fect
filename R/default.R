@@ -109,7 +109,10 @@ fect <- function(
     loading.bound = "none",           # simplex projection of treated loadings
     gamma.loading = NULL,             # scalar gamma for simplex; NULL = CV
     gamma.loading.grid = NULL,        # optional grid for gamma CV
-    cv.rule = "min"                   # CV selection rule: "min" (default since 2.4.7, #167), "1se", "1pct"
+    cv.rule = "min",                  # CV selection rule: "min" (default since 2.4.7, #167), "1se", "1pct"
+    moderator = NULL,                 # moderator column: moderator-specific period effects (2.5.3)
+    moderator.fe = "specific",        # "specific" or "common" period effects with a moderator
+    moderator.fix = TRUE              # fix the moderator at each unit's last pre-treatment value
 ) {
     UseMethod("fect")
 }
@@ -528,7 +531,10 @@ fect.formula <- function(
     loading.bound = "none",
     gamma.loading = NULL,
     gamma.loading.grid = NULL,
-    cv.rule = "min"
+    cv.rule = "min",
+    moderator = NULL,
+    moderator.fe = "specific",
+    moderator.fix = TRUE
 ) {
     ## Covariates come from the formula. Before 2.4.7 an `X` given with a
     ## formula was silently ignored. `X = NULL` (what gsynth's wrapper
@@ -665,7 +671,10 @@ fect.formula <- function(
         loading.bound      = loading.bound,
         gamma.loading      = gamma.loading,
         gamma.loading.grid = gamma.loading.grid,
-        cv.rule            = cv.rule
+        cv.rule            = cv.rule,
+        moderator          = moderator,
+        moderator.fe       = moderator.fe,
+        moderator.fix      = moderator.fix
     )
 
     out$call <- match.call()
@@ -763,11 +772,23 @@ fect.default <- function(
     loading.bound = "none",
     gamma.loading = NULL,
     gamma.loading.grid = NULL,
-    cv.rule = "min"
+    cv.rule = "min",
+    moderator = NULL,
+    moderator.fe = "specific",
+    moderator.fix = TRUE
 ) {
     ## -------------------------------##
     ## Checking Parameters
     ## -------------------------------##
+    ## moderator (2.5.3): moderator-specific period effects through the cfe
+    ## backend, then the moderator's cells are kept for fect_moderate(),
+    ## fect_pb() and fect_cm() (R/moderate.R)
+    if (!is.null(moderator)) {
+        return(.fect_moderator_fit(match.call(), parent.frame(),
+                                   data = data, moderator = moderator,
+                                   moderator.fe = moderator.fe,
+                                   moderator.fix = moderator.fix))
+    }
     ## cv.method = "forward" (2.5.0): the rank of GSC from the forward rule
     ## (R/gsc-rank.R), then the fit at that rank
     if (identical(cv.method, "forward")) {
