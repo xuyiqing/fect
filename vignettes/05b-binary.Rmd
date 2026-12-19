@@ -41,13 +41,13 @@ where $\Phi$ is the standard normal cumulative distribution function, $\alpha_i$
 
 ## The simulated data
 
-We illustrate the workflow with `sim_binary`, a simulated panel of 200 units observed over 30 periods. Four cohorts of 20 units adopt treatment at periods 16, 19, 22, and 25. Ten units in the first cohort leave treatment starting at period 26, and the remaining 120 units are never treated.
+We illustrate the workflow with `sim_binary`, a simulated panel of 200 units observed over 40 periods. Four cohorts of 20 units adopt treatment at periods 26, 29, 32, and 35, so each treated unit has at least 25 untreated periods. Ten units in the first cohort leave treatment starting at period 36, and the remaining 120 units are never treated.
 
-Treated units have lower baseline rates and larger loadings on one latent factor that trends upward over time. The covariates `X1` and `X2` enter the latent index with coefficients -1 and 1. The treatment effect on the index grows with time since adoption and levels off after five periods. The column `eff` records each treated cell's true effect on the probability that `Y = 1`.
+Treated units have lower baseline rates and larger loadings on one latent factor that trends upward over time and moves around that trend. The covariates `X1` and `X2` enter the latent index with coefficients -1 and 1. The treatment effect on the index grows with time since adoption and levels off after five periods. The column `eff` records each treated cell's true effect on the probability that `Y = 1`.
 
 | Variable | Description |
 |---|---|
-| `id`, `time` | unit (1--200) and period (1--30) |
+| `id`, `time` | unit (1--200) and period (1--40) |
 | `Y` | binary outcome |
 | `D` | treatment indicator |
 | `X1`, `X2` | time-varying covariates |
@@ -58,7 +58,7 @@ true.att <- mean(sim_binary$eff[sim_binary$D == 1])
 round(true.att, 3)
 ```
 
-Averaging `eff` across all treated cells gives a true ATT of 0.126. We plot the treatment schedule with `panelview()` to see the four adoption cohorts and the period-26 exits.
+Averaging `eff` across all treated cells gives a true ATT of 0.126. We plot the treatment schedule with `panelview()` to see the four adoption cohorts and the period-36 exits.
 
 ```{r binary-panelview, fig.width = 7, fig.height = 5, message = FALSE, warning = FALSE}
 library(panelView)
@@ -76,21 +76,21 @@ out.bin <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
 out.bin$est.avg
 ```
 
-With `binary = TRUE`, `method = "ife"`, and `r` = 1, the estimated ATT is 0.125, close to the true ATT of 0.126. The jackknife standard error is 0.034, giving a 95% confidence interval from 0.058 to 0.191.
+With `binary = TRUE`, `method = "ife"`, and `r` = 1, the estimated ATT is 0.112, against the true ATT of 0.126. The jackknife standard error is 0.028, giving a 95% confidence interval from 0.057 to 0.167.
 
 ```{r binary-coef}
 out.bin$est.beta      # on the latent index
 out.bin$est.marginal  # on the probability scale
 ```
 
-`fect()` returns covariate estimates on two scales. `est.beta` gives the coefficients on the latent index, which have no direct reading as changes in probability. `est.marginal` gives the average marginal effects: the average change in the probability that `Y = 1` per unit increase in each covariate. Here `X1` lowers the probability by 0.222 and `X2` raises it by 0.214. Report `est.marginal`.
+`fect()` returns covariate estimates on two scales. `est.beta` gives the coefficients on the latent index, which have no direct reading as changes in probability. `est.marginal` gives the average marginal effects: the average change in the probability that `Y = 1` per unit increase in each covariate. Here `X1` lowers the probability by 0.251 and `X2` raises it by 0.228. Report `est.marginal`.
 
-The EM algorithm stops when the relative change between iterations falls below `tol`, which defaults to `1e-5`. Refit with a smaller tolerance, such as `tol = 1e-7`, to see how much the estimate depends on the stopping rule. In `sim_binary`, the estimated ATT moves from 0.125 to 0.135. With real data, run this check before reporting results.
+The EM algorithm stops when the change in average log-likelihood per untreated observation between iterations falls below `tol` (default `1e-5`). To see how much the estimate depends on this stopping rule, refit with a smaller tolerance such as `tol = 1e-7`. A tighter rule needs more iterations, so raise `max.iteration` (default 5000) too. In `sim_binary`, the default fit stops after 105 iterations, and the refit converges after about 5,000. The estimated ATT moves from 0.112 to 0.116. With real data, run this check before reporting results. If the estimate moves a lot, report it.
 
 ```{r binary-tol, cache = TRUE, message = FALSE}
 out.tol <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
                 binary = TRUE, method = "ife", r = 1, CV = FALSE,
-                tol = 1e-7, se = FALSE)
+                tol = 1e-7, max.iteration = 10000, se = FALSE)
 round(c(default.tol = out.bin$att.avg, tol.1e7 = out.tol$att.avg), 3)
 ```
 
@@ -103,7 +103,7 @@ out.cv$CV.out
 out.cv$r.cv
 ```
 
-In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.183, against 0.219 with no factors) and the lowest classification error (0.248, against 0.323). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
+In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.213 with no factors) and the lowest classification error (0.300, against 0.314). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
 
 When the number of factors is unknown, supply a range of `r` with `CV = TRUE`. Without `r`, `binary = TRUE` fits `r` = 0 (no factors) and does not cross-validate. Rolling cross-validation, the default, holds out untreated cells, predicts their outcome probabilities, and scores those predictions. `CV.out` reports MSPE (the mean squared error of predicted probabilities, which `fect()` uses to choose `r`), its standard error, classification error, log-likelihood, and two information criteria (`IC` and `PC`). For a unit to enter training under rolling cross-validation, it must have at least `max(min.T0, 2 * (r.max + 1))` pre-treatment periods.
 
@@ -119,7 +119,7 @@ out.boot <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
 out.boot$est.avg
 ```
 
-With 200 bootstrap draws, the standard error is 0.035 and the 95% confidence interval runs from 0.055 to 0.194, closely matching the jackknife standard error of 0.034.
+With 200 bootstrap draws, the standard error is 0.027 and the 95% confidence interval runs from 0.059 to 0.166, closely matching the jackknife standard error of 0.028.
 
 ## Plots and diagnostics
 
@@ -143,13 +143,13 @@ out.placebo <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
 out.placebo$est.placebo
 ```
 
-The average placebo estimate over the three held-out periods is -0.002 with a standard error of 0.032 (95% CI from -0.064 to 0.060, `p` = 0.948), giving no evidence of a pre-trend.
+The average placebo estimate over the three held-out periods is 0.031 with a standard error of 0.038 (95% CI from -0.042 to 0.105, `p` = 0.405), giving no evidence of a pre-trend.
 
 ```{r binary-placebo-plot, fig.width = 7, fig.height = 5}
 plot(out.placebo)
 ```
 
-Because 10 units in the first cohort leave treatment at period 26, `plot(out.bin, type = "exit")` plots estimated effects by time since exit. After treatment ends, the estimates lie near zero, matching the simulation design with no carryover.
+Because 10 units in the first cohort leave treatment at period 36, `plot(out.bin, type = "exit")` plots estimated effects by time since exit. After treatment ends, the estimates lie near zero and every confidence interval covers zero, matching the simulation design with no carryover.
 
 ```{r binary-exit, fig.width = 7, fig.height = 5}
 plot(out.bin, type = "exit")
@@ -166,7 +166,7 @@ round(c(truth = true.att, probit.ife = out.bin$att.avg,
         linear.ife = out.lin.ife$att.avg, linear.fe = out.lin.fe$att.avg), 3)
 ```
 
-Against the true ATT of 0.126, probit IFE estimates 0.125, linear IFE with `r` = 1 estimates 0.189, and linear FE estimates 0.350. Linear FE omits the latent factor altogether, so it attributes the treated units' upward trend to the treatment. Linear IFE includes the factor, but it fits the factor on the probability scale rather than on the latent index, leaving bias when units start at different baseline probabilities.
+Against the true ATT of 0.126, probit IFE estimates 0.112, linear IFE (`r` = 1) estimates 0.114, and linear FE estimates 0.443. Linear FE omits the latent factor, so it attributes the treated units' upward trend to treatment. Here, both factor models land close to the truth. They differ in where they put the factor: probit on the latent index, linear on the probability scale. The linear model's error grows when units' baseline probabilities sit far apart or near 0 or 1, as the opening example shows. In 20 repeated draws from this design, probit IFE has smaller error (root mean squared error 0.024 against 0.036 for linear IFE).
 
 ## What it does not do
 

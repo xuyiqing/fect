@@ -44,7 +44,7 @@ out.bin$est.marginal  # on the probability scale
 ## ----binary-tol, cache = TRUE, message = FALSE--------------------------------
 out.tol <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
                 binary = TRUE, method = "ife", r = 1, CV = FALSE,
-                tol = 1e-7, se = FALSE)
+                tol = 1e-7, max.iteration = 10000, se = FALSE)
 round(c(default.tol = out.bin$att.avg, tol.1e7 = out.tol$att.avg), 3)
 
 
