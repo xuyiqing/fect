@@ -348,6 +348,27 @@ iden.test <- fect_iden(out.cm, moderator = "X1")
 c(p.treated = iden.test$e1$p, p.control = iden.test$e0$p)
 
 
+## ----plot-mod-fit, cache = TRUE, message = FALSE------------------------------
+data(sim_mod)
+fit.mod <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+em.mod <- fect_moderate(fit.mod, nboots = 200, seed = 1)
+pb.mod <- fect_pb(fit.mod, nboots = 200, seed = 1)
+
+
+## ----plot-mod-time, cache = TRUE, fig.width = 7, fig.height = 3.5-------------
+plot(em.mod, ylab = "Observed minus imputed outcome", base.size = 10)
+
+
+## ----plot-mod-pb, cache = TRUE, fig.width = 6, fig.height = 4-----------------
+plot(pb.mod, xlim = c(-4, 6), ylim = c(-1, 2), main = "Parallel bias plot", show.wald = FALSE)
+
+
+## ----plot-mod-curve, cache = TRUE, message = FALSE, fig.width = 8, fig.height = 4.5----
+fit.mc <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.mc <- fect_moderate(fit.mc, nboots = 200, seed = 1)
+plot(em.mc, type = "curve", xlab = "Moderator (Mc)")
+
+
 ## ----status-------------------------------------------------------------------
 plot(out_fe_carryover, type = "status",
      status.treat.color      = "#D55E00",
