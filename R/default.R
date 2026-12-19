@@ -1374,6 +1374,13 @@ fect.default <- function(
         if (!is.null(W)) stop("Binary IFE currently requires unweighted observations.")
         if (cm) stop("Binary IFE does not support cm = TRUE.")
         if (criterion != "mspe") stop("Binary CV uses probability MSPE; set criterion = 'mspe'.")
+        ## the probit model has unit and period effects and, with method = "ife",
+        ## latent factors learned from all untreated cells; method = "fe" is the
+        ## same model with no factors. Other methods would be ignored.
+        if (!method %in% c("ife", "fe"))
+            stop("binary = TRUE fits a probit model with method = \"ife\" (factors) ",
+                 "or method = \"fe\" (no factors); method = \"", method,
+                 "\" is not available for binary outcomes.")
         method <- "ife"
         normalize <- FALSE
     }

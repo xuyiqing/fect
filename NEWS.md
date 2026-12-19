@@ -1,7 +1,12 @@
 <!-- markdownlint-disable MD025 -->
 # fect 2.5.3
 
-Calls without `moderator` do not change.
+Calls without `moderator` do not change, except for two fixes for binary outcomes.
+
+## Fixed: binary outcomes (`binary = TRUE`)
+
+- **`method` other than `"ife"` or `"fe"` stops with a message.** `"gsynth"`, `"mc"`, `"cfe"` and `"both"` were ignored without a message: `"gsynth"` fit the probit with factors on all untreated cells, and `"mc"`, `"cfe"` and `"both"` fit it with no factors. `method = "fe"` is the probit with no factors, as before.
+- **Plots of binary fits no longer stop with internal errors.** `plot(type = "equiv")`, and `stats` asking for an equivalence p-value, now stop with a message: there is no equivalence margin on the probability scale. Check pre-trends with the pre-treatment estimates or a placebo test, whose plots now work, as do carryover plots.
 
 ## New: tools for treatment effects that differ by a moderator
 

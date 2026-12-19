@@ -1282,6 +1282,7 @@ plot.fect <- function(
     }
   }
 
+  stats.given <- !is.null(stats)
   if (!is.null(stats)) {
     if (!placeboTest && !carryoverTest) {
       for (i in 1:length(stats)) {
@@ -1329,6 +1330,19 @@ plot.fect <- function(
   }
   if (unit.gap) {
     stats <- "none" # no test statistics in the gap plot of chosen units
+  }
+
+  ## binary (probit) fits: no equivalence tests, since there is no margin on
+  ## the probability scale; the placebo and carryover tests still apply
+  if (isTRUE(binary)) {
+    binary.equiv.msg <- paste0(
+      "Equivalence tests are not available for binary outcomes. Check pre-trends ",
+      "with the pre-treatment estimates in plot(type = \"gap\"), or with a placebo ",
+      "test (placeboTest = TRUE in fect()).")
+    if (type == "equiv" || (stats.given && any(stats %in% c("equiv.p", "F.equiv.p"))))
+      stop(binary.equiv.msg, call. = FALSE)
+    stats <- setdiff(stats, c("equiv.p", "F.equiv.p"))
+    if (length(stats) == 0) stats <- "none"
   }
 
   if (type == "calendar") {
