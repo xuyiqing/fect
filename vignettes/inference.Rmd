@@ -266,7 +266,7 @@ We conduct a minimal coverage test using $K = 200$ replications in three scenari
 - **B** --- Same DGP and estimator as A, but with AR(1) errors and $\rho = 0.8$.
 - **C** --- Additive TWFE model with $r = 0$, AR(1) errors with $\rho = 0.5$, $N_{tr} = 20$, and $N_{co} = 80$. **C₁** uses `vartype = "bootstrap"`; **C₂** uses `vartype = "jackknife"`.
 
-The full DGP and estimator settings are in [`tests/coverage-study/results/README.md`](https://github.com/xuyiqing/fect/blob/main/tests/coverage-study/results/README.md). The coverage target is the realized average treated-post effect within each replication for A and B, and the population $\mathrm{ATT} = 3$ for C.
+The full DGP and estimator settings are in [`tests/coverage-study/results/README.md`](https://github.com/xuyiqing/fect/blob/dev/tests/coverage-study/results/README.md). The coverage target is the realized average treated-post effect within each replication for A and B, and the population $\mathrm{ATT} = 3$ for C.
 
 A and B fit `method = "ife"` with two factors, `time.component.from = "nevertreated"` and `CV = FALSE`. Before version 2.4.7, such a fit with `se = TRUE` estimated the not-yet-treated model instead. The A and B rows below come from the never-treated model of version 2.4.7; they differ from the earlier results by at most 0.005 in coverage.
 
