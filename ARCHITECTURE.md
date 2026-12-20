@@ -1104,7 +1104,7 @@ more with `r.cv` and `boot = 0`. No replicate fits this model. `cm = TRUE` with
   unchanged and documented. (4) Basic p-values of parametric fits keep `.pvalue.basic()`'s counting
   rule, dual to the interval only up to the resolution of the draws.
 - 2.4.8: `R/loading_bound.R` has one known limit above its 1e-8 shift-invariance target (see "Contracts introduced in 2.4.8");
-  `vignettes/06-gsynth.Rmd` ("Bounded factor loadings") and `?fect` describe the joint intercept and
+  `vignettes/gsynth.Rmd` ("Bounded factor loadings") and `?fect` describe the joint intercept and
   say that estimates with `force = "unit"` or `"two-way"` from earlier versions differ.
 - 2.4.9: `vartype = "conformal"` is the one inference path with no draws. Its pieces that other parts
   of the package read (`est.*`, `att.bound`, `est.att90`, `conformal`) are filled by

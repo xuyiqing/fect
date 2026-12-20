@@ -172,7 +172,7 @@ test_that("sim_trend, Q.type = 'linear' and c('linear', 'quadratic'): no identif
     expect_equal(sum(f$eff, na.rm = TRUE), 484.781125219571, tolerance = 1e-10)
     expect_equal(f$sigma2, 1.00087621503388, tolerance = 1e-10)
 
-    ## the book's replacement example (05-cfe.Rmd)
+    ## the book's replacement example (cfe.Rmd)
     r2 <- collect_warnings(cfe_fit(sim_trend, Q.type = c("linear", "quadratic")))
     expect_length(r2$warnings, 0L)
     f2 <- r2$value

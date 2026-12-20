@@ -1,7 +1,7 @@
 # Canonical coverage results
 
 CSV summaries from `run_minimal_coverage.R` (and the conditional
-`run_minimal_coverage_tail_rerun.R` follow-up).  Saved here so `07-inference.Rmd`
+`run_minimal_coverage_tail_rerun.R` follow-up).  Saved here so `inference.Rmd`
 in the Quarto book can read them directly without depending on `/tmp/`.
 
 ## Files

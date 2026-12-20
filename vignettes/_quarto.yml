@@ -8,19 +8,19 @@ book:
     background: light
   chapters:
     - index.qmd
-    - 01-start.Rmd
-    - 02-fect.Rmd
-    - 03-estimands.Rmd
-    - 04-ife-mc.Rmd
-    - 05-cfe.Rmd
-    - 05b-binary.Rmd
-    - 06-gsynth.Rmd
-    - 07-inference.Rmd
-    - 08-conformal.Rmd
-    - 08-ddd.Rmd
-    - 09-panel.Rmd
-    - 10-sens.Rmd
-    - 11-plots.Rmd
+    - start.Rmd
+    - fect.Rmd
+    - estimands.Rmd
+    - ife-mc.Rmd
+    - cfe.Rmd
+    - binary.Rmd
+    - gsynth.Rmd
+    - inference.Rmd
+    - conformal.Rmd
+    - ddd.Rmd
+    - panel.Rmd
+    - sens.Rmd
+    - plots.Rmd
     - aa-cheatsheet.Rmd
     - bb-updates.Rmd
     - cc-references.qmd
