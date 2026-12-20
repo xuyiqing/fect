@@ -1,4 +1,4 @@
-# Cheatsheet {#sec-cheatsheet}
+# Cheatsheet {#sec-cheatsheet .unnumbered}
 
 In this chapter, we provide an overview of the main functionalities of the **fect** package, including the required inputs, available plot types, key options, and testing capabilities across various methods. It starts with a guide to choosing a method and a table of the option combinations that `fect()` changes or refuses.
 

@@ -129,7 +129,7 @@ The manual is organized into five parts. Most users need only **Basics** for a c
 ### Reference
 
 -   [Chapter @sec-plots]: Plot options.
--   [Chapter @sec-cheatsheet]: Quick reference and choosing a method.
+-   [Cheatsheet](aa-cheatsheet.html): Quick reference and choosing a method.
 
 ## Contributors
 
