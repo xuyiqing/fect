@@ -73,7 +73,7 @@ make_panel <- function(N = 40, TT = 20, T0 = 12, Ntr = 12,
 
 
 ## =========================================================
-## Section A: Method Equivalences (Book: index.qmd, 04-gsynth.Rmd)
+## Section A: Method Equivalences (Book: index.qmd, gsynth.Rmd)
 ## =========================================================
 
 test_that("A1: gsynth == ife + time.component.from='nevertreated' (exact)", {
@@ -103,7 +103,7 @@ test_that("A2: IFE(r=0) == FE (exact equivalence)", {
 
 
 ## =========================================================
-## Section B: force Parameter Variations (Book: 02-fect.Rmd)
+## Section B: force Parameter Variations (Book: fect.Rmd)
 ## =========================================================
 
 test_that("B1: force='unit' runs without error", {
@@ -150,7 +150,7 @@ test_that("B4: force variations work for IFE with r > 0", {
 
 
 ## =========================================================
-## Section C: Diagnostic Tests (Book: 02-fect.Rmd)
+## Section C: Diagnostic Tests (Book: fect.Rmd)
 ## =========================================================
 
 test_that("C1: placeboTest produces p-value and test output", {
@@ -208,7 +208,7 @@ test_that("C4: equivalence test output (pre-trend F-test)", {
 
 
 ## =========================================================
-## Section D: Output Structure (Book: 02-fect.Rmd, 04-gsynth.Rmd)
+## Section D: Output Structure (Book: fect.Rmd, gsynth.Rmd)
 ## =========================================================
 
 test_that("D1: est.att structure (periods × 6 columns)", {
@@ -304,7 +304,7 @@ test_that("D6: wgt.implied dimensions = Nco × Ntr for gsynth", {
 
 
 ## =========================================================
-## Section E: Edge Cases from Book (02-fect.Rmd, 04-gsynth.Rmd)
+## Section E: Edge Cases from Book (fect.Rmd, gsynth.Rmd)
 ## =========================================================
 
 test_that("E1: single treated unit + parametric bootstrap", {
@@ -402,7 +402,7 @@ test_that("E6: seed produces reproducible results", {
 
 
 ## =========================================================
-## Section F: MC Method (Book: 04-gsynth.Rmd cheatsheet)
+## Section F: MC Method (Book: gsynth.Rmd cheatsheet)
 ## =========================================================
 
 test_that("F1: method='mc' basic functionality", {
@@ -440,7 +440,7 @@ test_that("F3: mc with CV selects lambda", {
 
 
 ## =========================================================
-## Section G: CFE Features (Book: 07-cfe.Rmd)
+## Section G: CFE Features (Book: cfe.Rmd)
 ## =========================================================
 
 test_that("G1: CFE with unit-specific linear time trend (Q.type)", {
@@ -505,7 +505,7 @@ test_that("G5: CFE with r > 0 adds latent factors", {
 
 
 ## =========================================================
-## Section H: Inference Methods (Book: cheatsheet, 02-fect.Rmd)
+## Section H: Inference Methods (Book: cheatsheet, fect.Rmd)
 ## =========================================================
 
 test_that("H1: vartype='parametric' only for gsynth/nevertreated", {
@@ -551,7 +551,7 @@ test_that("H3: nboots default is 200 (tail-CI warning fires at < 1000)", {
 
 
 ## =========================================================
-## Section I: Plot Types (Book: 03-plots.Rmd, 04-gsynth.Rmd)
+## Section I: Plot Types (Book: plots.Rmd, gsynth.Rmd)
 ## =========================================================
 
 test_that("I1: gap plot (default) returns ggplot", {
@@ -609,7 +609,7 @@ test_that("I5: gsynth factor and loading plots", {
 
 
 ## =========================================================
-## Section J: CV and Criterion Selection (Book: 02-fect.Rmd)
+## Section J: CV and Criterion Selection (Book: fect.Rmd)
 ## =========================================================
 
 test_that("J1: CV selects r minimizing MSPE", {
@@ -640,7 +640,7 @@ test_that("J2: criterion='pc' runs and may select different r", {
 
 
 ## =========================================================
-## Section K: Bundled Dataset Properties (Book: 01-start.Rmd)
+## Section K: Bundled Dataset Properties (Book: start.Rmd)
 ## =========================================================
 
 test_that("K1: simdata has 200 units and 30+ time periods", {

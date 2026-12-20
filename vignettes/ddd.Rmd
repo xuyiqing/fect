@@ -21,7 +21,7 @@ Following @ZQX2026, each of these four claims targets its own estimand and requi
 
 [Section @sec-ddd-estimands] defines the four estimands with a causal diagram and maps each to its identifying assumptions. [Section @sec-ddd-estimation] estimates all four with `fect` on a simulated panel (`sim_mod`) with known truth. [Section @sec-ddd-diagnostics] introduces the diagnostics, [Section @sec-ddd-lawall] applies the workflow to the field experiment of @lawall2025, where the moderator was randomized, and [Section @sec-ddd-summary] summarizes the functions.
 
-The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/08-ddd.R).
+The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/ddd.R).
 
 ## Estimands {#sec-ddd-estimands}
 

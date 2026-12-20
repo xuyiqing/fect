@@ -5,7 +5,7 @@
 ## APTT_t = mean_{(t,i): D=1} (Y - Y0_hat) / mean_{(t,i): D=1} Y0_hat
 ##
 ## Validates against a manual computation from raw fit slots — this
-## is the same recipe currently in vignettes/02-fect.Rmd.
+## is the same recipe currently in vignettes/fect.Rmd.
 ## ---------------------------------------------------------------
 
 suppressWarnings(data("simdata", package = "fect"))

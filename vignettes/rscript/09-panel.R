@@ -1,3 +1,6 @@
+## Old file name, kept only because the published manual (yiqingxu.org/packages/fect) still links to it.
+## The current script is rscript/panel.R. Delete this copy once the manual is republished with the new chapter names.
+
 ## ----.common, include = FALSE-------------------------------------------------
 source("_common.R")
 

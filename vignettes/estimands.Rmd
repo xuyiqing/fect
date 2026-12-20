@@ -4,7 +4,7 @@ The default output of `fect()` is the per-event-time average treatment effect on
 
 `estimand()` covers four common requests in one line each: cumulative ATT, average proportional treatment effect on the treated [APTT, @chen2024logs], log-scale ATT, and ATT restricted to a window of event times. Each call returns a data frame ready for plotting with fect's `esplot()`. For anything else, `imputed_outcomes()` returns the cell-level data in long format and the rest is standard data manipulation.
 
-R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/03-estimands.R).
+R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/estimands.R).
 
 ## Beyond the default ATT
 

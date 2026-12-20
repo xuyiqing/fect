@@ -1,6 +1,6 @@
 # Binary Outcomes {#sec-binary}
 
-This chapter shows how to estimate causal effects when the outcome is binary (0 or 1) using `binary = TRUE` in `fect()`. The method implements the probit interactive fixed effects estimator of @liuxu2026binary, building on the EM-based interactive fixed effects framework in [Chapter @sec-ife-mc]. The R script for this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/05b-binary.R).
+This chapter shows how to estimate causal effects when the outcome is binary (0 or 1) using `binary = TRUE` in `fect()`. The method implements the probit interactive fixed effects estimator of @liuxu2026binary, building on the EM-based interactive fixed effects framework in [Chapter @sec-ife-mc]. The R script for this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/binary.R).
 
 ```{r .common, include = FALSE}
 source("_common.R")
