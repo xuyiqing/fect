@@ -25,7 +25,8 @@ fect_pb(
   seed = NULL,
   cores = 1,
   alpha = 0.05,
-  keep.draws = TRUE
+  keep.draws = TRUE,
+  unsupported = c("reference", "drop")
 )
 }
 \arguments{
@@ -107,6 +108,17 @@ Not with the jackknife.}
 \item{alpha}{level of the intervals (default 0.05).}
 
 \item{keep.draws}{logical; keep the draws in the output.}
+
+\item{unsupported}{for a continuous moderator, what to do with treated and
+held-out cells in a period whose effect the first stage cannot estimate,
+because its untreated cells in that period have fewer than two distinct
+moderator values. \code{"reference"} (default) keeps these cells: the
+part of the period effect that cannot be estimated is set to its value
+in the reference period. \code{"drop"} leaves them out of the point
+estimate, of every held-out refit and of every draw. With a discrete
+moderator, or with \code{moderator.fe = "common"} in the fit, cells whose
+period effect cannot be estimated are always left out, so the two values
+give the same results.}
 }
 \value{
 An object of class \code{fect_pb}: \code{estimates} (a data frame with
@@ -114,7 +126,12 @@ An object of class \code{fect_pb}: \code{estimates} (a data frame with
   \code{"held-out (single)"}, \code{"post-treatment"}), \code{estimate},
   \code{se}, \code{ci.lower}, \code{ci.upper}), \code{wald},
   \code{equiv}, \code{flat} and \code{curve} (continuous moderator),
-  \code{k}, \code{pt} and \code{draws}.
+  \code{k}, \code{pt}, \code{n.unsupported} and \code{draws}.
+  \code{n.unsupported} counts the cells of the full sample in periods
+  whose effect the first stage that imputes them cannot estimate:
+  \code{treated} cells, \code{heldout} cells (the \code{k} periods held
+  out together) and \code{heldout.single} cells (the total over the
+  periods held out one at a time).
 }
 \description{
 Computes the held-out gaps of a fit with a moderator and the tests of

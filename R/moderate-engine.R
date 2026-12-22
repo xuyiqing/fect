@@ -92,9 +92,11 @@
 }
 
 ## Gaps y - Yhat(0) for every cell, from a first stage fitted on the cells
-## in `fit` (logical). NA for a cell whose unit has no fit cell. Returns
-## the gaps, with attributes "coef" and "rank.deficient".
-.mod_gaps <- function(cl, fit, period.fx, Xmain = NULL) {
+## in `fit` (logical). NA for a cell whose unit has no fit cell. With
+## `drop`, and effects linear in M, also NA for a cell in a period whose
+## effect the fit cells cannot estimate. Returns the gaps, with attributes
+## "coef" and "rank.deficient".
+.mod_gaps <- function(cl, fit, period.fx, Xmain = NULL, drop = FALSE) {
     fit <- fit & !is.na(cl$y)
     if (period.fx == "specific" && (isTRUE(cl$vary) || cl$G * cl$TT > 2000)) {
         return(.mod_gaps_fixest(cl, fit, Xmain))
@@ -178,6 +180,8 @@
     if (period.fx != "linear") {
         key <- if (period.fx == "specific") (cl$g - 1L) * cl$TT + cl$t else cl$t
         gap[!(key %in% key[fit])] <- NA_real_
+    } else if (drop) {
+        gap[!.mod_supported(cl, fit, period.fx)] <- NA_real_
     }
     attr(gap, "rank.deficient") <- rank.def
     gap
@@ -233,12 +237,11 @@
     out
 }
 
-## Cells whose period effect the first stage cannot estimate: target cells
-## in a period (and moderator group, for moderator-specific effects)
-## without fit cells, or, for effects linear in M, with fewer than two
-## distinct moderator values among the fit cells. Their gaps rest on the
-## reference value of that period effect. Returns the count.
-.mod_unsupported <- function(cl, fit, target, period.fx) {
+## Which cells lie in a period whose effect the first stage can estimate:
+## the period (and moderator group, for moderator-specific effects) has fit
+## cells, and, for effects linear in M, at least two distinct moderator
+## values among them.
+.mod_supported <- function(cl, fit, period.fx) {
     fit <- fit & !is.na(cl$y)
     key <- if (period.fx == "specific") paste(cl$g, cl$t) else as.character(cl$t)
     if (period.fx == "linear") {
@@ -247,7 +250,14 @@
     } else {
         ok <- unique(key[fit])
     }
-    sum(target & !key %in% ok)
+    key %in% ok
+}
+
+## The number of target cells whose period effect the first stage cannot
+## estimate. For effects linear in M their gaps rest on the reference value
+## of that period effect, unless they are dropped; otherwise they are NA.
+.mod_unsupported <- function(cl, fit, target, period.fx) {
+    sum(target & !.mod_supported(cl, fit, period.fx))
 }
 
 ## Moderator-specific period effects with many moderator-by-period cells,

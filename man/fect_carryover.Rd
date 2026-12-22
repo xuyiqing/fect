@@ -63,7 +63,9 @@ Not with the jackknife.}
 \value{
 An object of class \code{fect_carryover} with \code{estimates}, a
   data frame of the group means and the difference by period after the
-  spell.
+  spell, and \code{n.unsupported}, the number of held-out cells
+  (\code{carryover}) in periods whose effect the first stage cannot
+  estimate. These cells are left out, with a message.
 }
 \description{
 Holds out the first \code{L} untreated periods after each treatment
