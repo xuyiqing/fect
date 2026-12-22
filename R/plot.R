@@ -4310,6 +4310,11 @@ plot.fect <- function(
       stop("Please provide a covariate to plot heterogeneous effects.\n")
     }
 
+    if (!covariate_is_custom && !is.null(covariate_name) &&
+        !is.null(x$moderator) && identical(covariate_name, x$moderator$name)) {
+      stop("\"", covariate_name, "\" is the moderator of this fit. Use fect_moderate() ",
+           "for its effects by moderator, and plot() on that result.\n")
+    }
     if (!covariate_is_custom && !is.null(covariate_name) && (!covariate_name %in% x$X)) {
       stop("Please provide a valid covariate to plot heterogeneous effects.\n")
     }
@@ -4332,10 +4337,16 @@ plot.fect <- function(
       ylab <- NULL
     }
 
+    ## the cells of the units in `id` (every unit by default), on the full
+    ## panel: x$eff, x$T.on and the covariate are read on it below, while `D`
+    ## holds only the chosen units' columns
     D.missing <- x$D.dat
-    D.missing[which(D == 0)] <- NA
+    D.missing[which(D.missing == 0)] <- NA
+    id.cell <- rep(seq_len(N) %in% id.pos, each = TT)
     D.missing.vec <- as.vector(D.missing)
+    D.missing.vec[!id.cell] <- NA
     t.on.vec <- as.vector(x$T.on)
+    t.on.vec[!id.cell] <- NA
 
     if (isTRUE(pretreatment)) {
       if (!is.numeric(num.pretreatment) || length(num.pretreatment) != 1 || is.na(num.pretreatment)) {
@@ -4353,6 +4364,9 @@ plot.fect <- function(
       }
     } else {
       keep.pos <- which(!is.na(D.missing.vec))
+      if (length(keep.pos) == 0) {
+        stop("The units in `id` have no treated observations.\n")
+      }
     }
 
     if (covariate_is_custom) {
@@ -4573,6 +4587,7 @@ plot.fect <- function(
         lo_fit <- stats::loess(eff.vec ~ X.vec, data = df_hte)
         plx <- stats::predict(lo_fit, newdata = df_hte$X.vec, se = TRUE)
         se <- stats::qt(0.975, plx$df) * plx$se.fit
+        y_se <- as.numeric(plx$se.fit)
         df_hte$y_hat <- as.numeric(plx$fit)
         df_hte$y_hat_lower <- df_hte$y_hat - se
         df_hte$y_hat_upper <- df_hte$y_hat + se
@@ -4685,6 +4700,9 @@ plot.fect <- function(
       plot_data <- list()
       if (exists("data_disc", inherits = FALSE)) {
         tmp <- as.data.frame(data_disc)
+        tmp$se <- as.numeric(level_se)
+        tmp$n_draws <- NA_integer_
+        tmp$interval <- "cell"
         tmp$plot_type <- "heterogeneous"
         plot_data$discrete <- tmp
       }
@@ -4693,8 +4711,10 @@ plot.fect <- function(
         tmp$plot_type <- "heterogeneous"
         plot_data$count_bars <- tmp
       }
-      if (exists("X.vec", inherits = FALSE) && exists("y_hat", inherits = FALSE)) {
-        tmp <- data.frame(x = X.vec, fit = y_hat, lower = y_hat_lower, upper = y_hat_upper)
+      if (exists("y_se", inherits = FALSE)) {
+        tmp <- data.frame(x = df_hte$X.vec, fit = df_hte$y_hat,
+                          lower = df_hte$y_hat_lower, upper = df_hte$y_hat_upper,
+                          se = y_se, n_draws = NA_integer_, interval = "cell")
         tmp$plot_type <- "heterogeneous"
         plot_data$smooth <- tmp
       }
