@@ -10,7 +10,7 @@ Calls without `moderator` do not change, except for two fixes for binary outcome
 
 ## New: tools for treatment effects that differ by a moderator
 
-Following Zhang, Qin and Xu (2026).
+Following Zhang, Qin and Xu (2026) (<https://arxiv.org/abs/2612.34049>).
 
 - **`fect(..., moderator = "M")`** fits the imputation model with period effects that differ by the moderator.
   - A binary or categorical moderator gets one set of period effects per group. A continuous one gets period effects linear in M. `moderator.fe = "common"` shares them across groups.

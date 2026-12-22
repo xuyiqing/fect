@@ -11,6 +11,7 @@ This Quarto book is the user manual for the **fect** package in R, which impleme
 -   @LWX2024 for counterfactual estimators \[<a href="https://onlinelibrary.wiley.com/doi/full/10.1111/ajps.12723" target="_blank">Paper</a>\]
 -   @CLLX2026 for a survey of new DID estimators \[<a href="https://www.cambridge.org/core/journals/american-political-science-review/article/causal-panel-analysis-under-parallel-trends-lessons-from-a-large-reanalysis-study/219275E0CE901F099F2CFFBA07079243" target="_blank">Paper</a>\]
 -   @liuxu2026conformal for conformal inference \[<a href="https://arxiv.org/abs/2611.19209" target="_blank">Paper</a>\]
+-   @ZQX2026 for triple differences \[<a href="https://arxiv.org/abs/2612.34049" target="_blank">Paper</a>\]
 -   @liuxu2026binary for binary outcomes
 
 ::: {.callout-note appearance="simple"}
