@@ -2,8 +2,20 @@
 
 This file is for an AI assistant (Claude, ChatGPT, Codex, Gemini and the like) that is helping someone analyze panel
 data with the R package **fect**. Read it once, then work with the user as described below. It is written for fect
-2.4.9, except the section on moderators, which needs 2.5.3. When it disagrees with the installed package, trust the
-package: check `packageVersion("fect")`, `args(fect)` and `?fect`.
+2.5.3, the development version. When it disagrees with the installed package, trust the package: check
+`packageVersion("fect")`, `args(fect)` and `?fect`.
+
+CRAN may have an older version (2.4.5 in December 2026). These features need a later one:
+
+| Feature | Needs |
+|---|---|
+| `vartype = "conformal"`, `conformal_sc()` | 2.4.9 |
+| `overlap_check()`, `fect_rank()`, `loading_check()`, `cv.method = "forward"` | 2.5.0 |
+| Binary outcomes (`binary = TRUE`) | 2.5.2 |
+| Moderators (`moderator`, `fect_moderate()`, `fect_pb()`, `fect_cm()`, `fect_carryover()`) | 2.5.3 |
+
+If the user needs one of them, ask before installing the development version:
+`devtools::install_github("xuyiqing/fect@dev")`.
 
 - User manual (Quarto book): <https://yiqingxu.org/packages/fect/>
 - Source and issues: <https://github.com/xuyiqing/fect>
@@ -24,7 +36,8 @@ The methods differ only in the model for Y(0) and in which untreated cells fit i
 cells to fit the model, it avoids the negative-weighting problem of two-way fixed effects regressions with staggered
 treatment timing.
 
-fect does not handle continuous treatments, and it assumes no feedback, meaning past outcomes must not drive later treatment.
+fect does not handle continuous treatments, and it assumes no feedback, meaning past outcomes must not drive later
+treatment.
 
 ## Talk with the user before writing code
 
@@ -65,36 +78,59 @@ diagnostics) and agree on it before running long jobs.
 | Pre-treatment estimates show trends, which suggests unobserved confounders that vary over time | `"ife"` (latent factors) or `"mc"` (matrix completion) |
 | Few treated units (even one), treatment never switches off, many never-treated units | `"gsynth"` |
 | The confounding has a known form, such as group-by-period shocks, time-invariant covariates with time-varying effects, unit-specific trends | `"cfe"` |
+| The outcome is 0/1 | `binary = TRUE` with `"ife"` or `"fe"` (a probit model; see "Binary outcomes" below) |
+| The question is how the effect differs by a moderator | `"fe"` with `moderator` (see "Effects that differ by a moderator" below) |
 
 `"ife"` and `"gsynth"` fit the same model and differ only in `time.component.from`. `"ife"` estimates the factors
 from all untreated cells, including treated units before treatment (`"notyettreated"`, the default). `"gsynth"`
 estimates them from never-treated units only (`"nevertreated"`). When `r` (the number of factors) is not given,
-cross-validation chooses it from 0 to 5. `"mc"` chooses its penalty `lambda` the same way.
+cross-validation chooses it from 0 to 5. `"mc"` also chooses its penalty `lambda` by cross-validation.
 
 A typical sequence:
 
 1. Fit `"fe"` with `se = TRUE`. Look at the pre-treatment estimates in the gap plot and the tests in `fit$test.out`.
 2. If the pre-treatment estimates move away from zero, fit `"ife"` and `"mc"`, and repeat the checks.
    `fect_mspe()` compares the prediction errors of fitted models.
-3. With few treated units and no reversal, use `"gsynth"`. Run the checks of the manual's Gsynth chapter (2.5.0 or
-   later): `overlap_check()` before any fit, `fect_rank()` to choose the number of factors forward from the treated
-   units' own pretreatment outcomes, and `loading_check()` at the chosen rank. Then use `vartype = "parametric"`
-   or `vartype = "conformal"`.
+3. With few treated units and no reversal, use `"gsynth"` from the start. Run the checks of the manual's Gsynth
+   chapter: `overlap_check()` before any fit, `fect_rank()` to choose the number of factors by how well each number
+   predicts the treated units' own pretreatment outcomes, and `loading_check()` at the chosen number. The forward
+   rule needs about 15 pretreatment periods to compare up to five factors. Then choose between
+   `vartype = "parametric"` and `vartype = "conformal"` as described in the next section.
+
+### Binary outcomes
+
+`binary = TRUE` fits a probit model, and the ATT is a change in the probability that the outcome is 1.
+
+```r
+data(sim_binary)
+fit.b <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
+              binary = TRUE, method = "ife", r = 1, CV = FALSE,
+              se = TRUE, vartype = "bootstrap", nboots = 200,
+              parallel = TRUE, cores = 4)
+fit.b$est.avg        # ATT on the probability scale
+fit.b$est.marginal   # covariates' average marginal effects; est.beta is on the latent index
+```
+
+- Without `r` it fits no factors. To choose `r`, give a range and turn cross-validation on: `r = c(0, 3), CV = TRUE`.
+- Refit with `tol = 1e-7` and a larger `max.iteration` to see whether the estimate depends on the stopping rule.
+- Only the bootstrap and the jackknife are available. Weights, `cm`, `moderator`, `"gsynth"`, `"mc"`, `"cfe"` and
+  `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates and a placebo test.
 
 ## Choosing the uncertainty estimate
 
 Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` chooses how:
 
 - `"bootstrap"` (the default) resamples whole units, or clusters with `cl = "column"`. It needs many treated units.
-- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units.
+- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units. It ignores `cl`, so
+  use the bootstrap when uncertainty must be clustered above the unit.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.
-- `"conformal"` (new in 2.4.9; check `packageVersion("fect")`) compares each treated unit with the never-treated units, each held out as if it
-  were treated, and gives an interval for each treated unit and date with a guarantee that holds in finite
-  samples. It works with `"gsynth"`, `"ife"` and `"mc"` and a treatment that never switches off. With `"fe"` it
-  gives full conformal sets for each treated unit and date, and `conformal_sc()` does the same for synthetic
-  control. It gives no standard errors.
+- `"conformal"` compares each treated unit with the never-treated units, each held out as if it were treated, and
+  gives an interval for each treated unit and date with a guarantee that holds in finite samples. It works with
+  `"gsynth"`, `"ife"` and `"mc"` and a treatment that never switches off. With `"fe"` and no covariates it gives
+  full conformal sets for each treated unit and date, and `conformal_sc()` does the same for synthetic control. It
+  gives no standard errors.
 
 With one or very few treated units, do not report bootstrap or jackknife intervals as if they were reliable:
 they resample the treated units, and there are too few to resample. Use `vartype = "parametric"` (with
@@ -103,11 +139,13 @@ they resample the treated units, and there are too few to resample. Use `vartype
 - The parametric bootstrap needs the factor model to hold for every unit, enough factors, and errors that are
   independent across units and alike for treated units and controls. Its intervals are approximate.
 - Conformal intervals need the treated units to be no harder to predict than the never-treated units, and
-  at least `1/alpha - 1` never-treated units (19 for `alpha = 0.05`). The tuning must be fixed in advance:
-  give a single `r` (or `lambda`) with `CV = FALSE`, since a value chosen by cross-validation can break the
-  guarantee. With several treated units, the default intervals for averages (`est.att`, `est.avg`) have no
-  guarantee; add `conformal.block = TRUE` for the average effect. Add `conformal.diag = 4` for pre-treatment
-  checks and `conformal.relabel = 999` for a test of no effect.
+  at least `1/alpha - 1` never-treated units (19 for `alpha = 0.05`). The tuning must be fixed in advance: give a
+  single `r` (or `lambda`) with `CV = FALSE`. A value chosen from the same data, by cross-validation or by
+  `fect_rank()`, can break the guarantee. If the user chose `r` that way, say so and show that nearby values lead
+  to the same conclusion. With several treated units, the default intervals for averages (`est.att`, `est.avg`)
+  have no guarantee; add `conformal.block = TRUE` for the average effect, which needs about `1/alpha` never-treated
+  units for each treated unit. Add `conformal.diag = 4` for pre-treatment checks and `conformal.relabel = 999` for a
+  test of no effect. The block and relabeling options are not available with `"fe"`.
 - The score of the full conformal sets can be the absolute prediction error (the default) or the studentized
   error, which divides it by the unit's pre-treatment root mean squared residual:
   `conformal_sc(..., score = "studentized")`, or `fect(method = "fe", vartype = "conformal",
@@ -119,9 +157,13 @@ they resample the treated units, and there are too few to resample. Use `vartype
   residual (not a t-statistic, no critical value); `plot(fc, jp)` draws a full conformal and a Jackknife+
   `conformal_sc` fit together. `plot.fect` draws one fit.
 
+With few treated units and a treatment that switches off, or with fewer than two never-treated units, neither the
+parametric bootstrap nor conformal intervals are available. The manual then recommends the jackknife over the
+bootstrap. Tell the user that its intervals rest on few treated units.
+
 `nboots` is 200 by default. Use 1000 or more for intervals built from bootstrap quantiles (`ci.method = "basic"`,
-`"percentile"`, `"bc"`, `"bca"` in `estimand()`). The manual's chapter on the
-bootstrap and jackknife (<https://yiqingxu.org/packages/fect/inference>) explains the choices.
+`"percentile"`, `"bc"`, `"bca"` in `estimand()`). The manual's chapter on the bootstrap and jackknife
+(<https://yiqingxu.org/packages/fect/inference>) explains the choices.
 
 ## A first analysis
 
@@ -165,7 +207,8 @@ head(fit.cf$conformal$unit)      # an interval for each treated unit and date
 head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover zero
 ```
 
-`r = 2` is fixed here for the example. In a real analysis, choose it before looking at the outcomes and report it.
+`r = 2` is fixed here for the example. In a real analysis, choose it before looking at the outcomes, for example from
+theory or an earlier study, and report it. `nboots = 200` and `500` keep the examples fast.
 
 ## Diagnostics to run and report
 
@@ -178,14 +221,14 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
 - **Carryover test.** With treatment that switches off, `carryoverTest = TRUE, carryover.period = c(1, 3)` checks
   for effects that persist after the treatment ends.
 - **Factor models.** `plot(fit, type = "factors")`, `type = "loadings"`, and `type = "loading.overlap"`. A treated
-  unit whose loadings fall outside the controls' range is a warning sign, because its counterfactual is an extrapolation.
+  unit whose loadings fall outside the controls' range is a warning sign, because its counterfactual is an
+  extrapolation.
 - **Sensitivity.** `fect_sens()` on a fit with a placebo test, then `plot(..., type = "sens")`, gives a Rambachan
-  and Roth (2023) sensitivity analysis for violations of parallel trends. Its code is adapted from **HonestDiD**; some Suggested solver packages are needed and the error message lists the missing ones.
-  The manual's Sensitivity Analysis chapter (<https://yiqingxu.org/packages/fect/sens>) shows the setup.
+  and Roth (2023) sensitivity analysis for violations of parallel trends. Its code is adapted from **HonestDiD**. It
+  needs some suggested solver packages, and the error message lists any that are missing. The manual's
+  Sensitivity Analysis chapter (<https://yiqingxu.org/packages/fect/sens>) shows the setup.
 
 ## Effects that differ by a moderator (triple differences)
-
-These tools are new in 2.5.3. Check `packageVersion("fect")`; an older version does not have them.
 
 Researchers use the same triple-difference regression for four different claims. Settle which one the user is making
 before fitting anything, because each needs its own assumptions (Zhang, Qin and Xu 2026,
@@ -235,6 +278,8 @@ pb.c$flat        # is the held-out curve flat?
   codes into a factor. With more than two groups, name the two to compare: `levels = c("reference", "target")`.
 - **Which row to report.** `fect_moderate()` prints every row whatever the claim. Report the one that matches the
   user's claim. The negative control row means something only if the treatment cannot affect the placebo group.
+  When the groups are treated at different times, the plain EM contrast mixes differences in effects with
+  differences in timing. The standardized contrast compares the groups at the same calendar and event times.
 - **Reading `fect_pb()`.** A Wald test that does not reject is weak evidence when the intervals are wide. In the
   equivalence test, rejecting is the result that supports parallel bias. Its default margin is half the
   post-treatment contrast, which grows when that contrast is itself biased, so choose `margin` on substantive
@@ -243,7 +288,8 @@ pb.c$flat        # is the held-out curve flat?
 - **CM asks for more than EM.** `gps` takes covariates fixed within units and measured before the moderator. They
   must include everything that drives both the moderator and the effect, which no data can check. In most
   observational studies, claim effect modification instead. `fect_cm()` takes a binary or continuous moderator.
-- **Uncertainty.** These functions run their own bootstrap, so `fect()` does not need `se = TRUE`. Use
+- **Uncertainty.** These functions run their own bootstrap, so `fect()` does not need `se = TRUE`. The intervals
+  are bootstrap percentiles, so use `nboots = 1000` or more for results the user will report. Use
   `vartype = "jackknife"` to leave out one unit at a time, `cl` for clusters, and `cores` for parallel draws.
 - **Treatment that switches off.** `fect_carryover()` compares the groups' gaps right after a treatment spell ends
   (discrete moderator only).
@@ -264,8 +310,10 @@ pb.c$flat        # is the held-out curve flat?
 | `remove.id` | Units dropped before fitting |
 | `conformal` | With `vartype = "conformal"`: intervals for each treated unit and date (`unit`), the block, diagnostic and relabeling results, and the guarantee level |
 
-`estimand(fit, "att.cumu", "event.time")` and its siblings give cumulative ATT, log-scale ATT and other targets.
-The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/estimands>) explains them.
+`estimand(fit, "att.cumu", "event.time")` and its siblings give the cumulative ATT, the log-scale ATT and other
+targets. Fit with `se = TRUE, keep.sims = TRUE` first; most targets stop without the saved draws. The cumulative ATT
+is not defined when treatment switches off, and the log-scale ATT needs positive outcomes. The manual's Alternative
+Estimands chapter (<https://yiqingxu.org/packages/fect/estimands>) explains them.
 
 ## Common mistakes to avoid
 
@@ -274,10 +322,14 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
   `time.component.from = "notyettreated"`. `placeboTest` stops with cross-validation, so give a single `r`.
 - For `"ife"` and `"gsynth"`, fect cross-validates when `r` is not given or is a range such as `c(0, 5)`. A
   single `r` fixes it. For `"gsynth"`, the default rolling CV scores control cells and can miss a factor on which
-  treated and control units differ; use `cv.method = "forward"` or `fect_rank()`. `"mc"` works the same way with `lambda`.
-- `alpha = 0.05` gives 95% intervals in `est.att` and `est.avg`, and `est.att90` holds the 90% intervals used by the
-  equivalence plot.
-- `vartype = "conformal"` stops with weights, placebo and carryover tests, `loo`, `cm`, binary outcomes,
+  treated and control units differ; use `cv.method = "forward"` or `fect_rank()`. `"mc"` works the same way with
+  `lambda`.
+- `"cfe"` does not cross-validate with the default `time.component.from`. Given `r = c(0, 3)`, it fits `r = 0` and
+  prints no message. Give the single `r` you want, and compare candidates with `fect_mspe()`.
+- With `CV = FALSE` and no `r` (or no `lambda`), `"ife"`, `"gsynth"` and `"mc"` fit the plain two-way model.
+- `alpha = 0.05` gives 95% intervals in `est.att` and `est.avg`. `est.att90` holds the `1 - 2 * alpha` intervals used
+  by the equivalence plot, which are 90% intervals only at `alpha = 0.05`.
+- `vartype = "conformal"` stops with weights, placebo and carryover tests, `loo`, `cm`, `"cfe"`, binary outcomes,
   `loading.bound` and treatment that switches off. `estimand()`, `effect()`, the equivalence plot and `fect_sens()`
   need bootstrap draws and stop on a conformal fit.
 - `fect()` runs in parallel by default. On a shared machine pass `parallel = FALSE` or a small `cores`.
@@ -294,10 +346,12 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 | Other estimands | <https://yiqingxu.org/packages/fect/estimands> |
 | IFE and MC, cross-validation | <https://yiqingxu.org/packages/fect/ife-mc> |
 | Complex fixed effects | <https://yiqingxu.org/packages/fect/cfe> |
+| Binary outcomes | <https://yiqingxu.org/packages/fect/binary> |
 | Gsynth (few treated units) | <https://yiqingxu.org/packages/fect/gsynth> |
 | Effects that differ by a moderator, triple differences | <https://yiqingxu.org/packages/fect/ddd> |
 | Bootstrap and jackknife | <https://yiqingxu.org/packages/fect/inference> |
 | Conformal inference (few treated units) | <https://yiqingxu.org/packages/fect/conformal> |
+| Other modern DID estimators | <https://yiqingxu.org/packages/fect/panel> |
 | Sensitivity analysis | <https://yiqingxu.org/packages/fect/sens> |
 | Plots | <https://yiqingxu.org/packages/fect/plots> |
 | Cheatsheet: every option and what fect changes or refuses | <https://yiqingxu.org/packages/fect/aa-cheatsheet> |
