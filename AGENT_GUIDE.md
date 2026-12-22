@@ -2,8 +2,8 @@
 
 This file is for an AI assistant (Claude, ChatGPT, Codex, Gemini and the like) that is helping someone analyze panel
 data with the R package **fect**. Read it once, then work with the user as described below. It is written for fect
-2.4.9. When it disagrees with the installed package, trust the package: check `packageVersion("fect")`, `args(fect)`
-and `?fect`.
+2.4.9, except the section on moderators, which needs 2.5.3. When it disagrees with the installed package, trust the
+package: check `packageVersion("fect")`, `args(fect)` and `?fect`.
 
 - User manual (Quarto book): <https://yiqingxu.org/packages/fect/>
 - Source and issues: <https://github.com/xuyiqing/fect>
@@ -39,6 +39,9 @@ Before writing any code, ask the user about the design. Ask only what you cannot
    not be controlled for.)
 6. Should observations be weighted, and at what level should uncertainty be clustered?
 7. What claim does the user want to make, and for which audience?
+8. Does the claim involve a moderator (effects that differ by group, a triple difference, a placebo group)? If so,
+   which of the four claims in "Effects that differ by a moderator" below is it, and was the moderator fixed before
+   treatment?
 
 Then look at the data together. Plot the treatment pattern with the **panelView** package
 (`panelview(Y ~ D, data = df, index = c("unit", "time"), type = "treat")`). Propose a short plan (method, inference,
@@ -180,6 +183,74 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
   and Roth (2023) sensitivity analysis for violations of parallel trends. Its code is adapted from **HonestDiD**; some Suggested solver packages are needed and the error message lists the missing ones.
   The manual's Sensitivity Analysis chapter (<https://yiqingxu.org/packages/fect/sens>) shows the setup.
 
+## Effects that differ by a moderator (triple differences)
+
+These tools are new in 2.5.3. Check `packageVersion("fect")`; an older version does not have them.
+
+Researchers use the same triple-difference regression for four different claims. Settle which one the user is making
+before fitting anything, because each needs its own assumptions (Zhang, Qin and Xu 2026,
+<https://arxiv.org/abs/2612.34049>).
+
+| Claim | Question | What it assumes | Function |
+|---|---|---|---|
+| Effect modification (EM) in levels | What was the effect in each group? | Parallel trends within each group | `fect_moderate()` |
+| EM contrast | Does the effect differ between groups? | Parallel bias: the trend bias is the same in both groups | `fect_moderate()`, checked by `fect_pb()` |
+| Negative control (NC) | What was the effect in the target group, using a placebo group to remove bias? | Parallel bias, and no effect in the placebo group (exclusion) | `fect_moderate()`, checked by `fect_pb(contrast = "nc")` |
+| Causal moderation (CM) | Would changing the moderator change the effect? | Given the covariates `H`: units with different moderator values are comparable, every value occurs, and parallel trends or parallel bias holds | `fect_cm()` |
+
+All four need a moderator that the treatment does not affect. If treatment can change it, use its value before
+treatment; otherwise it is a mediator, and none of these tools applies.
+
+```r
+data(sim_mod)    # simulated: M is binary, Mc continuous, H a covariate fixed before the moderator
+
+fit.m <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+em <- fect_moderate(fit.m, nboots = 200, seed = 1)
+em$estimates     # EM levels, EM contrast, standardized contrast, negative control
+em$by.time       # the same by period relative to onset
+plot(em)
+
+pb <- fect_pb(fit.m, nboots = 200, seed = 1)
+pb$wald          # joint test that the held-out contrasts are zero
+pb$equiv         # equivalence test of their average
+plot(pb)         # the parallel bias plot
+
+cm <- fect_cm(fit.m, gps = ~ H, data = sim_mod, nboots = 200, seed = 1)
+cm$estimates
+cm$balance       # balance in H before and after weighting
+
+fit.mc <- fect(Y_c ~ D, data = sim_mod, index = c("id", "time"), moderator = "Mc")
+em.c <- fect_moderate(fit.mc, nboots = 200, seed = 1)
+em.c$estimates   # least-squares slope and average slope
+plot(em.c, type = "curve")   # effects and held-out gaps along the moderator
+pb.c <- fect_pb(fit.mc, nboots = 200, seed = 1)
+pb.c$flat        # is the held-out curve flat?
+```
+
+- **The first stage.** `moderator = "M"` gives each group its own period effects (for a continuous moderator, period
+  effects linear in it). Keep this default. `moderator.fe = "common"` shares them across groups, which adds the
+  assumption that treated units in both groups have the same untreated trend.
+- **The moderator's value.** fect fixes it at each unit's last value before treatment and prints a message if it
+  varied before that. A numeric moderator with more than two values is treated as continuous, so turn numeric group
+  codes into a factor. With more than two groups, name the two to compare: `levels = c("reference", "target")`.
+- **Which row to report.** `fect_moderate()` prints every row whatever the claim. Report the one that matches the
+  user's claim. The negative control row means something only if the treatment cannot affect the placebo group.
+- **Reading `fect_pb()`.** A Wald test that does not reject is weak evidence when the intervals are wide. In the
+  equivalence test, rejecting is the result that supports parallel bias. Its default margin is half the
+  post-treatment contrast, which grows when that contrast is itself biased, so choose `margin` on substantive
+  grounds before looking at the results. All these checks use periods before treatment; they do not show that
+  parallel bias holds afterward.
+- **CM asks for more than EM.** `gps` takes covariates fixed within units and measured before the moderator. They
+  must include everything that drives both the moderator and the effect, which no data can check. In most
+  observational studies, claim effect modification instead. `fect_cm()` takes a binary or continuous moderator.
+- **Uncertainty.** These functions run their own bootstrap, so `fect()` does not need `se = TRUE`. Use
+  `vartype = "jackknife"` to leave out one unit at a time, `cl` for clusters, and `cores` for parallel draws.
+- **Treatment that switches off.** `fect_carryover()` compares the groups' gaps right after a treatment spell ends
+  (discrete moderator only).
+- **Limits.** `moderator` works with `method = "fe"` and `force = "two-way"`. It stops with weights,
+  `binary = TRUE`, `cm = TRUE`, `Z`, extra index columns, `time.component.from = "nevertreated"`, `carryover.rm`
+  and `carryover.period`.
+
 ## Where the results are
 
 | Slot | Contents |
@@ -224,6 +295,7 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 | IFE and MC, cross-validation | <https://yiqingxu.org/packages/fect/ife-mc> |
 | Complex fixed effects | <https://yiqingxu.org/packages/fect/cfe> |
 | Gsynth (few treated units) | <https://yiqingxu.org/packages/fect/gsynth> |
+| Effects that differ by a moderator, triple differences | <https://yiqingxu.org/packages/fect/ddd> |
 | Bootstrap and jackknife | <https://yiqingxu.org/packages/fect/inference> |
 | Conformal inference (few treated units) | <https://yiqingxu.org/packages/fect/conformal> |
 | Sensitivity analysis | <https://yiqingxu.org/packages/fect/sens> |
