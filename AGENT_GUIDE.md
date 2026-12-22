@@ -118,7 +118,7 @@ they resample the treated units, and there are too few to resample. Use `vartype
 
 `nboots` is 200 by default. Use 1000 or more for intervals built from bootstrap quantiles (`ci.method = "basic"`,
 `"percentile"`, `"bc"`, `"bca"` in `estimand()`). The manual's chapter on the
-bootstrap and jackknife (<https://yiqingxu.org/packages/fect/07-inference>) explains the choices.
+bootstrap and jackknife (<https://yiqingxu.org/packages/fect/inference>) explains the choices.
 
 ## A first analysis
 
@@ -178,7 +178,7 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
   unit whose loadings fall outside the controls' range is a warning sign, because its counterfactual is an extrapolation.
 - **Sensitivity.** `fect_sens()` on a fit with a placebo test, then `plot(..., type = "sens")`, gives a Rambachan
   and Roth (2023) sensitivity analysis for violations of parallel trends. Its code is adapted from **HonestDiD**; some Suggested solver packages are needed and the error message lists the missing ones.
-  The manual's Sensitivity Analysis chapter (<https://yiqingxu.org/packages/fect/10-sens>) shows the setup.
+  The manual's Sensitivity Analysis chapter (<https://yiqingxu.org/packages/fect/sens>) shows the setup.
 
 ## Where the results are
 
@@ -194,7 +194,7 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
 | `conformal` | With `vartype = "conformal"`: intervals for each treated unit and date (`unit`), the block, diagnostic and relabeling results, and the guarantee level |
 
 `estimand(fit, "att.cumu", "event.time")` and its siblings give cumulative ATT, log-scale ATT and other targets.
-The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/03-estimands>) explains them.
+The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/estimands>) explains them.
 
 ## Common mistakes to avoid
 
@@ -218,14 +218,14 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 
 | Topic | Manual chapter |
 |---|---|
-| Install, datasets | <https://yiqingxu.org/packages/fect/01-start> |
-| The FE estimator, tests, weights | <https://yiqingxu.org/packages/fect/02-fect> |
-| Other estimands | <https://yiqingxu.org/packages/fect/03-estimands> |
-| IFE and MC, cross-validation | <https://yiqingxu.org/packages/fect/04-ife-mc> |
-| Complex fixed effects | <https://yiqingxu.org/packages/fect/05-cfe> |
-| Gsynth (few treated units) | <https://yiqingxu.org/packages/fect/06-gsynth> |
-| Bootstrap and jackknife | <https://yiqingxu.org/packages/fect/07-inference> |
-| Conformal inference (few treated units) | <https://yiqingxu.org/packages/fect/08-conformal> |
-| Sensitivity analysis | <https://yiqingxu.org/packages/fect/10-sens> |
-| Plots | <https://yiqingxu.org/packages/fect/11-plots> |
+| Install, datasets | <https://yiqingxu.org/packages/fect/start> |
+| The FE estimator, tests, weights | <https://yiqingxu.org/packages/fect/fect> |
+| Other estimands | <https://yiqingxu.org/packages/fect/estimands> |
+| IFE and MC, cross-validation | <https://yiqingxu.org/packages/fect/ife-mc> |
+| Complex fixed effects | <https://yiqingxu.org/packages/fect/cfe> |
+| Gsynth (few treated units) | <https://yiqingxu.org/packages/fect/gsynth> |
+| Bootstrap and jackknife | <https://yiqingxu.org/packages/fect/inference> |
+| Conformal inference (few treated units) | <https://yiqingxu.org/packages/fect/conformal> |
+| Sensitivity analysis | <https://yiqingxu.org/packages/fect/sens> |
+| Plots | <https://yiqingxu.org/packages/fect/plots> |
 | Cheatsheet: every option and what fect changes or refuses | <https://yiqingxu.org/packages/fect/aa-cheatsheet> |
