@@ -17,7 +17,7 @@ Researchers often interact a treatment with a third variable, a moderator $M$, i
 - **Negative control (NC)** asks for the treatment effect in a target group, using a placebo group to remove bias.
 - **Causal moderation (CM)** asks whether changing the moderator would change the treatment effect.
 
-Following @ZQX2026, each of these four claims targets its own estimand and requires its own identifying assumptions, even when researchers estimate the same regression. Start by choosing the estimand, then state the identifying assumptions, pick an estimator that is valid under them, and check what the data can test.
+Following @ZQX2026 \[<a href="https://arxiv.org/abs/2612.34049" target="_blank">Paper</a>\], each of these four claims targets its own estimand and requires its own identifying assumptions, even when researchers estimate the same regression. Start by choosing the estimand, then state the identifying assumptions, pick an estimator that is valid under them, and check what the data can test.
 
 [Section @sec-ddd-estimands] defines the four estimands with a causal diagram and maps each to its identifying assumptions. [Section @sec-ddd-estimation] estimates all four with `fect` on a simulated panel (`sim_mod`) with known truth. [Section @sec-ddd-diagnostics] introduces the diagnostics, [Section @sec-ddd-lawall] applies the workflow to the field experiment of @lawall2025, where the moderator was randomized, and [Section @sec-ddd-summary] summarizes the functions.
 
