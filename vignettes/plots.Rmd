@@ -534,6 +534,8 @@ esplot(cumu.gs, Period = "event.time",
 
 ## Effect Heterogeneity {#sec-plots-hte}
 
+This section covers the options of these plots. [Section @sec-fect-hte] explains what they show and what the covariate plot assumes.
+
 ### Box plot (`type = "box"`)
 
 The box plot displays the distribution of individual treatment effects in each period. The box spans the interquartile range (middle 50%), whiskers extend to the most extreme values within 1.5 times the interquartile range of the box, values beyond them are drawn as points, and the horizontal line marks the median. Periods with few treated observations (fewer than 10, or than `proportion` times the largest count) are drawn as points only.
