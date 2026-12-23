@@ -70,8 +70,7 @@ diagtest <- function(
         ## the all-non-NA filter; otherwise res_boot collapses to a
         ## vector and the row-subset on the next branch errors with
         ## "incorrect number of dimensions".
-        res_boot <- res_boot[, which(apply(!is.na(res_boot), 2, all)),
-                             drop = FALSE]
+        res_boot <- res_boot[, .diag_complete(res_boot, pre.pos), drop = FALSE]
         if (length(pre.pos) == max.pre.periods) {
             pre.pos <- pre.pos[-1]
             #message("Cannot use full pre-treatment periods in F-test. The first period is removed.\n")
@@ -90,7 +89,11 @@ diagtest <- function(
         if ("try-error" %in% class(psi)) {
             message("\n")
             #message("The estimated covariance matrix is irreversible.")
-            message("F-test could not be computed: the estimated covariance matrix is singular.")
+            message("F-test could not be computed: ", if (anyNA(S)) {
+                "a pre-treatment effect has no standard error."
+            } else {
+                "the estimated covariance matrix is singular."
+            })
             message("\n")
             f.stat <- f.p <- f.equiv.p <- f.threshold <- NA
         } else {
@@ -154,12 +157,12 @@ diagtest <- function(
         }
 
         res_boot <- x$att.boot
+        boot_count <- x$att.count.boot
         ## drop = FALSE keeps res_boot a matrix even when only one
         ## bootstrap column survives the all-non-NA filter (can occur
         ## when small nboots interacts with NA-filled iterations from
         ## parallel-worker errors).
-        res_boot <- res_boot[, which(apply(!is.na(res_boot), 2, all)),
-                             drop = FALSE]
+        res_boot <- res_boot[, .diag_complete(res_boot, pre.pos, boot_count), drop = FALSE]
         nboots <- ncol(res_boot)
         if (length(pre.pos) > 1) {
             res_boot <- res_boot[pre.pos, ]
@@ -176,7 +179,11 @@ diagtest <- function(
         if ("try-error" %in% class(psi)) {
             message("\n")
             #message("The estimated covariance matrix is irreversible.")
-            message("F-test could not be computed: the estimated covariance matrix is singular.")
+            message("F-test could not be computed: ", if (anyNA(S)) {
+                "a pre-treatment effect has no standard error."
+            } else {
+                "the estimated covariance matrix is singular."
+            })
             message("\n")
             f.stat <- f.p <- f.equiv.p <- f.threshold <- NA
         } else {
@@ -233,6 +240,22 @@ diagtest <- function(
     # end of testing no pre-trend
 
     return(out)
+}
+
+## The replicates (columns) that a test of the rows `tested` can use: those with
+## a value in every row. An effect that a replicate lost outside the tested rows
+## does not count: `count` has cells there, but the value is missing (the effect
+## rests on one untreated unit, or the replicate has no untreated outcome in the
+## period). Without `count`, a row that is missing in every replicate does not.
+.diag_complete <- function(rep, tested, count = NULL) {
+    miss <- is.na(rep)
+    lost <- if (identical(dim(count), dim(rep))) {
+        miss & !is.na(count) & count > 0
+    } else {
+        matrix(rowSums(!miss) == 0, nrow(rep), ncol(rep))
+    }
+    lost[tested, ] <- FALSE
+    which(colSums(miss & !lost) == 0)
 }
 
 ## Covariance of the pre-treatment estimates from the replicates (rows =

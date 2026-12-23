@@ -1769,6 +1769,8 @@ fect_boot <- function(
       ## expects the NORMALIZED scale, as X is, and multiplies its outputs by
       ## sd(Y). Without this line normalize = TRUE multiplied the parametric
       ## SEs by sd(Y).
+      ## the simulated outcomes of the treated units, without an effect
+      Y.sim <- Y.boot[, seq_len(Ntr), drop = FALSE]
       if (!is.null(norm.para)) {
         Y.boot <- Y.boot / norm.para[1]
       }
@@ -1862,6 +1864,7 @@ fect_boot <- function(
         return(boot0)
       } else {
         synth.out$boot.id <- id.boot
+        synth.out$Y.sim <- Y.sim
         if (any(lone.all[, id.boot])) {
           lost <- lone.all[, id.boot] & !is.na(out$eff[, id.boot])
           synth.out$eff[lost] <- NA_real_
@@ -2719,6 +2722,9 @@ fect_boot <- function(
   boot.niter <- rep(NA_real_, nboots) # K4: rounds each refit ran (NA = not returned)
   ## refits without some averages (.fect_mark_lost()): they have not failed
   boot.lost <- logical(nboots)
+  ## parametric bootstrap: the simulated outcomes of the treated units, the
+  ## first columns of each replicate; estimand() needs them for ratios and logs
+  Y.boot.tr <- NULL
   for (j in 1:nboots) {
     if (inherits(boot.out[[j]], "error")) {
       warning(
@@ -2748,6 +2754,12 @@ fect_boot <- function(
             eff.boot <- .fect_store_slice(eff.boot, boot$eff, j)
             D.boot <- .fect_store_slice(D.boot, boot$D, j)
             I.boot <- .fect_store_slice(I.boot, boot$I, j)
+            if (!is.null(boot$Y.sim)) {
+              if (is.null(Y.boot.tr)) {
+                Y.boot.tr <- array(NA_real_, dim = c(dim(boot$Y.sim), nboots))
+              }
+              Y.boot.tr[, , j] <- boot$Y.sim
+            }
             ## original unit positions of the replicate's columns: the drawn
             ## units (case bootstrap, jackknife) or treated units then drawn
             ## controls (parametric); 1:N for refits on the full panel
@@ -2950,6 +2962,7 @@ fect_boot <- function(
     }
     if (keep.sims) {
       eff.boot <- eff.boot[, , -boot.rm, drop = FALSE]
+      if (!is.null(Y.boot.tr)) Y.boot.tr <- Y.boot.tr[, , -boot.rm, drop = FALSE]
       D.boot <- D.boot[, , -boot.rm, drop = FALSE]
       I.boot <- I.boot[, , -boot.rm, drop = FALSE]
       colnames.boot <- colnames.boot[-boot.rm]
@@ -5578,7 +5591,8 @@ fect_boot <- function(
         D.boot = D.boot,
         I.boot = I.boot,
         colnames.boot = colnames.boot
-      )
+      ),
+      if (!is.null(Y.boot.tr)) list(Y.boot.tr = Y.boot.tr)
     )
   }
   if (dloo) {
