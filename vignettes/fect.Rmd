@@ -110,7 +110,7 @@ When `parallel = TRUE`, CV parallelism auto-engages only on panels above a metho
 ```{r simdata_fect, eval=TRUE, cache = TRUE, message = FALSE, results = 'hide'}
 out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   method = "fe", force = "two-way", se = TRUE, seed = 1234,
-  parallel = TRUE, cores = 16, nboots = 1000)
+  parallel = TRUE, cores = 16, nboots = 1000, keep.sims = TRUE)
 ```
 
 The `plot()` function can visualize the estimated period-wise ATTs as well as their uncertainty estimates. `stats = "F.p"` shows the p-value for the F test of no-pretrend.
@@ -144,7 +144,7 @@ out.fect$est.avg
 out.fect$beta
 ```
 
-Standard errors for the period-wise ATTs are available in the output object alongside the point estimates. To also keep the cell-level treatment effects from each bootstrap run, set `keep.sims = TRUE`: they are stored in `eff.boot`, an array whose dimension = (#time periods \* #units \* #bootstrap runs). Slice `b` holds the units that run `b` drew, in the order `colnames.boot[[b]]` (their column positions in the data), so a unit drawn twice appears twice.
+Standard errors for the period-wise ATTs are available in the output object alongside the point estimates. `keep.sims = TRUE` also keeps the cell-level treatment effects from each bootstrap run, which [Section @sec-fect-hte] uses. They are stored in `eff.boot`, an array whose dimension = (#time periods \* #units \* #bootstrap runs). Slice `b` holds the units that run `b` drew, in the order `colnames.boot[[b]]` (their column positions in the data), so a unit drawn twice appears twice.
 
 ```{r extract-bootstrap, eval = FALSE}
 out.fect$eff.boot
@@ -402,6 +402,49 @@ For finer control --- separating the weight that enters the outcome-model fit (`
 ### Post-hoc estimands
 
 The fit object exposes the full imputed counterfactual surface, so users can compute estimands beyond the default level-scale ATT directly from the fit. **fect** v2.4.0 ships a typed dispatcher `estimand()` for the common cases — APTT [@chen2024logs], log-scale ATT, cumulative ATT, window-restricted ATT — plus a low-level accessor `imputed_outcomes()` for custom estimands the dispatcher does not ship. See [Chapter @sec-estimands] for the full chapter with worked examples and the migration table from `effect()` / `att.cumu()`.
+
+## How effects vary {#sec-fect-hte}
+
+The ATT is an average. After any fit, **fect** can also describe how the estimated effects vary. This section keeps `out.fect` and its model, which has one set of period effects shared by all units.
+
+### Over time
+
+The gap plot shows effects by time since treatment, and `type = "calendar"` shows them by calendar period. The points are the average effects among the units treated in each period. The blue curve is a loess fit through them, and the red dashed line is the overall ATT. The intervals around the points and the curve come from the bootstrap, because `out.fect` was fitted with `se = TRUE`; the numbers are in `out.fect$est.eff.calendar`.
+
+```{r fect_calendar, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.fect, type = "calendar", xlim = c(1, 35))
+```
+
+In these data, effects grow with time under treatment, and later periods contain more units that have been treated for longer, so the average rises over calendar time. Effects by adoption cohort appear above, under "Average cohort treatment effect". All these plots average the same estimated effects in different ways, so they need no new model.
+
+`estimand()` gives the averages by calendar period as a table:
+
+```{r fect_calendar_table}
+est.calendar <- estimand(out.fect, "att", "calendar.time")
+head(est.calendar)
+```
+
+Each row is one period. `n_est` is the number of treated cells with an estimate, `weight` is their total weight (equal to `n_est` in a fit without weights), and `n_draws` is the number of bootstrap draws that contain the row. The table matches the plot from period 4 on. In `sim_base`, one unit is already treated in period 1 and stays treated through period 3. We never see it switch on, so its time since treatment is unknown in those periods. The plot counts these three cells. The table leaves them out, because `estimand()` averages only cells whose time since treatment is known. Its first row is therefore period 2, and the numbers for periods 2 and 3 differ a little. The plot's intervals need only `se = TRUE`; the table's also need the draws that `keep.sims = TRUE` stored.
+
+With `by = "cohort"`, `estimand()` returns one row per cohort, the units first treated in the same period. [Section @sec-estimands-axes] shows both tables.
+
+### Across a covariate
+
+`type = "hte"` plots the estimated effects against a covariate in the fit. The treatment should not affect this covariate. The blue curve is again a loess fit, the red dashed line is the overall ATT, and the histogram shows the covariate's distribution.
+
+```{r fect_hte, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.fect, type = "hte", covariate = "X1")
+```
+
+In `sim_base`, the true effect does not depend on `X1`. The curve is nearly flat over most of the range. It bends at the two ends, where there are few treated cells and the band is wide. For a covariate with only a few values, the plot shows one estimate per value. `group` in `fect()` gives the same estimates as numbers, as in the cohort example.
+
+The band shows a 95% interval at each covariate value. Here it comes from the bootstrap, as in the calendar plot. In each draw that `keep.sims = TRUE` stored, the curve is fitted again through that draw's treated cells. For a fit without stored draws, the plot prints a message and shows a band from the loess fit alone. That band treats observations as independent, so it can be too narrow; read it as descriptive. `hte.band = "cell"` asks for it. Near the two ends of the covariate, few units support the curve, and the bootstrap band is too narrow as well (see `?plot.fect`).
+
+::: {.callout-important appearance="simple"}
+**The covariate plot assumes shared trends.** Because all units share one set of period effects, reading the plot as the effect at each covariate value requires that units at every value would have followed the same trend without treatment. This is stronger than what the overall ATT needs: trend differences that cancel in the average do not cancel group by group. If untreated outcomes grow faster in one group than in another, the plot can show different effects where there are none.
+
+If groups may follow different trends, or if the difference between groups is itself the claim, use [Chapter @sec-ddd]. There each group gets its own period effects, so units are compared only within their group, and the chapter provides checks for the comparison between groups.
+:::
 
 ## Higher-level FE: `group.fe` for sub-group treatment
 

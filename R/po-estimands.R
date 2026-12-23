@@ -683,7 +683,7 @@ imputed_outcomes <- function(fit,
 #'   error uses the draws that contain it (\code{n_draws}), and a row found
 #'   in fewer than half of the draws has no interval. The bootstrap and the
 #'   jackknife keep each unit's own outcomes fixed, so for a row that rests
-#'   on one or two units the interval is too narrow. A cohort of one unit is
+#'   on one or two units the interval is usually too narrow. A cohort of one unit is
 #'   in about 63\% of the bootstrap draws, a cohort of two in about 86\%.
 #'
 #'   Treated cells without an event time (a unit treated from its first

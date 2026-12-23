@@ -96,7 +96,8 @@ Common scenarios map to starting settings as follows.
 | Treatment switches on and off | `time.component.from = "notyettreated"`, `vartype = "bootstrap"` or `"jackknife"` | [Chapter @sec-fect], [Chapter @sec-ife-mc] |
 | Few treated units and no reversal | `vartype = "conformal"` (or `"parametric"` / `"jackknife"`); check overlap for GSC | [Chapter @sec-conformal], [Chapter @sec-gsynth] |
 | A binary outcome | `binary = TRUE`, `vartype = "bootstrap"` or `"jackknife"` | [Chapter @sec-binary] |
-| An effect that differs by a moderator | Moderator-specific period effects; parallel bias and moderator-curve plots | [Chapter @sec-ddd] |
+| How effects vary over time or across a covariate | `plot()` with `type = "calendar"` or `"hte"`, under shared trends | [Section @sec-fect-hte] |
+| An effect that differs by a moderator, allowing group-specific trends | Moderator-specific period effects; parallel bias and moderator-curve plots | [Chapter @sec-ddd] |
 | Reproducing **gsynth** | `method = "gsynth"` (or `method = "ife"`, `time.component.from = "nevertreated"`) | [Chapter @sec-gsynth] |
 
 ## Organization
@@ -106,7 +107,7 @@ The manual is organized into five parts. Most users need only **Basics** for a c
 ### Basics
 
 -   [Chapter @sec-start]: Installation and datasets.
--   [Chapter @sec-fect]: The FEct estimator, basic inference, and `group.fe` for group-level treatment.
+-   [Chapter @sec-fect]: The FEct estimator, basic inference, how effects vary, and `group.fe` for group-level treatment.
 -   [Chapter @sec-estimands]: Alternative estimands (cumulative ATT, APTT, log-scale ATT, and window ATT).
 
 ### Beyond parallel trends

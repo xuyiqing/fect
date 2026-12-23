@@ -12,15 +12,6 @@ data(lawall)
 ##   graph [rankdir = LR, nodesep = 0.35, ranksep = 0.45, fontname = "Helvetica", fontsize = 12, newrank = true];
 ##   node [shape = box, style = rounded, fontname = "Helvetica", fontsize = 11, width = 1, height = 0.45];
 ##   edge [arrowsize = 0.6, color = "grey25"];
-##   subgraph cluster_a {
-##     label = "(a) Admissible moderator"; labeljust = l; color = white;
-##     Ha [label = "History H"]; Ma [label = "Moderator M"];
-##     Da [label = "Treatment D"]; Ya [label = "Outcome Y"];
-##     Ua [label = "Unobserved U", style = "rounded,dashed"];
-##     Ha -> Ma; Ma -> Da; Da -> Ya;
-##     Ha -> Da; Ha -> Ya; Ma -> Ya;
-##     Ua -> Ma [style = dashed]; Ua -> Da [style = dashed]; Ua -> Ya [style = dashed];
-##   }
 ##   subgraph cluster_b {
 ##     label = "(b) Treatment affects the moderator"; labeljust = l; color = white;
 ##     Hb [label = "History H"]; Mb [label = "Moderator M"];
@@ -32,6 +23,15 @@ data(lawall)
 ##     Ub -> Mb [style = dashed]; Ub -> Db [style = dashed]; Ub -> Yb [style = dashed];
 ##     Db -> Mb [color = "#a8003b", penwidth = 1.6];
 ##     Pb -> Mb [color = "#a8003b", penwidth = 1.6];
+##   }
+##   subgraph cluster_a {
+##     label = "(a) Admissible moderator"; labeljust = l; color = white;
+##     Ha [label = "History H"]; Ma [label = "Moderator M"];
+##     Da [label = "Treatment D"]; Ya [label = "Outcome Y"];
+##     Ua [label = "Unobserved U", style = "rounded,dashed"];
+##     Ha -> Ma; Ma -> Da; Da -> Ya;
+##     Ha -> Da; Ha -> Ya; Ma -> Ya;
+##     Ua -> Ma [style = dashed]; Ua -> Da [style = dashed]; Ua -> Ya [style = dashed];
 ##   }
 ## }
 
