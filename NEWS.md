@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD025 -->
 # fect 2.5.4
 
-The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`" and "Fixed: fits with never-treated units, and the jackknife"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
+The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`", "Fixed: fits with never-treated units" and "Fixed: `method = "cfe"`"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ## New
 
@@ -13,12 +13,22 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
   - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
 - **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
 
+## Changed: no standard error where an effect rests on one untreated unit
+
+- **When only one untreated unit has an outcome in a period, the effects in that period rest on this unit.** No bootstrap draw and no jackknife refit shows its error, so the standard errors were too small. In simulations with one treatment date they were a third of the true spread or less.
+- `fect()` still reports the estimates of such effects, now without a standard error, interval or p-value. The same holds for every average that includes one, such as the overall ATT, and for every test that uses one. A message names the periods. All other numbers stay as they were.
+  - This covers the bootstrap, the jackknife and the parametric bootstrap. The parametric bootstrap used to stop in most of these panels; it now runs.
+  - One unit means one never-treated unit when never-treated units are the comparison group, one untreated unit of the region with region-by-period effects in `"cfe"`, and one cluster with `cl`.
+  - If you leave these periods out of the data, the other averages have a standard error. The overall ATT is then about the periods that are left.
+  - `fit$lone.cells`, new, marks these observations. `estimand()`, `effect()`, `att.cumu()`, `dloo`, the plots and `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` follow the same rule.
+- **The jackknife refit without such a unit** used 0 as the effect in that period, and a cluster bootstrap draw without it also reported a number there. Both now have no effect in that period.
+
 ## Fixed: dropped periods and `carryover.rm`
 
 - **Event times after a dropped period.** `fect()` drops a period in which no untreated unit has an outcome, and says so. Every unit may be treated in it, or the untreated outcomes may be missing. It then numbered the later periods as if the dropped one had never existed, so the effect four periods into treatment was reported at event time 3. The same happened with a period in which no unit has an outcome at all. Event times now count every period in the data.
   - This moves `est.att` and everything else reported by event time: the event-study plot, the counterfactual plot of units with different treatment dates, `est.att.off`, the placebo and carryover tests, `loo` and `dloo`, `balance.period`, `effect()`, and the conformal intervals by event time. A unit whose treatment starts in a dropped period now has that period as its cohort in `estimand()` and `imputed_outcomes()`.
   - The overall ATT, the effects by calendar period and the effect of each cell do not change, with two exceptions. A placebo or carryover test holds out the cells at the event times you name, and those can now be other cells. Cross-validation with `criterion = "moment"` compares errors by event time, and can now choose another model.
-  - With one treatment date, the dropped period leaves a gap in the event times. The cumulative ATT is `NA` from the gap on. `esplot()` draws a 0 at a gap by default; set `fill.gap = FALSE` for the table of such a fit.
+  - With one treatment date, the dropped period leaves a gap in the event times. The cumulative ATT is `NA` from the gap on. `esplot()` draws nothing there.
   - In the counterfactual plot of a single treated unit, the bootstrap and jackknife intervals after a dropped period were drawn one period too early. They are now at their own period.
   - `fit$periods.all`, new, lists every period in the data when `fect()` dropped some of them.
   - With `na.rm = TRUE`, a row without an outcome is removed together with its treatment, as before. A spell then starts at its first row that is left.
@@ -27,15 +37,39 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 - **Conformal intervals with `method = "fe"`** counted event times from a unit's first treated period with an outcome. When the first treated period had none, the effects and intervals by event time were shown one event time too early, and the last event time had no interval. They now use the event times of the fit.
 - **Clearer messages.** `fect_sens()` says which event time has no estimate when there is a gap, instead of stopping with an error about matrix sizes. A placebo or carryover test of a single period, such as `placebo.period = 0`, says so when no outcome is observed in it.
 
-## Fixed: fits with never-treated units, and the jackknife
+## Fixed: fits with never-treated units
 
 - **The overall ATT of `"ife"` and `"cfe"` fits with `time.component.from = "nevertreated"` was wrong when treatment switches off.** `att.avg` and its standard error in `est.avg` also averaged the untreated periods after a unit's first treated one. So did the unit average (`est.avg.unit`), the weighted, group and calendar averages. In a simulated panel with a true effect of 2, `att.avg` was 0.58, and is now 2.01. All these averages now take the treated cells only. The effects by event time and the effect of each cell do not change, and neither does anything when treatment never switches off. Refit such panels.
 - **Treated units without an outcome before their first treatment, with never-treated units as the comparison group.** Examples are units treated from the first period on that leave treatment later. Their effects cannot be estimated in a model with unit effects or factors. `fect()` skipped them when it fitted the unit effects and then gave the units after them the effect of another unit, so the results of all treated units could be wrong. In a simulated example with a true effect of 2 the overall ATT was 1.59 over the treated cells, and is now 2.01. These units now have no effects, the averages leave them out, and `fect()` prints how many there are. Fits with `r = 1` or more stopped with an error on such panels, and now run. Such a unit also no longer keeps cross-validation from trying factors. If no treated unit has an outcome before its first treatment, such a model stops and says so.
-- **Jackknife standard errors when a period has only one untreated unit with an outcome** (with never-treated units as the comparison group, only one never-treated unit). The refit that leaves this unit out cannot estimate that period's effect. It used 0 instead, and the error went into the standard errors. In a simulated example the standard error at one event time was 1.94, and is now 0.04.
-  - That refit now has no effects in the period. It gives no value for an average that includes such effects, such as the overall ATT, and the standard error uses the other refits. The estimates do not change.
-  - `fect()` prints a message that names these periods. The jackknife cannot show the error of a unit it cannot replace, so the standard error of an effect in such a period is too small, and that of an average that includes such effects is unreliable. Tests that use these effects, such as the F test of pre-treatment effects, reject too often.
-  - With `binary = TRUE` the whole refit is left out, as before.
+
+## Fixed: `method = "cfe"`
+
+- **Estimates with extra fixed effects were not least squares in some panels.** This concerns region-by-period effects in a panel with missing outcomes, and units that change region over time. `fect()` took out the means of each set of effects once, which is enough only when the groups are balanced. In a simulated panel with units that change region, the ATT was 0.78, and the regression on the untreated observations gives 1.90. The two now agree. Panels without missing outcomes and with fixed regions keep their estimates.
+- **`force = "none"` without factors and covariates** left out the constant. `force = "none"`, `"unit"` and `"time"` with extra fixed effects could also differ from the regression. They now agree with it.
+- **Treated observations without a counterfactual.** With region-by-period effects, a region can have no untreated outcome in a period. The effects there cannot be estimated, but `fect()` reported a number. It now leaves these observations out, as if their outcome were missing, and says so.
+  - The other methods do the same with never-treated units as the comparison group, in a period in which none of them has an outcome.
+  - A placebo or carryover test can hold out the last untreated outcome of a period. The observations it leaves without a counterfactual are left out of the test, with a message.
+- **Never-treated units as the comparison group:** a second set of extra fixed effects was counted twice, and a panel with one never-treated unit did not work.
 - **Standard errors of `"cfe"` fits with `W`, `W.est` or `W.agg`.** A bootstrap draw or jackknife refit without any observation at some event time was dropped as failed, whatever else it could estimate. It now counts for everything else, as with the other methods. In a simulated panel of 20 units with three treatment dates, 33 of 100 bootstrap draws had been dropped; the standard error of the overall ATT was 0.164 and is now 0.184. `carryover.rm` with weights no longer stops for `"cfe"`.
+
+## Fixed: averages, tests and cross-validation
+
+- **Placebo and carryover tests over several periods.** A draw or refit without treated observations in one of the periods was left out of the standard error. It now averages the periods it has.
+- **Weights.** `est.carry.att` (with `carryover.rm`) and the carryover test with never-treated units ignored `W` and `W.agg`. With `W`, that test could also stop.
+- **`balance.period` with `fill.missing = TRUE`:** the overall ATT of the balanced sample was `NA` when a unit lacked an outcome. It now averages the observed outcomes, as documented.
+- **`dloo = TRUE`:** a draw that cannot test one of the cohorts averaged the other cohorts, which is another quantity. It now gives no value for that average.
+- **`fit$Y.avg`** has no interval at an event time or period with one treated unit. The interval used to be close to a line.
+- **`placebo.period = c(0, 0)`** gave `NaN`. It is now read as `0`; `carryover.period` likewise.
+- **`cv.method = "loo"` with `criterion = "moment"`** had no scores, so the first candidate was chosen. The other criteria with weights by event time used the wrong event times.
+- **`cv.method = "treated_units"`** could stop with "No residuals to score". The blocks are drawn again when none of them holds an outcome to score.
+- **`seed` now fixes `gamma.loading`** when cross-validation chooses it (`loading.bound = "simplex"`).
+- **`att.cumu(type = "off")`** covers all periods after treatment by default, as `type = "on"` does.
+
+## Fixed: event study plots
+
+- **`esplot()` no longer draws a 0 at an event time without an estimate.** By default it fills only the reference period before treatment that a regression table leaves out, and nothing for a `fect` fit or its tables. `fill.gap = TRUE` fills every gap, as before.
+- **The counterfactual plot of one treated unit** had no interval when the periods are years or dates.
+- **`print()`** of a fit no longer needs the data and the variables of the original call.
 
 ## Fixed: estimands, `fect_iden()` and the moderator tools
 
@@ -47,7 +81,11 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 - **`fect_carryover()` gives the right reason when it cannot report a difference.** It always said that no untreated periods follow a treatment spell. The cause can also be that only one group has such periods, that the groups have them at different distances from the spell, or that their untreated outcomes cannot be estimated.
 - **`fect_moderate()`, `fect_pb()` and `fect_cm()` count event times from the start of treatment.** When a unit's first treated period had no outcome (or a missing covariate), its second treated period was reported as event time 1, and its pre-treatment periods were numbered as if treatment began later. Every period in the data now counts, whether or not anyone has an outcome in it. In panels with missing outcomes or covariates, effects by event time, held-out estimates with their tests, the negative control and the standardized contrast can change. The effect of each group over all treated cells and the difference between groups do not. Refit to get the new event times for a fit saved with an earlier version.
 - **`fect_carryover()` counts periods from the end of the spell.** When the first period after a spell had no outcome, the next one was held out and reported as the first. Periods are now counted as in the tools above, also with `na.rm = TRUE`. Estimates can change in panels where outcomes are missing during a spell or right after it.
-- **`estimand(fit, "aptt")` stops when its interval cannot be trusted.** The APTT divides the average effect by the average untreated outcome. When that average may be zero, the standard error can be many times too large, and the interval means little. The call used to stop only when the average was zero to ten decimals in some draw. It now stops when, at some event time, the average is less than 5 of its own standard errors away from zero, and the message names the event times. This holds for bootstrap, parametric and jackknife fits; the jackknife had no such stop. `vartype = "none"` still gives the point estimates. `?estimand` says how the cutoff was chosen. Calls that worked before can stop now. The stop itself does not change the numbers of the calls that still return a table.
+- **`estimand(fit, "aptt")` stops when its interval cannot be trusted.** The APTT divides the average effect by the average untreated outcome. When that average may be zero, the standard error can be many times too large, and the interval means little. The call used to stop only when the average was zero to ten decimals in some draw. It now stops when, at some event time, the average is less than 5 of its own standard errors away from zero. This holds for bootstrap, parametric and jackknife fits; the jackknife had no such stop.
+  - The message names the event times and the units behind them, by the period of their first treatment. When the table works without these units, it says so and gives the code that drops them. The APTT is then about the units that are left.
+  - The error object contains the event times, the averages and the ids of the units (see `?estimand`).
+  - `vartype = "none"` still gives the point estimates. `?estimand` says how the cutoff was chosen. Calls that worked before can stop now.
+- **Intervals of `"aptt"` and `"log.att"` from the parametric bootstrap were too narrow when the effect is large.** They combined simulated effects with untreated outcomes that did not belong to them. In simulations with an effect of 90% of the untreated outcome, the 95% interval of the APTT covered the true value in 59% of the panels, and that of the log ATT in 87%. It is now 91% for both. The estimates do not change. A parametric fit saved by an earlier version has to be refitted for these two.
 - **The messages of `estimand()` when `"aptt"` or `"log.att"` stops as "unreliable"** advised the `cells` argument, which neither of them takes. They now name options that work.
 
 ## The covariate plot, `plot(type = "hte")`

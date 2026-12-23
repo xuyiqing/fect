@@ -83,9 +83,11 @@ A typical sequence:
 Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` chooses how:
 
 - `"bootstrap"` (the default) resamples whole units, or clusters with `cl = "column"`. It needs many treated units.
-- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units. When only one untreated
-  unit has an outcome in a period, `fect()` says so: the standard error of an effect in that period is too small, and
-  that of an average that includes it is unreliable. Tell the user.
+- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units.
+- When only one untreated unit has an outcome in a period, the effects in that period, the averages that include them
+  (often the overall ATT) and the tests that use them have no standard error, whichever of the three you use. This is
+  not a failure. `fect()` names the periods, and `fit$lone.cells` marks the observations. Tell the user. Leaving these
+  periods out of the data gives the other averages a standard error, and changes what the overall ATT is about.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.
@@ -202,7 +204,9 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 
 - Do not invent arguments. Check `args(fect)` or `?fect` before using an option you have not seen work.
 - `estimand(fit, "aptt", "event.time")` stops when an average untreated outcome is less than 5 standard errors from zero:
-  the ratio has no interval you can trust there. Report the ATT in levels, or the point estimates from
+  the ratio has no interval you can trust there. The message says whether dropping the units first treated in certain
+  periods solves it, and `tryCatch(..., fect_aptt_error = function(e) e$units)` gives their ids. Ask the user before
+  dropping them: the APTT is then about other units. Otherwise report the ATT in levels, or the point estimates from
   `vartype = "none"` and say that they have no interval. Do not shift the outcome to get past the stop.
 - Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
   tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose

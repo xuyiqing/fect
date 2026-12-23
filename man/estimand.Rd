@@ -203,11 +203,30 @@ estimand(
   error and interval mean little. \code{estimand(fit, "aptt")} therefore
   stops when, at some event time, the average untreated outcome is less than
   5 of its own standard errors away from zero. The standard error comes from
-  the same bootstrap, parametric or jackknife replicates. The message names
-  the event times with their averages. The call stops for the whole table,
-  also when the other event times are fine. \code{vartype = "none"} still
-  returns the point estimates, and \code{estimand(fit, "att", "event.time")}
-  has no denominator.
+  the same bootstrap, parametric or jackknife replicates. The call stops for
+  the whole table, also when the other event times are fine.
+
+  The message names these event times and says what you can do:
+  \itemize{
+    \item \emph{Drop the units behind the problem.} Often it comes from the
+      units first treated in one or a few periods, whose untreated outcomes
+      average near zero. The message proposes to drop them only when, in the
+      same replicates, every event time that is left is then at least 5
+      standard errors from zero. It looks for the fewest treatment dates that
+      do so, and gives the code. Run \code{fect()} again on these data. The
+      APTT is then about the treated units that are left, not about all of
+      them, so say so when you report it.
+    \item \emph{Use the ATT}, \code{estimand(fit, "att", "event.time")}, which
+      has no denominator.
+    \item \emph{Get the point estimates alone} with \code{vartype = "none"}.
+  }
+  The error has class \code{"fect_aptt_error"} and contains the event times
+  (\code{event.time}), their average untreated outcomes (\code{average}) and
+  the distances from zero in standard errors (\code{distance}). When dropping
+  units helps, it also contains their treatment dates (\code{first.treated})
+  and ids (\code{units}):
+  \preformatted{units <- tryCatch(estimand(fit, "aptt", "event.time"),
+                  fect_aptt_error = function(e) e$units)}
 
   The cutoff was chosen in simulations by a rule set in advance. With an
   average two standard errors from zero, the standard error of the APTT was
@@ -215,6 +234,20 @@ estimand(
   an average five standard errors away, 1.1 times. The cutoff is strict: in
   those simulations about four in ten of the event times whose standard error
   was sound also fell below it. It does not check anything else, such as the number of treated units.
+}
+
+\section{APTT and log ATT with the parametric bootstrap}{
+  With \code{vartype = "parametric"}, each draw simulates the outcomes of the
+  treated units and predicts their untreated outcomes again. The APTT and the
+  log ATT of a draw use both. Their intervals cover the ratio (or log
+  difference) that compares the average outcome under treatment with the
+  untreated outcome that the model expects, without the noise of the single
+  observations. In simulations with effects between 0 and 90\% of the
+  untreated outcome, 91\% to 94\% of the 95\% intervals contained it. They
+  contain the ratio to the realized untreated outcomes less often when the
+  effect is large: about 75\% at an effect of 90\%.
+  These two estimands need \code{fit$Y.boot.tr}, so a parametric fit saved
+  before version 2.5.4 has to be refitted.
 }
 
 \section{Numerical equality with existing slots}{
