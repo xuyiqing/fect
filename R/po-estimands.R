@@ -1837,7 +1837,7 @@ estimand <- function(fit,
                 if (n_bad_reps > 0L) {
                     pct_bad <- 100 * n_bad_reps / nboots
                     stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Filter out cells where E(Y0_hat) is small relative to E(Y):\n         estimand(fit, \"aptt\", \"event.time\",\n                  cells = ~ abs(Y0_hat) > <threshold>)\n    2. Transform the outcome to keep Y0_hat away from zero\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this denominator instability",
+                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\")\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\", vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
                         as.character(et), den, n_bad_reps,
                         nboots, pct_bad
                     ), call. = FALSE)
@@ -2080,7 +2080,7 @@ estimand <- function(fit,
                 if (length(worst_frac) && worst_frac > 0.05) {
                     worst_Y0 <- Y0_t[ok][worst_idx]
                     stop(sprintf(
-                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Filter out unstable cells:\n         estimand(fit, \"log.att\", \"event.time\",\n                  cells = ~ Y0_hat > <threshold>)\n    2. Transform the outcome before fect: log(Y + c) for some c > 0\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this pathology",
+                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\")\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\", vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
                         as.character(et), worst_Y0,
                         n_reps_per_cell[worst_idx], n_total_reps[worst_idx],
                         100 * worst_frac

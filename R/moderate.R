@@ -232,7 +232,14 @@
         cells$g <- rep(1L, sum(keep))
         cells$G <- 1L
     }
-    cells$rel <- .mod_event_time(cells)
+    ## event times count every period with a known treatment: a period without
+    ## an outcome has no cell, but the periods after it are still numbered
+    ## from the start of the spell, as in the fit's T.on
+    known <- as.character(uid) %in% as.character(ids) & !is.na(Dv) & tid %in% tu
+    cells$rel <- .mod_event_time(list(
+        u = match(as.character(uid[known]), as.character(ids)),
+        t = match(tid[known], tu), D = as.integer(Dv[known])
+    ))[keep[known]]
     ## M is centred at its full-sample mean in every refit (bootstrap draws
     ## included), as in the paper's code
     cells$mcenter <- mean(cells$m)
@@ -908,9 +915,10 @@
 #' @param event.time optional event times, as a data frame with the two
 #'   index columns and a column of event times in the paper's convention
 #'   (\eqn{s = 1} first treated period, \eqn{s = -1} last untreated period
-#'   before it), to replace the ones fect computes from the treatment. Cells
-#'   with a missing value keep fect's event time if treated and get none if
-#'   untreated.
+#'   before it), to replace the ones fect computes from the treatment. Those
+#'   count every period with a known treatment, with or without an outcome.
+#'   Cells with a missing value keep fect's event time if treated and get
+#'   none if untreated.
 #' @param unsupported for a continuous moderator, what to do with treated and
 #'   held-out cells in a period whose effect the first stage cannot estimate,
 #'   because its untreated cells in that period have fewer than two distinct

@@ -194,7 +194,7 @@
 ## unit's periods, get NA. A spell that starts in the first observed period
 ## of a unit has no pre-period. Gaps in the period grid count as periods.
 .mod_event_time <- function(cl) {
-    n <- length(cl$y)
+    n <- length(cl$u)
     rel <- rep(NA_integer_, n)
     o <- order(cl$u, cl$t)
     u <- cl$u[o]; t <- cl$t[o]; D <- cl$D[o]

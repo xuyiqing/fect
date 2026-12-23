@@ -116,7 +116,7 @@ estimand(fit, "log.att", "event.time") |>
 
 The mean log-scale treatment effect: at each event time, the average over treated cells of $\log Y_{it} - \log \widehat{Y}_{it}(0)$. Cells where either the observed outcome or the imputed counterfactual is non-positive are dropped from the point estimate, since the logarithm is undefined there.
 
-When a cell used in the point estimate has $\widehat{Y}_{it}(0)_b \le 0$ in more than 5% of bootstrap replicates, `estimand("log.att", ...)` errors with guidance on what to do (filter the unstable cells, transform the outcome, or use a different estimand). The example data above uses an exponential-link outcome with an intercept high enough that no cell's bootstrap distribution crosses zero.
+When a cell used in the point estimate has $\widehat{Y}_{it}(0)_b \le 0$ in more than 5% of bootstrap replicates, `estimand("log.att", ...)` errors with guidance on what to do (use a different estimand, ask for the point estimates alone, or refit on the log of the outcome). The example data above uses an exponential-link outcome with an intercept high enough that no cell's bootstrap distribution crosses zero.
 
 ```{r plot-log-att-event-time, eval = TRUE, fig.width = 6, fig.height = 4.5}
 log_att <- estimand(fit, "log.att", "event.time")

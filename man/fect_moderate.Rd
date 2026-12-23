@@ -42,9 +42,10 @@ the moderator-curve plot.}
 \item{event.time}{optional event times, as a data frame with the two
 index columns and a column of event times in the paper's convention
 (\eqn{s = 1} first treated period, \eqn{s = -1} last untreated period
-before it), to replace the ones fect computes from the treatment. Cells
-with a missing value keep fect's event time if treated and get none if
-untreated.}
+before it), to replace the ones fect computes from the treatment. Those
+count every period with a known treatment, with or without an outcome.
+Cells with a missing value keep fect's event time if treated and get
+none if untreated.}
 
 \item{nboots}{number of bootstrap draws (0: point estimates only). The
 jackknife ignores it, except that 0 still gives point estimates only.}
