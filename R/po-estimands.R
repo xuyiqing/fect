@@ -472,7 +472,14 @@ imputed_outcomes <- function(fit,
     ## never exit.
     cohort_per_unit <- if (direction == "on") {
         cohorts <- .po_cohorts(fit)
-        cohorts$labels[cohorts$start]
+        ## NA_real_ for units that are never treated, so integer periods
+        ## come back as numbers
+        first.period <- cohorts$labels[cohorts$start]
+        if (is.integer(first.period) && anyNA(first.period)) {
+            as.numeric(first.period)
+        } else {
+            first.period
+        }
     } else if (!is.null(fit$periods.all)) {
         ## the exit may be in a period the fit dropped
         pos <- match(fit$rawtime, fit$periods.all)

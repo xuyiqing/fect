@@ -88,9 +88,15 @@ fect_sens <- function(
   ## The restrictions compare neighboring periods, so none may be missing
   ## (for example a period that fect() dropped).
   if (anyNA(idx)) {
-    gap <- suppressWarnings(as.numeric(all.periods.char[is.na(idx)]))
-    hint <- if (any(gap <= 0, na.rm = TRUE)) {
-      "Choose another \"placebo.period\" in fect()."
+    gap <- as.numeric(all.periods.char[is.na(idx)])
+    hint <- if (any(gap <= 0)) {
+      ## the placebo periods end at 0, and one of them alone is not enough
+      last <- max(gap[gap <= 0])
+      if (last < -1) {
+        paste0("Fit again with placebo.period = c(", last + 1, ", 0).")
+      } else {
+        "It cannot use this fit: it needs the last two periods before treatment."
+      }
     } else if (min(gap) > min(post.periods)) {
       paste0("Choose \"post.periods\" without a gap, for example post.periods = ",
              min(post.periods), if (min(gap) - 1 > min(post.periods))
