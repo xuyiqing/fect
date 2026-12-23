@@ -2959,6 +2959,23 @@ fect.default <- function(
             call. = FALSE
         )
     }
+    ## With never-treated units as the comparison group, a treated unit's own
+    ## effect comes from its outcomes before the first treatment. The units
+    ## without any are left out of the averages; here nothing would be left.
+    if (force %in% c(1, 3) &&
+        (method == "gsynth" || identical(time.component.from, "nevertreated"))) {
+        seen <- colSums(D == 1 & I == 1) > 0
+        before <- colSums(I == 1 & apply(D == 1, 2, cumsum) == 0) > 0
+        if (any(seen) && !any(seen & before)) {
+            stop(
+                "No treated unit has an outcome before its first treatment. ",
+                "With never-treated units as the comparison group ",
+                "(time.component.from = \"nevertreated\"), no effect can be ",
+                "estimated.",
+                call. = FALSE
+            )
+        }
+    }
 
     ## message("\nOK2\n")
     ## 3. relative period, counted over every period in the data. (Before

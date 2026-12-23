@@ -2285,9 +2285,10 @@ fect_boot <- function(
             ## but no effect in this refit. Besides the cells of the lost
             ## periods, these are the cells of a treated unit whose only
             ## outcomes before treatment were in them (never-treated estimators).
+            ## A cell without an effect in the fit itself is in no average.
             boot$I <- I[, boot.id]
-            lost <- boot$I == 1 &
-              (row(boot$I) %in% lost.t | (is.na(boot$eff) & !is.na(out$eff[, boot.id])))
+            lost <- boot$I == 1 & !is.na(out$eff[, boot.id]) &
+              (row(boot$I) %in% lost.t | is.na(boot$eff))
             boot$lost.cells <- lost
             boot <- .fect_mark_lost(
               boot, lost, D = D.boot, W = W.boot, T.on = T.on[, boot.id],
@@ -5612,6 +5613,11 @@ jackknifed <- function(
   ## sub-sample ols estimates)
 
   p <- length(x)
+  if (p == 0L) {
+    ## no average to report, e.g. no unit with effects leaves treatment
+    none <- numeric(0)
+    return(list(se = none, CI.l = none, CI.u = none, P = none, vcov = matrix(0, 0, 0)))
+  }
   N <- dim(y)[2] ## sample size
 
   X <- matrix(rep(c(x), N), p, N) * N

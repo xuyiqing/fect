@@ -231,6 +231,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     T0 <- apply(pre, 2, sum)
     T0.min <- min(T0)
+    ## A unit without pre-treatment periods has no effects whatever the rank, so
+    ## it does not limit the ranks that cross-validation tries.
+    T0.min.cv <- if (any(T0 > 0)) min(T0[T0 > 0]) else 0
     pre.v <- as.vector(pre) ## vectorized "pre-treatment" indicator
     ## vectorized pre-treatment grouping variable for the treated. The levels keep
     ## a unit without pre-treatment periods in the lists below: they are read by
@@ -369,16 +372,16 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         cv_tol <- max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
 
         ## store all MSPE
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## The factors come from the never-treated units alone, so at most
         ## Nco - 1 of them can be estimated (fect's rule for a fixed r: at
@@ -1110,7 +1113,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 r.cv <- r.pc
             }
 
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
@@ -1489,14 +1492,14 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         cv_tol <- max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## at most Nco - 1 factors from the never-treated units (as in the IFE block)
         r.max.co <- .fect_nt_r_max(Nco)
@@ -2231,7 +2234,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             }
 
             MSPE.best <- .fect_cv_best(CV.out[, "MSPE"])
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
