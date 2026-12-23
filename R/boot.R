@@ -412,6 +412,108 @@ trim_closure_env <- function(fun) {
   TRUE
 }
 
+## Internal: for each period, the column of the only unit whose untreated
+## outcome identifies the period effect; 0 where there are several such units,
+## or none, or no other unit has an outcome (nothing then depends on it).
+## `II` marks the untreated cells of the fit. The never-treated estimators
+## (`never.treated`) estimate the period effects from the units in which `D`
+## is always 0, so only those count.
+.fect_lone_unit <- function(I, II, D, never.treated = FALSE) {
+  use <- !is.na(II) & II == 1
+  if (never.treated) use[, colSums(D != 0, na.rm = TRUE) > 0] <- FALSE
+  lone <- ifelse(rowSums(use) == 1, max.col(use, ties.method = "first"), 0L)
+  lone[rowSums(I == 1, na.rm = TRUE) < 2] <- 0L
+  as.integer(lone)
+}
+
+## Internal: a jackknife refit without the only untreated unit of a period has
+## no period effect there, so it has no effects for the cells of that period
+## (`lost`, a TT x units matrix). An average that includes one of them would be
+## over other cells than in the fit. The change in the mix, multiplied by
+## N - 1 in the jackknife formula, would dominate the standard error, so these
+## averages are missing in that refit. The refit's other averages stay.
+.fect_mark_lost <- function(boot, lost, D, W, T.on, T.off, T.on.carry,
+                            T.on.balance, group, time.on, time.off, carry.time,
+                            balance.time, time.on.W, time.off.W, group.level,
+                            group.time.on, group.time.off, placebo.period,
+                            carryover.period) {
+  ## the entries of `v` (one per value of `at`) that average a cell of `cells`
+  mark <- function(v, at, times, cells = lost) {
+    if (length(v) > 0L && length(v) == length(at) && !is.null(times)) {
+      v[at %in% times[cells]] <- NA_real_
+    }
+    v
+  }
+  within <- function(times, period, cells = lost) {
+    any(times[cells] >= min(period) & times[cells] <= max(period), na.rm = TRUE)
+  }
+  treated <- lost & D == 1
+  boot$att <- mark(boot$att, time.on, T.on)
+  ## the counts keep the lost cells, so that att.cumu(weighted = TRUE) can tell
+  ## a lost effect from an event time the refit has no cell of
+  n.lost <- tabulate(match(T.on[lost], time.on), length(time.on))
+  if (any(n.lost > 0L)) {
+    n.kept <- ifelse(is.na(boot$count), 0, boot$count)
+    boot$count[n.lost > 0L] <- (n.kept + n.lost)[n.lost > 0L]
+  }
+  boot$att.off <- mark(boot$att.off, time.off, T.off)
+  boot$carry.att <- mark(boot$carry.att, carry.time, T.on.carry)
+  boot$balance.att <- mark(boot$balance.att, balance.time, T.on.balance)
+  if (any(treated)) {
+    boot$att.avg <- boot$att.avg.unit <- NA_real_
+    ## the smoothed calendar effects use every period
+    boot$eff.calendar.fit[] <- NA_real_
+  }
+  if (!is.null(T.on.balance) && any(treated & !is.na(T.on.balance))) {
+    boot$balance.avg.att <- NA_real_
+  }
+  if (!is.null(placebo.period)) {
+    if (within(T.on, placebo.period)) boot$att.placebo <- NA_real_
+    if (!is.null(T.on.balance) && !is.null(boot$balance.att.placebo) &&
+        within(T.on.balance, placebo.period)) {
+      boot$balance.att.placebo <- NA_real_
+    }
+  }
+  if (!is.null(carryover.period) && !is.null(T.off) &&
+      within(T.off, carryover.period)) {
+    boot$att.carryover <- NA_real_
+  }
+  if (!is.null(W)) {
+    lost.W <- lost & !is.na(W)
+    boot$att.on.W <- mark(boot$att.on.W, time.on.W, T.on, lost.W)
+    boot$att.off.W <- mark(boot$att.off.W, time.off.W, T.off, lost.W)
+    if (any(lost.W & D == 1)) boot$att.avg.W <- NA_real_
+    if (!is.null(placebo.period) && within(T.on, placebo.period, lost.W)) {
+      boot$att.placebo.W <- NA_real_
+    }
+    if (!is.null(carryover.period) && !is.null(T.off) &&
+        within(T.off, carryover.period, lost.W)) {
+      boot$att.carryover.W <- NA_real_
+    }
+  }
+  if (!is.null(group)) {
+    boot$group.att[group.level %in% group[treated]] <- NA_real_
+    for (nm in names(boot$group.output)) {
+      cells <- lost & !is.na(group) & group == group.level[[nm]]
+      if (!any(cells)) next
+      g <- boot$group.output[[nm]]
+      g$att.on <- mark(g$att.on, group.time.on[[nm]], T.on, cells)
+      g$att.off <- mark(g$att.off, group.time.off[[nm]], T.off, cells)
+      if (!is.null(placebo.period) && !is.null(g$att.placebo) &&
+          within(T.on, placebo.period, cells)) {
+        g$att.placebo <- NA_real_
+      }
+      if (!is.null(carryover.period) && !is.null(g$att.carryover) &&
+          within(T.off, carryover.period, cells)) {
+        g$att.carryover <- NA_real_
+      }
+      boot$group.output[[nm]] <- g
+    }
+  }
+  boot$lost <- TRUE
+  boot
+}
+
 fect_boot <- function(
   Y,
   X,
@@ -1687,10 +1789,24 @@ fect_boot <- function(
       }
     }
   } else {
+    ## The jackknife leaves out each unit once. `lone.unit` tells which refits
+    ## lose the period effect of which periods. A two-way model without period
+    ## effects needs none.
+    lone.unit <- integer(TT)
+    if (vartype == "jackknife" &&
+        (force %in% c(2, 3) || method %in% c("mc", "cfe") ||
+         isTRUE(out$r.cv[1] > 0))) {
+      lone.unit <- .fect_lone_unit(
+        I, II, D,
+        never.treated = method == "gsynth" ||
+          (method == "cfe" && identical(time.component.from, "nevertreated"))
+      )
+    }
     one.nonpara <- function(num = NULL) {
       ## Y.input is what gets passed to the per-method bootstrap refit.
       ## For case bootstrap and jackknife it is just the original Y.
       Y.input <- Y
+      lost.t <- integer(0)
       if (is.null(num)) {
         ## case bootstrap (resample units with replacement)
         if (is.null(cl)) {
@@ -1786,6 +1902,7 @@ fect_boot <- function(
         boot.group <- group[, -num]
         boot.id <- 1:N
         boot.id <- boot.id[-num]
+        lost.t <- which(lone.unit == num)
       }
 
       r.boot <- 0
@@ -1796,6 +1913,12 @@ fect_boot <- function(
       X.boot <- X[, boot.id, , drop = FALSE]
       D.boot <- D[, boot.id]
       I.boot <- I[, boot.id]
+      II.boot <- II[, boot.id]
+      ## The periods that rest on the unit left out: their effects cannot be
+      ## estimated without it, so the refit does not use them, as fect() drops
+      ## a period without untreated outcomes.
+      I.boot[lost.t, ] <- 0
+      II.boot[lost.t, ] <- 0
       W.boot <- NULL
       if (!is.null(W)) {
         W.boot <- W[, boot.id]
@@ -1869,7 +1992,7 @@ fect_boot <- function(
               W = W.boot,
               W.in.fit = W.in.fit,
               I = I.boot,
-              II = II[, boot.id],
+              II = II.boot,
               T.on = T.on[, boot.id],
               T.off = T.off.boot,
               CV = 0,
@@ -1913,7 +2036,7 @@ fect_boot <- function(
               W = W.boot,
               W.in.fit = W.in.fit,
               I = I.boot,
-              II = II[, boot.id],
+              II = II.boot,
               cm = cm,
               II.cm = II.cm[, boot.id],
               T.on = T.on[, boot.id],
@@ -1956,8 +2079,8 @@ fect_boot <- function(
               D = D[, boot.id],
               W = W.boot,
               W.in.fit = W.in.fit,
-              I = I[, boot.id],
-              II = II[, boot.id],
+              I = I.boot,
+              II = II.boot,
               T.on = T.on[, boot.id],
               T.off = T.off.boot,
               T.on.carry = T.on.carry[, boot.id],
@@ -2001,7 +2124,7 @@ fect_boot <- function(
               W = W.boot,
               W.in.fit = W.in.fit,
               I = I.boot,
-              II = II[, boot.id],
+              II = II.boot,
               T.on = T.on[, boot.id],
               T.off = T.off.boot,
               CV = 0,
@@ -2062,7 +2185,7 @@ fect_boot <- function(
               Zgamma.id = Zgamma.id,
               kappaQ.id = kappaQ.id,
               I = I.boot,
-              II = II[, boot.id],
+              II = II.boot,
               T.on = T.on[, boot.id],
               T.off = T.off.boot,
               T.on.carry = T.on.carry[, boot.id],
@@ -2141,6 +2264,23 @@ fect_boot <- function(
           return(boot0)
         } else {
           boot$boot.id <- boot.id
+          if (length(lost.t) > 0L) {
+            ## the stored indicator keeps the lost cells: they have an outcome,
+            ## but no effect in this refit
+            boot$I <- I[, boot.id]
+            lost <- boot$I == 1 & row(boot$I) %in% lost.t
+            boot <- .fect_mark_lost(
+              boot, lost, D = D.boot, W = W.boot, T.on = T.on[, boot.id],
+              T.off = T.off.boot, T.on.carry = T.on.carry[, boot.id],
+              T.on.balance = T.on.balance[, boot.id], group = boot.group,
+              time.on = time.on, time.off = time.off, carry.time = carry.time,
+              balance.time = balance.time, time.on.W = time.on.W,
+              time.off.W = time.off.W, group.level = group.level,
+              group.time.on = group.time.on, group.time.off = group.time.off,
+              placebo.period = placebo.period.boot,
+              carryover.period = carryover.period.boot
+            )
+          }
           ## dloo overlay on THIS replicate's resampled panel (no refit, no
           ## retained panels): apply the same linear overlay fect_boot's caller
           ## uses for the point estimate. Keeps only the small pre-trend draw.
@@ -2479,6 +2619,8 @@ fect_boot <- function(
   ## message below reports it. keep.sims arrays go through .fect_store_slice(),
   ## which pads narrower replicates (cluster bootstrap) with NA columns.
   boot.niter <- rep(NA_real_, nboots) # K4: rounds each refit ran (NA = not returned)
+  ## refits without some averages (.fect_mark_lost()): they have not failed
+  boot.lost <- logical(nboots)
   for (j in 1:nboots) {
     if (inherits(boot.out[[j]], "error")) {
       warning(
@@ -2491,6 +2633,7 @@ fect_boot <- function(
       stored <- tryCatch(
         {
           att.avg.boot[, j] <- boot$att.avg
+          boot.lost[j] <- isTRUE(boot$lost)
           att.avg.unit.boot[, j] <- boot$att.avg.unit
           att.boot[, j] <- boot$att
           att.count.boot[, j] <- boot$count
@@ -2620,8 +2763,8 @@ fect_boot <- function(
   ## alternative condition? max(apply(is.na(att.boot),2,sum)) == dim(att.boot)[1]
   att.boot.original <- att.boot
   n.fail <- 0L
-  if (sum(is.na(c(att.avg.boot))) > 0) {
-    boot.rm <- which(is.na(c(att.avg.boot)))
+  boot.rm <- which(is.na(c(att.avg.boot)) & !boot.lost)
+  if (length(boot.rm) > 0) {
     n.fail <- length(boot.rm)
     boot.niter <- boot.niter[-boot.rm]
     att.avg.boot <- t(as.matrix(att.avg.boot[, -boot.rm]))
@@ -5295,6 +5438,9 @@ fect_boot <- function(
     ## v2.4.8 (B1): replicates dropped as failed, and the Step-1 error pool
     ## check; read by fect.default() to build boot.diag
     n.boot.fail = n.fail,
+    ## jackknife: the periods that rest on one untreated unit; fect.default()
+    ## names them
+    lone.period = if (vartype == "jackknife") which(lone.unit > 0L) else NULL,
     boot.niter = boot.niter, # K4: per kept draw; read by fect.default(), then removed
     para.sim.check = if (vartype == "parametric" && exists("para.sim.check", inherits = FALSE)) para.sim.check else NULL
   )

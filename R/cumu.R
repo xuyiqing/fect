@@ -217,6 +217,9 @@ att.cumu.sub <- function(x, ## a fect object
             }
             att.sub <- att.boot[,i]
             count.sub <- count.boot[,i]
+            ## a jackknife refit without the effect of a period (see
+            ## .fect_mark_lost()) gives no cumulative effect either
+            if (any(is.na(att.sub) & !is.na(count.sub) & count.sub > 0)) next
             rm.pos1 <- which(is.na(att.sub))
             rm.pos2 <- which(is.na(count.sub))
             if (NA %in% att.sub | NA %in% count.sub) {

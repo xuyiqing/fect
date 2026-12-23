@@ -4,14 +4,14 @@
 
 [Development version, not yet on CRAN.]{.text-muted}
 
-The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
+The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`" and "Fixed: fits with never-treated units, and the jackknife"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ### New
 
 - **ATT by calendar time and by cohort as tables.** `estimand(fit, "att", "calendar.time")` and `estimand(fit, "att", "cohort")` split the treated cells of the overall ATT into one row per calendar period or per cohort (units first treated in the same period), with standard errors and intervals from the stored bootstrap or jackknife draws. See [Section @sec-estimands-axes].
   - Three new columns give the cells with an estimate (`n_est`), their total weight (`weight`) and the draws that contain the row (`n_draws`). A row found in fewer than half of the draws has no interval.
   - The average of the rows, weighted by `weight`, is the overall ATT.
-- **`estimand(..., onset = "any")` averages all treated cells.** A unit that is already treated when first observed and leaves treatment later has treated cells without an event time. `estimand(fit, "att", "overall")` and the calendar-time and cohort tables leave them out, while `fit$att.avg` includes them. With `onset = "any"` they are included, and the overall ATT and its standard error equal those in `fit$est.avg` (not in a fit with `time.component.from = "nevertreated"` whose treatment switches off: its `att.avg` also counts untreated periods after the first treated one). The default, `"observed"`, gives the same numbers as before, and now prints how many cells it leaves out.
+- **`estimand(..., onset = "any")` averages all treated cells.** A unit that is already treated when first observed and leaves treatment later has treated cells without an event time. `estimand(fit, "att", "overall")` and the calendar-time and cohort tables leave them out, while `fit$att.avg` includes them. With `onset = "any"` they are included, and the overall ATT and its standard error equal those in `fit$est.avg`. The default, `"observed"`, gives the same numbers as before, and now prints how many cells it leaves out.
 - **`unsupported = "drop"` in `fect_moderate()` and `fect_pb()`.** With a continuous moderator, how a period's effect changes with the moderator can be estimated only if the period's untreated cells have at least two different moderator values. In periods that fail this, the default, `"reference"`, keeps the treated cells and uses the first period's value for the missing part, as before. `"drop"` leaves these cells out of the estimate, of the refits that hold out pre-treatment periods, and of every draw. See [Section @sec-ddd-estimation].
   - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
 - **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
@@ -29,6 +29,13 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 - **`att.cumu()` and `estimand(fit, "att.cumu", "overall")` give `NA`** when an event time in the window has no estimate, whatever the reason, and `att.cumu()` names it. They used to add up the other event times without a message. A window that runs past the last event time is still cut there, now with a message.
 - **Conformal intervals with `method = "fe"`** counted event times from a unit's first treated period with an outcome. When the first treated period had none, the effects and intervals by event time were shown one event time too early, and the last event time had no interval. They now use the event times of the fit.
 - **Clearer messages.** `fect_sens()` says which event time has no estimate when there is a gap, instead of stopping with an error about matrix sizes. A placebo or carryover test of a single period, such as `placebo.period = 0`, says so when no outcome is observed in it.
+
+### Fixed: fits with never-treated units, and the jackknife
+
+- **The overall ATT of `"ife"` and `"cfe"` fits with `time.component.from = "nevertreated"` was wrong when treatment switches off.** `att.avg` and its standard error in `est.avg` also averaged the untreated periods after a unit's first treated one. So did the unit average (`est.avg.unit`), the weighted, group and calendar averages. In a simulated panel with a true effect of 2, `att.avg` was 0.58, and is now 2.01. All these averages now take the treated cells only. The effects by event time and the effect of each cell do not change, and neither does anything when treatment never switches off. Refit such panels.
+- **Jackknife standard errors when a period has only one untreated unit with an outcome** (with never-treated units as the comparison group, only one never-treated unit). The refit that leaves this unit out cannot estimate that period's effect. It used 0 instead, and the error went into the standard errors. In a simulated example the standard error at one event time was 1.94, and is now 0.04.
+  - That refit now has no effects in the period. It gives no value for an average that includes such effects, such as the overall ATT, and the standard error uses the other refits. The estimates do not change.
+  - `fect()` prints a message that names these periods. The jackknife cannot show the error of a unit it cannot replace, so the standard error of an effect in such a period is too small, and that of an average that includes such effects is unreliable.
 
 ### Fixed: estimands, `fect_iden()` and the moderator tools
 

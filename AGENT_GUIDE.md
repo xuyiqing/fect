@@ -83,7 +83,9 @@ A typical sequence:
 Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` chooses how:
 
 - `"bootstrap"` (the default) resamples whole units, or clusters with `cl = "column"`. It needs many treated units.
-- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units.
+- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units. When only one untreated
+  unit has an outcome in a period, `fect()` says so: the standard error of an effect in that period is too small, and
+  that of an average that includes it is unreliable. Tell the user.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.

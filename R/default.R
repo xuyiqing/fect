@@ -4913,6 +4913,26 @@ fect.default <- function(
     }
     output$boot.niter <- NULL
     output$n.boot.fail <- NULL
+    ## Jackknife: the refit without the only untreated unit of a period has no
+    ## effects there, and no other refit shows that unit's error.
+    if (length(output$lone.period) > 0L) {
+        lone <- as.character(.time_label(time.uni[output$lone.period]))
+        message(
+            if (identical(time.component.from, "nevertreated") || method == "gsynth") {
+                "Only one never-treated unit"
+            } else {
+                "Only one untreated unit"
+            },
+            " has an outcome in ",
+            if (length(lone) > 1L) "each of the periods " else "period ",
+            paste(utils::head(lone, 10), collapse = ", "),
+            if (length(lone) > 10L) ", ...",
+            ". The jackknife cannot measure the error of such a unit: the ",
+            "standard error of an effect there is too small, and that of an ",
+            "average that includes such effects is unreliable."
+        )
+    }
+    output$lone.period <- NULL
     output$para.sim.check <- NULL
 
     ## Surface the user's group.fe input on the fit object so print/summary

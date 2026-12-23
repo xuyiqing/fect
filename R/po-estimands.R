@@ -239,6 +239,18 @@
 }
 
 
+## Internal: the effects of the cells `m` (a TT x N mask) in jackknife slice b,
+## the refit without unit `u`; NULL when that refit lacks the effect of a cell
+## that has one in the fit (the unit was the only untreated one in the cell's
+## period). An average over the cells left would be over other cells than the
+## estimate, so the refit then gives none: NA, as in the fit's own tables.
+.jack_effects <- function(fit, m, b, u) {
+    e <- matrix(fit$eff.boot[, , b], nrow = nrow(m))[m[, -u, drop = FALSE]]
+    full <- fit$eff[, -u, drop = FALSE][m[, -u, drop = FALSE]]
+    if (any(is.na(e) & !is.na(full))) NULL else e
+}
+
+
 ## Internal: hard-error if ci.method is not "normal" for a jackknife fit.
 ## Jackknife produces an SE estimate via the Tukey pseudo-value formula,
 ## not a sampling distribution of θ̂. The accepted CI is Wald-style:
@@ -757,10 +769,6 @@ imputed_outcomes <- function(fit,
 #'   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
 #'   average those cells too, and \code{estimand()} does so with
 #'   \code{onset = "any"}.
-#'   With \code{time.component.from = "nevertreated"} and a treatment that
-#'   switches off, \code{fit$att.avg} counts every period after a unit's
-#'   first treated one as treated; \code{estimand()} averages treated cells
-#'   only, so the two differ.
 #'
 #' @seealso \code{\link{imputed_outcomes}} for the underlying long-form
 #'   accessor; \code{\link{fect}} for the fitting interface.
@@ -1207,8 +1215,8 @@ estimand <- function(fit,
             theta_j <- numeric(nboots)
             for (j in seq_len(nboots)) {
                 cm_j <- cell_mask[, -out[j], drop = FALSE]
-                eb_j <- fit$eff.boot[, , j]
-                theta_j[j] <- .po_wmean(eb_j[cm_j],
+                eff_j <- .jack_effects(fit, cell_mask, j, out[j])
+                theta_j[j] <- if (is.null(eff_j)) NA_real_ else .po_wmean(eff_j,
                     if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
             }
             theta_valid <- theta_j[is.finite(theta_j)]
@@ -1337,9 +1345,14 @@ estimand <- function(fit,
                 ## slice b is the fit without unit u
                 u <- left_out[b]
                 m <- cell_mask[, -u, drop = FALSE]
-                row_means(matrix(fit$eff.boot[, , b], nrow = nrow(D))[m],
-                          if (is.null(Wm)) NULL else Wm[, -u, drop = FALSE][m],
-                          key[, -u, drop = FALSE][m])
+                e <- matrix(fit$eff.boot[, , b], nrow = nrow(D))[m]
+                k <- key[, -u, drop = FALSE][m]
+                v <- row_means(e, if (is.null(Wm)) NULL else Wm[, -u, drop = FALSE][m], k)
+                ## no mean for a row with a cell whose effect this refit lacks
+                ## (see .jack_effects())
+                lost <- is.na(e) & !is.na(fit$eff[, -u, drop = FALSE][m])
+                v[rows %in% k[lost]] <- NA_real_
+                v
             } else {
                 rc <- .po_replicate_cells(fit, cell_mask, b)
                 row_means(rc$eff, if (is.null(Wm)) NULL else Wm[rc$orig],
@@ -1598,8 +1611,8 @@ estimand <- function(fit,
         theta_j <- numeric(N_jack)
         for (j in seq_len(N_jack)) {
             cm_j <- cell_mask[, -out[j], drop = FALSE]
-            eb_j <- fit$eff.boot[, , j]  ## TT x (N-1)
-            theta_j[j] <- .po_wmean(eb_j[cm_j],
+            eff_j <- .jack_effects(fit, cell_mask, j, out[j])
+            theta_j[j] <- if (is.null(eff_j)) NA_real_ else .po_wmean(eff_j,
                 if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
         }
         theta_j_valid <- theta_j[is.finite(theta_j)]
@@ -1902,8 +1915,11 @@ estimand <- function(fit,
                     ## Build TT x (N-1) masks aligned with eff.boot[,,j].
                     kcols <- keep_cols[-out[j]]
                     cm_j_full <- cell_mask[, kcols, drop = FALSE]
-                    eb_j      <- fit$eff.boot[, , j]  ## TT x (N-1)
-                    eff_j_v   <- eb_j[cm_j_full]
+                    eff_j_v   <- .jack_effects(fit, cell_mask, j, out[j])
+                    if (is.null(eff_j_v)) {
+                        theta_j[j] <- NA_real_
+                        next
+                    }
                     Y_j       <- fit$Y.dat[, kcols, drop = FALSE][cm_j_full]
                     Y0_j_v    <- Y_j - eff_j_v
                     w_j       <- if (is.null(Wm)) NULL else
@@ -2118,8 +2134,11 @@ estimand <- function(fit,
                 for (j in seq_len(nboots)) {
                     kcols      <- keep_cols[-out[j]]
                     cm_j_full  <- cell_mask[, kcols, drop = FALSE]
-                    eb_j       <- fit$eff.boot[, , j]  ## TT x (N-1)
-                    eff_j_v    <- eb_j[cm_j_full]
+                    eff_j_v    <- .jack_effects(fit, cell_mask, j, out[j])
+                    if (is.null(eff_j_v)) {
+                        theta_j[j] <- NA_real_
+                        next
+                    }
                     Y_j        <- fit$Y.dat[, kcols, drop = FALSE][cm_j_full]
                     Y0_j_v     <- Y_j - eff_j_v
                     ok_j       <- !is.na(Y_j) & !is.na(Y0_j_v) &

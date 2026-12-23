@@ -88,7 +88,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     ## once treated, always treated
     ## careful unbalanced case: calculate treated units
-    ## treat reversals as always treated
+    ## treat reversals as always treated: this D splits the units and picks the
+    ## cells the model is fitted on. The averages below use D.obs, the
+    ## treatment itself.
+    D.obs <- D
     D <- apply(D, 2, function(vec) {
         cumsum(vec)
     })
@@ -2762,6 +2765,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (0 %in% I) {
         eff[which(I == 0)] <- NA
     }
+
+    ## From here on D is the treatment itself, so that the averages take the
+    ## treated cells only. They differ when treatment switches off: D.ever is
+    ## 1 in the periods after it, too.
+    D.ever <- D
+    D <- D.obs
+
     complete.index <- which(!is.na(eff))
     att.avg <- sum(eff[complete.index] * D[complete.index]) / (sum(D[complete.index]))
     marginal <- NULL
@@ -2807,7 +2817,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## 2. rmse for treated units' observations under control
     if (binary == 0) {
         tr <- which(apply(D, 2, sum) > 0)
-        tr.co <- which((as.matrix(1 - D[, tr]) * as.matrix(II[, tr])) == 1)
+        ## the cells before treatment, on which the loadings are fitted
+        tr.co <- which((as.matrix(1 - D.ever[, tr]) * as.matrix(II[, tr])) == 1)
         eff.tr <- as.matrix(eff[, tr])
         v.eff.tr <- eff.tr[tr.co]
         rmse <- sqrt(mean(v.eff.tr^2, na.rm = TRUE))
