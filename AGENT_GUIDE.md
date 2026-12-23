@@ -202,7 +202,7 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 - Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
   tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose
   treatment start is unknown, until they leave treatment. From 2.5.4 on, `estimand()` prints how many cells it leaves
-  out, and `onset = "any"` includes them, which gives `fit$est.avg`. Tell the user which one you report. The effects
+  out, and `onset = "any"` includes them, which gives `fit$att.avg`. Tell the user which one you report. The effects
   for those units rest on the assumption of no carryover, because their untreated periods come after treatment.
 - `method = "gsynth"` stops when treatment switches off. `vartype = "parametric"` stops with
   `time.component.from = "notyettreated"`. `placeboTest` stops with cross-validation, so give a single `r`.

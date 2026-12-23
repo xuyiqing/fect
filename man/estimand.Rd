@@ -214,6 +214,10 @@ estimand(
   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
   average those cells too, and \code{estimand()} does so with
   \code{onset = "any"}.
+  With \code{time.component.from = "nevertreated"} and a treatment that
+  switches off, \code{fit$att.avg} counts every period after a unit's
+  first treated one as treated; \code{estimand()} averages treated cells
+  only, so the two differ.
 }
 
 \seealso{

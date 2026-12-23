@@ -270,7 +270,7 @@ All rows come from one fit with one set of period effects. Reading a row as the 
 
 ### Units already treated when first observed {#sec-estimands-onset}
 
-A unit that is already treated in its first period and leaves treatment later has treated cells without an event time, because the data do not show when its treatment began. `estimand()` leaves these cells out of the overall ATT and of both tables, and prints how many. `fit$att.avg` includes them. With `onset = "any"`, `estimand()` includes them too. In `gs2020`, three districts are treated from the first period on:
+A unit that is already treated in its first period and leaves treatment later has treated cells without an event time, because the data do not show when its treatment began. `estimand()` leaves these cells out of the overall ATT and of both tables, and prints how many. `fit$att.avg` includes them. With `onset = "any"`, `estimand()` includes them too. In `gs2020`, three districts are already treated when they enter the data, two in 1980 and one in 1992:
 
 ```{r est-onset, eval = TRUE}
 data(gs2020)
@@ -282,7 +282,7 @@ c(observed = estimand(fit_gs, "att", "overall", vartype = "none")$estimate,
   att.avg  = fit_gs$att.avg)
 ```
 
-In the cohort table, these cells join the row of the first period, which then means "treated in this period or earlier". All the untreated periods of such a unit up to its next spell come after treatment, so its effects rest on the assumption of no carryover. The rows by event time, and `"att.cumu"`, `"aptt"` and `"log.att"`, need event times and stop with `onset = "any"`.
+In the cohort table, these cells join the row of the period in which the unit enters the data, which then means "treated in this period or earlier". All the untreated periods of such a unit up to its next spell come after treatment, so its effects rest on the assumption of no carryover. The rows by event time, and `"att.cumu"`, `"aptt"` and `"log.att"`, need event times and stop with `onset = "any"`.
 
 ## Custom estimands
 

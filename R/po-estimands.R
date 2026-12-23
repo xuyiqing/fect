@@ -750,6 +750,10 @@ imputed_outcomes <- function(fit,
 #'   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
 #'   average those cells too, and \code{estimand()} does so with
 #'   \code{onset = "any"}.
+#'   With \code{time.component.from = "nevertreated"} and a treatment that
+#'   switches off, \code{fit$att.avg} counts every period after a unit's
+#'   first treated one as treated; \code{estimand()} averages treated cells
+#'   only, so the two differ.
 #'
 #' @seealso \code{\link{imputed_outcomes}} for the underlying long-form
 #'   accessor; \code{\link{fect}} for the fitting interface.
@@ -993,7 +997,7 @@ estimand <- function(fit,
                     " unit", if (n[2] > 1) "s", " already treated when first ",
                     "observed ", if (n[1] > 1) "are" else "is",
                     " left out. Set onset = \"any\" to include ",
-                    if (n[1] > 1) "them" else "it", ", as fit$att.avg does.")
+                    if (n[1] > 1) "them." else "it.")
         }
     }
     .test_cell_mask(fit, "none", direction)$mask
@@ -1808,6 +1812,14 @@ estimand <- function(fit,
     else ""
 }
 
+## the per-event-time ATT over the same cells, for a message: estimand() gives
+## it for direction = "on" only
+.po_same_att <- function(test, direction) {
+    if (test == "none" && direction == "off") return("fit$est.att.off")
+    paste0("estimand(fit, \"att\", \"event.time\"",
+           .po_same_cells(test, direction), ")")
+}
+
 ## Compute per-event-time APTT with bootstrap CI.
 .compute_aptt_event_time <- function(fit, conf.level, ci.method, vartype,
                                       direction, test = "none") {
@@ -1916,10 +1928,10 @@ estimand <- function(fit,
                     same <- .po_same_cells(test, direction)
                     pct_bad <- 100 * n_bad_reps / nboots
                     stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\"%s)\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
+                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: %s\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
                         as.character(et), den, n_bad_reps,
                         nboots, pct_bad,
-                        same, same
+                        .po_same_att(test, direction), same
                     ), call. = FALSE)
                 }
 
@@ -2161,11 +2173,11 @@ estimand <- function(fit,
                     same <- .po_same_cells(test, direction)
                     worst_Y0 <- Y0_t[ok][worst_idx]
                     stop(sprintf(
-                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\"%s)\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
+                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: %s\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
                         as.character(et), worst_Y0,
                         n_reps_per_cell[worst_idx], n_total_reps[worst_idx],
                         100 * worst_frac,
-                        same, same
+                        .po_same_att(test, direction), same
                     ), call. = FALSE)
                 }
 
