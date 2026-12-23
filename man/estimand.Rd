@@ -204,8 +204,10 @@ estimand(
   stops when, at some event time, the average untreated outcome is less than
   5 of its own standard errors away from zero. The standard error comes from
   the same bootstrap, parametric or jackknife replicates. The message names
-  the event times with their averages. \code{vartype = "none"} still returns
-  the point estimates.
+  the event times with their averages. The call stops for the whole table,
+  also when the other event times are fine. \code{vartype = "none"} still
+  returns the point estimates, and \code{estimand(fit, "att", "event.time")}
+  has no denominator.
 
   The cutoff was chosen in simulations by a rule set in advance. With an
   average two standard errors from zero, the standard error of the APTT was

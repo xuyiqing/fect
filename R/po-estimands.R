@@ -760,8 +760,10 @@ imputed_outcomes <- function(fit,
 #'   stops when, at some event time, the average untreated outcome is less than
 #'   5 of its own standard errors away from zero. The standard error comes from
 #'   the same bootstrap, parametric or jackknife replicates. The message names
-#'   the event times with their averages. \code{vartype = "none"} still returns
-#'   the point estimates.
+#'   the event times with their averages. The call stops for the whole table,
+#'   also when the other event times are fine. \code{vartype = "none"} still
+#'   returns the point estimates, and \code{estimand(fit, "att", "event.time")}
+#'   has no denominator.
 #'
 #'   The cutoff was chosen in simulations by a rule set in advance. With an
 #'   average two standard errors from zero, the standard error of the APTT was
@@ -1884,36 +1886,35 @@ estimand <- function(fit,
 ## Distance of the average untreated outcome `den` from zero in standard
 ## errors: over the bootstrap or parametric draws `den_b`, or by the jackknife
 ## formula. NULL without an average or with fewer than two draws: there is no
-## interval anyway.
-.aptt_z <- function(den, den_b, jackknife = FALSE) {
+## interval anyway. An average that is zero up to rounding is at distance 0;
+## `num` is the average effect, which gives the scale.
+.aptt_z <- function(den, den_b, num, jackknife = FALSE) {
     if (!is.finite(den) || sum(is.finite(den_b)) < 2L) return(NULL)
+    if (abs(den) < max(1e-10, 1e-10 * abs(num))) return(0)
     se <- if (jackknife) .jackknife_se(den, den_b) else stats::sd(den_b, na.rm = TRUE)
-    ## 0 / 0: the average is zero in every draw
-    if (is.finite(se) && se == 0) return(if (den == 0) 0 else Inf)
     abs(den) / se
 }
 
-## The error for the event times `et` whose interval cannot be trusted.
+## The error for the event times `et` whose interval cannot be trusted. R cuts
+## an error message at 1,000 characters, so the details stop after three rows.
 .aptt_stop <- function(et, den, z, jackknife, test, direction) {
+    k <- seq_len(min(3L, length(et)))
     stop("The APTT ", if (jackknife) "jackknife" else "bootstrap",
          " is unreliable at event time", if (length(et) > 1L) "s", " ",
          paste(et, collapse = ", "), ".\n  The APTT divides the average effect ",
-         "by the average untreated outcome,\n  which is here too close to zero ",
-         "for its sampling error (at least ", .aptt_min_z, "\n  standard errors ",
-         "are needed):\n",
-         paste0("    event time ", et, ": average ", signif(den, 3), ", ",
-                ## rounded down: 4.96 is not 5.0
-                formatC(floor(10 * z) / 10, digits = 1, format = "f"),
+         "by the average untreated outcome,\n  which is too close to zero there ",
+         "(less than ", .aptt_min_z, " of its standard errors):\n",
+         ## rounded down: 4.96 is not 5.0
+         paste0("    event time ", et[k], ": average ", signif(den[k], 3), ", ",
+                formatC(floor(10 * z[k]) / 10, digits = 1, format = "f"),
                 " standard errors from zero", collapse = "\n"),
-         "\n\n  Options:\n    1. Use a different estimand: ",
-         .po_same_att(test, direction),
-         "\n       has no denominator\n    2. Get the point estimates alone:\n",
-         "         estimand(fit, \"aptt\", \"event.time\"",
-         .po_same_cells(test, direction),
-         ",\n                  vartype = \"none\")\n    3. Refit fect on an ",
-         "outcome whose untreated average is away from\n       zero, if such a ",
-         "scale makes sense: a percentage effect depends\n       on where the ",
-         "outcome's zero is",
+         if (length(et) > length(k)) paste0("\n    and ", length(et) - length(k), " more"),
+         "\n  Options:\n    1. ", .po_same_att(test, direction),
+         "\n       has no denominator\n    2. estimand(fit, \"aptt\", ",
+         "\"event.time\"", .po_same_cells(test, direction),
+         ", vartype = \"none\")\n       gives the point estimates alone\n",
+         "    3. Refit fect on an outcome whose untreated average is away from ",
+         "zero,\n       if such a scale makes sense",
          call. = FALSE)
 }
 
@@ -1996,7 +1997,7 @@ estimand <- function(fit,
                         theta_j[j] <- NA_real_
                     }
                 }
-                z_den <- .aptt_z(den, den_j, jackknife = TRUE)
+                z_den <- .aptt_z(den, den_j, num, jackknife = TRUE)
                 if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
                     weak <- rbind(weak, c(et, den, z_den))
                     next
@@ -2025,7 +2026,7 @@ estimand <- function(fit,
                     den_b[b] <- .po_wmean(fit$Y.dat[rc$orig] - rc$eff, w_b)
                 }
 
-                z_den <- .aptt_z(den, den_b)
+                z_den <- .aptt_z(den, den_b, num)
                 if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
                     weak <- rbind(weak, c(et, den, z_den))
                     next
