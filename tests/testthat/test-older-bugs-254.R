@@ -1,5 +1,5 @@
 ## ---------------------------------------------------------------
-## Seven older bugs, fixed in 2.5.4:
+## Twelve older bugs, fixed in 2.5.4:
 ##   1. fect_iden() after fect() dropped a covariate
 ##   2. the jackknife SE of the overall ATT when some treated cells have no
 ##      event time (units treated from the first period on that leave treatment)
@@ -9,6 +9,12 @@
 ##   5. estimand() when a leave-one-out refit failed
 ##   6. the calendar plot without its smooth line, return.data = TRUE
 ##   7. the reasons fect_carryover() gives when it cannot report a difference
+##   8. the degrees of freedom of fect_iden()
+##   9. log.att, aptt and imputed_outcomes() with a treated row without an outcome
+##  10. n_cells counts the cells with an outcome
+##  11. the calendar plot whose smooth line has two periods
+##  12. fect_carryover() counts periods from the end of the spell, and says why
+##      it has no difference to report
 ## Expected values are worked out here from the data and the effects stored in
 ## the fit. Rows are shuffled, ids are not 1..N and in no order, and periods are
 ## not 1..T, so that places in the fit are not places in the data.
@@ -237,7 +243,8 @@ test_that("1: naming the dropped covariate stops and says that it was dropped", 
 ## One row per value of `key` over the cells in `mask`: the estimate, the number
 ## of cells and the jackknife SE. Column k of eff.boot[, , b] is the unit
 ## colnames.boot[[b]][k] of the fit, and B is the number of kept replicates.
-## `cum` adds the rows up, as att.cumu does.
+## `cum` adds the rows up, as att.cumu does. For a bootstrap fit the SE is the
+## standard deviation of the draws that have a cell in the row.
 .ob_hand <- function(fit, stat, key, mask, cum = FALSE,
                      units = lapply(fit$colnames.boot, as.integer)) {
   W <- .ob_weights(fit)
@@ -260,6 +267,7 @@ test_that("1: naming the dropped covariate stops and says that it was dropped", 
   }, numeric(length(rows)))
   th <- matrix(th, nrow = length(rows))
   se <- vapply(seq_along(rows), function(r) {
+    if (identical(fit$vartype, "bootstrap")) return(stats::sd(th[r, !is.na(th[r, ])]))
     sqrt(stats::var(B * est[r] - (B - 1) * th[r, ]) / B)
   }, numeric(1))
   data.frame(row = rows, estimate = est, se = se,
@@ -927,4 +935,620 @@ test_that("7: the three messages differ, and nothing stops when both can be esti
   e <- suppressMessages(fect_carryover(.ob_fit(d, moderator = "m"), nboots = 0))$estimates
   est <- stats::setNames(e$estimate, e$term)
   expect_equal(est[["difference"]], est[["south"]] - est[["north"]], tolerance = 1e-10)
+})
+
+## -- 8. the degrees of freedom of fect_iden() -----------------------------------
+
+## One of the two tests by hand, with lm(): the outcome of `rows` net of unit
+## effects, period effects and the covariates, on the same terms with squares and
+## interactions. n times R2, and a chi-squared with as many degrees of freedom as
+## the squares and interactions add to the rank.
+.ob_iden_lm <- function(rows, m, x, quadratic = TRUE, interaction = TRUE) {
+  linear <- c(m, x, "factor(id)", "factor(time)")
+  more <- c(if (quadratic) sprintf("I(%s^2)", c(m, x)),
+            if (interaction && length(x)) paste0(m, ":", x))
+  a <- stats::lm(stats::reformulate(linear, "Y"), data = rows)
+  rows$res <- stats::resid(a)
+  b <- stats::lm(stats::reformulate(c(linear, more), "res"), data = rows)
+  r2 <- 1 - sum(stats::resid(b)^2) / sum(rows$res^2)
+  df <- b$rank - a$rank
+  c(n = nrow(rows), r2 = r2, stat = nrow(rows) * r2, df = df,
+    p = stats::pchisq(nrow(rows) * r2, df, lower.tail = FALSE))
+}
+
+## Fits that differ in their covariates; the first with a tight tolerance, so
+## that its residuals are those of lm().
+.ob_iden_fits <- list(
+  tight = .ob_fit(.ob_d, c("X1", "Z"), cm = TRUE, tol = 1e-7),
+  one = .ob_fit(.ob_d, "X1", cm = TRUE, tol = .ob_tol),
+  binary = .ob_fit(.ob_d, c("X1", "B"), cm = TRUE, tol = .ob_tol),
+  three = .ob_ref)
+
+test_that("8: df counts the squares and interactions, and p is the tail at that df", {
+  ## the fit, its covariates, the moderator, other arguments and the df
+  cases <- list(
+    list("tight", c("X1", "Z"), "X1", list(), 3),
+    list("tight", c("X1", "Z"), "Z", list(interaction = FALSE), 2),
+    list("tight", c("X1", "Z"), "X1", list(quadratic = FALSE), 1),
+    list("one", "X1", "X1", list(), 1),
+    ## the square of a 0/1 covariate repeats it
+    list("binary", c("X1", "B"), "X1", list(), 2),
+    list("binary", c("X1", "B"), "B", list(), 2),
+    list("binary", c("X1", "B"), "B", list(interaction = FALSE), 1),
+    ## three squares and the moderator's two interactions
+    list("three", .ob_kept, "Z", list(), 5))
+  for (z in cases) {
+    r <- do.call(fect_iden, c(list(.ob_iden_fits[[z[[1]]]], z[[3]]), z[[4]]))
+    for (e in c("e1", "e0")) {
+      info <- paste(z[[1]], z[[3]], names(z[[4]]), e)
+      g <- r[[e]]
+      rows <- .ob_d[.ob_d$D == (e == "e1"), ]
+      expect_equal(g$df, z[[5]], info = info)
+      expect_length(setdiff(names(stats::coef(g$model)), z[[2]]), z[[5]])
+      expect_equal(g$n, nrow(rows), info = info)
+      expect_equal(g$stat, g$n * g$r2, tolerance = 1e-10, info = info)
+      expect_true(is.finite(g$p), info = info)
+      expect_lt(abs(g$p - stats::pchisq(g$stat, z[[5]], lower.tail = FALSE)), 1e-12)
+      want <- do.call(.ob_iden_lm, c(list(rows, z[[3]], setdiff(z[[2]], z[[3]])),
+                                     z[[4]]))
+      expect_equal(want[["df"]], z[[5]], info = info)
+      if (z[[1]] == "tight") {
+        expect_equal(unlist(g[names(want)]), want, tolerance = 1e-4, info = info)
+      }
+    }
+  }
+})
+
+## -- 9 and 10. treated rows without an outcome ----------------------------------
+
+## 22 units, 11 periods. Six units are treated in periods 5 to 8 and leave
+## treatment; six start in the 6th period and one in the 7th, and stay. `off` is
+## the number of periods since treatment ended. Outcomes are missing for six
+## treated rows, three rows of the last two periods before treatment, two rows
+## after it ended and four other rows. `none` removes more outcomes: those of
+## every treated row it is TRUE for.
+.ob_holes <- function(none = function(d) FALSE, seed = 5) {
+  set.seed(seed)
+  start <- c(rep(5, 6), rep(6, 6), 7, rep(Inf, 9))[sample(22)]
+  d <- .ob_long(start, ifelse(start == 5, 9, Inf), TT = 11)
+  d$start <- start[d$i]
+  d$off <- ifelse(d$start == 5 & d$t >= 9, d$t - 8, NA)
+  d$w <- stats::runif(22, 1, 4)[d$i]
+  d$Y <- 40 + 2 * stats::rnorm(22)[d$i] + stats::rnorm(11)[d$t] +
+    d$D * (2 + stats::rnorm(22)[d$i]) + stats::rnorm(nrow(d), sd = 0.6)
+  d$Y[c(sample(which(d$D == 1 & d$rel == 1 & d$start < 7), 1),
+        sample(which(d$D == 1 & d$rel > 1 & d$start < 7), 5),
+        sample(which(d$rel %in% -1:0), 3), sample(which(d$off %in% 1:2), 2),
+        sample(which(is.infinite(d$start)), 4))] <- NA
+  d$Y[d$D == 1 & none(d)] <- NA
+  d[sample(nrow(d)), ]
+}
+
+.ob_draws <- function(d, vartype, ...) {
+  .ob_fit(d, se = TRUE, vartype = vartype, nboots = 20, keep.sims = TRUE, seed = 1, ...)
+}
+
+.ob_h <- .ob_holes()
+.ob_h.fits <- list(boot = .ob_draws(.ob_h, "bootstrap"),
+                   jack = .ob_draws(.ob_h, "jackknife"),
+                   boot.W = .ob_draws(.ob_h, "bootstrap", W = "w"),
+                   jack.W = .ob_draws(.ob_h, "jackknife", W = "w"))
+
+## Rows of the data with an outcome, by `key`.
+.ob_count <- function(d, keep, key) {
+  as.integer(table(d[[key]][keep & !is.na(d$Y)]))
+}
+
+test_that("9: the panel has treated rows without an outcome, and the fit reads them", {
+  expect_equal(sum(.ob_h$D == 1 & is.na(.ob_h$Y)), 6L)
+  for (f in .ob_h.fits) {
+    at <- .ob_at(f, .ob_h)
+    expect_false(anyNA(at))
+    expect_equal(.ob_get(f$D.dat, at), .ob_h$D)
+    expect_identical(is.na(.ob_get(f$eff, at)), is.na(.ob_h$Y))
+    expect_equal(sum(.ob_treated(f)), sum(.ob_h$D == 1 & !is.na(.ob_h$Y)))
+    expect_equal(.ob_get(f$T.on, at)[.ob_h$D == 1], .ob_h$rel[.ob_h$D == 1])
+  }
+})
+
+test_that("9: log.att averages the treated cells with an outcome", {
+  for (nm in names(.ob_h.fits)) {
+    f <- .ob_h.fits[[nm]]
+    want <- .ob_hand(f, "log.att", f$T.on, .ob_treated(f))
+    tab <- estimand(f, "log.att", "event.time", ci.method = "normal")
+    expect_equal(tab$event.time, want$row, info = nm)
+    .ob_expect_table(tab, want, nm)
+    tab <- estimand(f, "log.att", "event.time", vartype = "none")
+    expect_equal(tab$estimate, want$estimate, tolerance = 1e-10, info = nm)
+    expect_true(all(is.na(tab$se)), info = nm)
+    ## the default interval; for a bootstrap fit it warns about 20 draws
+    tab <- suppressWarnings(estimand(f, "log.att", "event.time"))
+    expect_equal(tab$estimate, want$estimate, tolerance = 1e-10, info = nm)
+    expect_equal(tab$se, want$se, tolerance = 1e-8, info = nm)
+  }
+})
+
+test_that("9: log.att still stops when an observed outcome is not positive", {
+  for (value in c(0, -1)) {
+    d <- .ob_h
+    d$Y[which(d$D == 1 & !is.na(d$Y))[7]] <- value
+    for (vt in c("bootstrap", "jackknife")) {
+      f <- .ob_draws(d, vt)
+      for (v in c("bootstrap", "none")) {
+        expect_match(.ob_msg(estimand(f, "log.att", "event.time", vartype = v)),
+                     "Y > 0", fixed = TRUE, info = paste(value, vt, v))
+      }
+    }
+  }
+})
+
+test_that("9: imputed_outcomes() gives the data's outcomes, NA and 0 included", {
+  d <- .ob_h
+  d$Y[which(d$D == 1 & !is.na(d$Y))[7]] <- 0
+  f <- .ob_draws(d, "bootstrap")
+  cols <- c("id", "time", "event.time", "cohort", "treated", "Y_obs", "Y0_hat",
+            "eff", "eff_debias", "W.agg")
+  po <- imputed_outcomes(f)
+  expect_named(po, cols)
+  ## one row per treated row of the data
+  tr <- d[d$D == 1, ]
+  row <- match(paste(po$id, po$time), paste(tr$id, tr$time))
+  expect_equal(sort(row), seq_len(nrow(tr)))
+  expect_equal(po$Y_obs, tr$Y[row], tolerance = 1e-10)
+  expect_equal(sum(is.na(po$Y_obs)), 6L)
+  expect_equal(sum(po$Y_obs == 0, na.rm = TRUE), 1L)
+  expect_equal(po$event.time, tr$rel[row])
+  expect_equal(po$Y_obs - po$Y0_hat, po$eff, tolerance = 1e-10)
+  ## every copy of a treated row in every draw
+  pr <- imputed_outcomes(f, replicates = TRUE)
+  expect_setequal(names(pr), c(cols, "replicate"))
+  row <- match(paste(pr$id, pr$time), paste(tr$id, tr$time))
+  expect_false(anyNA(row))
+  expect_equal(pr$Y_obs, tr$Y[row], tolerance = 1e-10)
+  per.unit <- colSums(f$D.dat == 1)
+  expect_equal(as.integer(table(factor(pr$replicate, levels = 1:20))),
+               vapply(f$colnames.boot, function(u) as.integer(sum(per.unit[as.integer(u)])),
+                      integer(1)))
+  expect_gt(sum(is.na(pr$Y_obs)), 20)
+  expect_gt(sum(pr$Y_obs == 0, na.rm = TRUE), 0)
+})
+
+test_that("10: n_cells counts the cells with an outcome in every table", {
+  d <- .ob_h
+  tr <- d$D == 1
+  for (nm in names(.ob_h.fits)) {
+    f <- .ob_h.fits[[nm]]
+    m <- .ob_treated(f)
+    one <- array(1L, dim(f$eff))
+    start <- matrix(d$start[match(f$id, d$id)], nrow(one), ncol(one), byrow = TRUE)
+    sets <- list(
+      overall = list(list(), one, m, sum(tr & !is.na(d$Y))),
+      window = list(list(window = c(2, 3)), one, m & f$T.on %in% 2:3,
+                    sum(tr & d$rel %in% 2:3 & !is.na(d$Y))),
+      cells = list(list(cells = ~ time >= 2014), one, m & f$rawtime[row(one)] >= 2014,
+                   sum(tr & d$time >= 2014 & !is.na(d$Y))),
+      calendar.time = list(list(), row(one), m, .ob_count(d, tr, "time")),
+      cohort = list(list(), start, m, .ob_count(d, tr, "start")))
+    for (k in names(sets)) {
+      z <- sets[[k]]
+      by <- if (k %in% c("window", "cells")) "overall" else k
+      want <- .ob_hand(f, "att", z[[2]], z[[3]])
+      ## the cohort of one unit is not in the draws without it: no SE by hand
+      ok <- if (k == "cohort") seq_len(2) else seq_len(nrow(want))
+      for (v in c("bootstrap", "none")) {
+        info <- paste(nm, k, v)
+        tab <- do.call(estimand, c(list(f, "att", by, vartype = v), z[[1]]))
+        expect_equal(tab$n_cells, z[[4]], info = info)
+        expect_equal(tab$estimate, want$estimate, tolerance = 1e-10, info = info)
+        if (v != "none") .ob_expect_table(tab[ok, ], want[ok, ], info)
+      }
+    }
+    ## the event-time tables, and the count of est.att, which has been right
+    n <- .ob_count(d, tr, "rel")
+    ref <- f$est.att[as.numeric(rownames(f$est.att)) > 0, "count"]
+    expect_equal(unname(ref), n, info = nm)
+    for (type in c("aptt", "log.att")) {
+      for (v in c("bootstrap", "none")) {
+        tab <- estimand(f, type, "event.time", vartype = v, ci.method = "normal")
+        expect_equal(tab$n_cells, n, info = paste(nm, type, v))
+      }
+    }
+    .ob_expect_table(estimand(f, "aptt", "event.time", ci.method = "normal"),
+                     .ob_hand(f, "aptt", f$T.on, m), paste(nm, "aptt"))
+    ## rows add up
+    all <- estimand(f, "att", "overall")$n_cells
+    expect_equal(sum(estimand(f, "att", "calendar.time")$n_cells), all, info = nm)
+    expect_equal(sum(estimand(f, "att", "cohort")$n_cells), all, info = nm)
+  }
+})
+
+test_that("10: the same in the tables of the placebo and carryover tests", {
+  d <- .ob_h
+  for (vt in c("bootstrap", "jackknife")) {
+    fits <- list(
+      placebo = .ob_draws(d, vt, placeboTest = TRUE, placebo.period = c(-1, 0)),
+      carryover = .ob_draws(d, vt, carryoverTest = TRUE, carryover.period = c(1, 2)))
+    for (test in names(fits)) {
+      f <- fits[[test]]
+      key <- if (test == "placebo") f$T.on else f$T.off
+      col <- if (test == "placebo") "rel" else "off"
+      rows <- if (test == "placebo") -1:0 else 1:2
+      m <- key %in% rows & !is.na(f$eff)
+      dim(m) <- dim(key)
+      n <- .ob_count(d, d[[col]] %in% rows, col)
+      ## some of these rows have no outcome
+      expect_lt(sum(n), sum(d[[col]] %in% rows))
+      for (type in c("att", "aptt", "log.att")) {
+        info <- paste(vt, test, type)
+        want <- .ob_hand(f, type, key, m)
+        expect_equal(want$n, n, info = info)
+        tab <- estimand(f, type, "event.time", test = test, ci.method = "normal")
+        expect_equal(tab$event.time, rows, info = info)
+        expect_equal(tab$n_cells, n, info = info)
+        .ob_expect_table(tab, want, info)
+        tab <- estimand(f, type, "event.time", test = test, vartype = "none")
+        expect_equal(tab$n_cells, n, info = info)
+      }
+      tab <- estimand(f, "att", "overall", test = test)
+      expect_equal(tab$n_cells, sum(n), info = paste(vt, test))
+      .ob_expect_table(tab, .ob_hand(f, "att", array(1L, dim(m)), m), paste(vt, test))
+    }
+  }
+})
+
+## A row of a table without any outcome: there, with 0 cells and no numbers.
+.ob_expect_empty <- function(tab, by, value, info = NULL) {
+  z <- tab[tab[[by]] == value, ]
+  expect_equal(nrow(z), 1L, info = info)
+  expect_equal(z$n_cells, 0, info = info)
+  expect_true(all(is.na(unlist(z[c("estimate", "se", "ci.lo", "ci.hi")]))), info = info)
+  rest <- tab[tab[[by]] != value, ]
+  expect_true(all(rest$n_cells > 0) && all(is.finite(rest$estimate)), info = info)
+}
+
+test_that("10: a row in which no cell has an outcome stays, with 0 and NA", {
+  ## no outcome in the third treated period of any unit
+  third <- .ob_holes(function(d) d$rel == 3)
+  ## no treated outcome in the 7th period, nor for the unit that starts in it
+  seventh <- .ob_holes(function(d) d$t == 7 | d$start == 7)
+  for (vt in c("bootstrap", "jackknife")) {
+    f <- .ob_draws(third, vt)
+    for (v in c("bootstrap", "none")) {
+      tab <- estimand(f, "log.att", "event.time", vartype = v, ci.method = "normal")
+      .ob_expect_empty(tab, "event.time", 3, paste(vt, v, "log.att"))
+    }
+    f <- .ob_draws(seventh, vt)
+    for (v in c("bootstrap", "none")) {
+      info <- paste(vt, v)
+      .ob_expect_empty(estimand(f, "att", "calendar.time", vartype = v),
+                       "calendar.time", 1990 + 3 * 7, info)
+      .ob_expect_empty(estimand(f, "att", "cohort", vartype = v), "cohort",
+                       1990 + 3 * 7, info)
+    }
+  }
+})
+
+## 20 units, 11 periods. Four units are treated in periods 4 to 8 and five in
+## periods 6 to 8, so four reach the last event time, 5. All treated units leave
+## treatment, so a deleted treated row changes nothing else in the panel. `level`
+## is added to every outcome.
+.ob_last <- function(level = 40, seed = 3) {
+  set.seed(seed)
+  start <- c(rep(4, 4), rep(6, 5), rep(Inf, 11))[sample(20)]
+  d <- .ob_long(start, ifelse(is.finite(start), 9, Inf), TT = 11)
+  d$w <- stats::runif(20, 1, 3)[d$i]
+  d$Y <- level + stats::rnorm(20)[d$i] + stats::rnorm(11)[d$t] + 2 * d$D +
+    stats::rnorm(nrow(d), sd = 0.5)
+  d[sample(nrow(d)), ]
+}
+
+test_that("9: aptt at an event time that some draws reach only without an outcome", {
+  d <- .ob_last()
+  last <- which(d$D == 1 & d$rel == 5)
+  expect_length(last, 4L)
+  no.outcome <- d
+  no.outcome$Y[last[1:2]] <- NA
+  deleted <- d[-last[1:2], ]
+  for (vt in c("bootstrap", "jackknife")) for (W in list(NULL, "w")) {
+    info <- paste(vt, W)
+    f <- .ob_draws(no.outcome, vt, W = W)
+    g <- .ob_draws(deleted, vt, W = W)
+    ## both fits have the same draws
+    units <- lapply(f$colnames.boot, as.integer)
+    expect_identical(units, lapply(g$colnames.boot, as.integer), info = info)
+    if (vt == "bootstrap") {
+      ## some draws have the two units without an outcome and not the other two
+      k <- match(d$id[last], f$id)
+      only <- vapply(units, function(u) any(k[1:2] %in% u) && !any(k[3:4] %in% u), NA)
+      expect_gt(sum(only), 0)
+    }
+    methods <- if (vt == "bootstrap") c("bca", "normal", "percentile", "basic") else "normal"
+    for (ci in methods) {
+      ## 20 draws are few for a quantile interval, which gives a warning
+      msg <- .ob_msg(tab <- suppressWarnings(
+        estimand(f, "aptt", "event.time", ci.method = ci)))
+      expect_identical(msg, NA_character_, info = paste(info, ci))
+      if (!is.na(msg)) next
+      ref <- suppressWarnings(estimand(g, "aptt", "event.time", ci.method = ci))
+      expect_equal(tab, ref, tolerance = 1e-8, info = paste(info, ci))
+      expect_equal(tab$n_cells, c(9, 9, 9, 4, 2), info = paste(info, ci))
+      if (ci == "normal") {
+        .ob_expect_table(tab, .ob_hand(f, "aptt", f$T.on, .ob_treated(f)), info)
+      }
+    }
+  }
+})
+
+test_that("9: aptt still stops when the untreated outcomes of a draw average zero", {
+  ## untreated outcomes of 1 or -1 that never change, and unit effects only: a
+  ## draw with as many of one as of the other averages zero
+  d <- .ob_last()
+  sign <- rep(c(1, -1), 10)
+  sign[unique(d$i[d$D == 1 & d$rel == 5])] <- c(1, 1, 1, -1)
+  d$Y <- sign[d$i] + 5 * d$D
+  f <- suppressMessages(fect(Y = "Y", D = "D", data = d, index = c("id", "time"),
+                             method = "fe", force = "unit", CV = FALSE, parallel = FALSE,
+                             se = TRUE, nboots = 30, keep.sims = TRUE, seed = 1))
+  m <- .ob_treated(f) & f$T.on == 5
+  mean0 <- vapply(seq_along(f$colnames.boot), function(b) {
+    u <- as.integer(f$colnames.boot[[b]])
+    y0 <- f$Y.dat[, u] - f$eff.boot[, seq_along(u), b]
+    mean(y0[m[, u]])
+  }, numeric(1))
+  expect_true(any(abs(mean0) < 1e-12, na.rm = TRUE))
+  expect_match(.ob_msg(estimand(f, "aptt", "event.time")), "APTT bootstrap is unreliable",
+               fixed = TRUE)
+})
+
+test_that("9: aptt keeps an event time at which no unit has an outcome", {
+  d <- .ob_holes(function(d) d$rel == 3)
+  for (vt in c("bootstrap", "jackknife")) {
+    f <- .ob_draws(d, vt)
+    .ob_expect_empty(estimand(f, "aptt", "event.time", vartype = "none"),
+                     "event.time", 3, vt)
+    msg <- .ob_msg(tab <- estimand(f, "aptt", "event.time", ci.method = "normal"))
+    expect_identical(msg, NA_character_, info = vt)
+    if (!is.na(msg)) next
+    .ob_expect_empty(tab, "event.time", 3, vt)
+    .ob_expect_table(tab[tab$event.time != 3, ],
+                     .ob_hand(f, "aptt", f$T.on, .ob_treated(f)), vt)
+  }
+})
+
+## -- 11. the calendar plot whose smooth line has two periods --------------------
+
+## The points of the plot are right, and its line has the periods `at` and goes
+## through the points there.
+.ob_expect_line <- function(r, want, at, info = NULL) {
+  expect_equal(.ob_points(r), want, tolerance = 1e-10, info = info)
+  z <- r$data$fit
+  z <- z[z$time %in% at, ]
+  expect_equal(as.numeric(z$time), at, info = info)
+  y <- want$att[match(at, want$time)]
+  expect_equal(as.numeric(z[[1]]), y, tolerance = 1e-10, info = info)
+  k <- which(.ob_geoms(r$p) == "GeomLine")
+  expect_length(k, 1L)
+  drawn <- ggplot2::layer_data(r$p, k)
+  expect_equal(drawn$y[match(at, drawn$x)], y, tolerance = 1e-10, info = info)
+}
+
+test_that("11: treated cells with the chosen value in two periods", {
+  ## adjacent periods, two apart, and three periods, which worked
+  for (periods in list(c(9, 10), c(8, 11), c(8, 9, 10))) {
+    d <- .ob_d
+    d$V <- 1 + (d$D == 0 & (d$i + d$t) %% 2 == 0)
+    d$V[d$D == 1 & d$t %in% periods & d$i %% 3 > 0] <- 2
+    for (se in c(FALSE, TRUE)) {
+      f <- if (se) .ob_fit(d, "V", se = TRUE, nboots = 20, seed = 1) else .ob_fit(d, "V")
+      info <- paste(paste(periods, collapse = " "), "se", se)
+      want <- .ob_periods(f, d, "V", function(x) x == 2)
+      expect_equal(want$time, 1990 + 3 * periods, info = info)
+      r <- .ob_plot(f, type = "calendar", covariate = "V", covariate.value = 2,
+                    return.data = TRUE, loess = TRUE)
+      if (length(periods) == 2) {
+        .ob_expect_line(r, want, want$time, info)
+      } else {
+        expect_equal(.ob_points(r), want, tolerance = 1e-10, info = info)
+        expect_equal(as.numeric(r$data$fit$time), want$time, info = info)
+      }
+    }
+  }
+})
+
+## 20 units, 9 periods, nine units treated in the last two.
+.ob_two <- local({
+  set.seed(6)
+  start <- rep(Inf, 20)
+  start[sample(20, 9)] <- 8
+  d <- .ob_long(start, TT = 9)
+  d$Y <- stats::rnorm(20)[d$i] + stats::rnorm(9)[d$t] +
+    d$D * (1 + stats::rnorm(20)[d$i]) + stats::rnorm(nrow(d), sd = 0.5)
+  d[sample(nrow(d)), ]
+})
+.ob_two.fits <- list(
+  fe = .ob_fit(.ob_two),
+  fe.se = .ob_fit(.ob_two, se = TRUE, nboots = 20, seed = 1),
+  gsynth = .ob_fit(.ob_two, method = "gsynth", r = 1),
+  gsynth.se = .ob_fit(.ob_two, method = "gsynth", r = 1, se = TRUE, nboots = 20, seed = 1))
+
+test_that("11: two treated periods, by time since treatment", {
+  for (nm in names(.ob_two.fits)) {
+    f <- .ob_two.fits[[nm]]
+    r <- .ob_plot(f, type = "calendar", relative.time = TRUE, return.data = TRUE,
+                  loess = TRUE)
+    want <- .ob_periods(f, .ob_two, relative = TRUE)
+    .ob_expect_line(r, want, 1:2, nm)
+    expect_equal(as.numeric(r$data$fit$time), want$time, info = nm)
+  }
+})
+
+test_that("11: two treated periods, by calendar time", {
+  for (nm in names(.ob_two.fits)) {
+    f <- .ob_two.fits[[nm]]
+    msg <- .ob_msg(r <- .ob_plot(f, type = "calendar", return.data = TRUE, loess = TRUE))
+    expect_identical(msg, NA_character_, info = nm)
+    want <- .ob_periods(f, .ob_two)
+    if (is.na(msg)) .ob_expect_line(r, want, want$time, nm)
+  }
+})
+
+## -- 12. fect_carryover() counts from the end of the spell ----------------------
+
+## 22 units, 11 periods, two groups of eleven, six units of each with a spell of
+## two or three periods. One unit is treated twice.
+.ob_spells <- function(seed = 1) {
+  set.seed(seed)
+  d <- .ob_long(c(4, 4, 5, 5, 6, 6, rep(Inf, 5), 4, 5, 5, 6, 6, 7, rep(Inf, 5)),
+                c(6, 7, 7, 8, 8, 9, rep(Inf, 5), 6, 7, 8, 8, 9, 9, rep(Inf, 5)), TT = 11)
+  d$D[d$i == 1 & d$t %in% 9:10] <- 1L
+  south <- d$i > 11
+  d$m <- ifelse(south, "south", "north")
+  d$Y <- stats::rnorm(22)[d$i] + stats::rnorm(11)[d$t] + 0.1 * south * d$t +
+    d$D * (1 + 0.5 * south) + stats::rnorm(nrow(d), sd = 0.7)
+  .ob_since(d)
+}
+
+## Adds `k`: the periods since the end of the unit's last spell, 1 in the first
+## untreated row after it, whether or not the row has an outcome.
+.ob_since <- function(d) {
+  d <- d[order(d$i, d$t), ]
+  d$k <- NA_real_
+  for (u in split(seq_len(nrow(d)), d$i)) {
+    first <- NA
+    for (j in seq_along(u)[-1]) {
+      if (d$D[u[j]] == 1) first <- NA
+      else if (d$D[u[j - 1]] == 1) first <- d$t[u[j]]
+      d$k[u[j]] <- d$t[u[j]] - first + 1
+    }
+  }
+  d
+}
+
+## The mean held-out gap by period after a spell, for north, south and their
+## difference. First stage: lm() in each group, with unit and period effects, on
+## the untreated rows that are not held out.
+.ob_gaps <- function(d, L) {
+  held <- d$k %in% seq_len(L)
+  g <- vapply(c("north", "south"), function(m) {
+    own <- d$m == m & !is.na(d$Y)
+    a <- stats::lm(Y ~ factor(i) + factor(t), data = d[own & d$D == 0 & !held, ])
+    at <- d[own & held, ]
+    gap <- at$Y - stats::predict(a, at)
+    as.numeric(tapply(gap, factor(at$k, levels = seq_len(L)), mean))
+  }, numeric(L))
+  g <- matrix(g, nrow = L)
+  cbind(north = g[, 1], south = g[, 2], difference = g[, 2] - g[, 1])
+}
+
+## The same from fect_carryover(): a column of its table, by period and term.
+.ob_reported <- function(e, L, v = "estimate") {
+  out <- matrix(NA_real_, L, 3, dimnames = list(NULL, c("north", "south", "difference")))
+  out[cbind(e$period.after, match(e$term, colnames(out)))] <- e[[v]]
+  out[is.nan(out)] <- NA
+  out
+}
+
+.ob_spell.panels <- local({
+  d <- .ob_spells()
+  no.outcome <- function(rows) {
+    d$Y[rows] <- NA
+    d
+  }
+  list(complete = d,
+       ## the first period after the spell of a unit of each group
+       first = no.outcome(d$i %in% c(3, 13) & d$k %in% 1),
+       second = no.outcome(d$i %in% c(4, 14) & d$k %in% 2),
+       first.two = no.outcome(d$i == 3 & d$k %in% 1:2),
+       ## between two spells
+       between = no.outcome(d$i == 1 & d$k %in% 1),
+       last.treated = no.outcome((d$i == 2 & d$t == 6) | (d$i == 14 & d$t == 7)),
+       ## a group without any outcome in that period
+       south.first = no.outcome(d$i > 11 & d$k %in% 1),
+       absent.first = .ob_since(d[!(d$i %in% c(3, 13) & d$k %in% 1), ]),
+       absent.second = .ob_since(d[!(d$i == 3 & d$k %in% 2), ]),
+       absent.last = .ob_since(d[!(d$i == 2 & d$t == 6), ]))
+})
+
+test_that("12: periods after a spell are counted by the treatment column", {
+  for (nm in names(.ob_spell.panels)) {
+    d <- .ob_spell.panels[[nm]]
+    f <- .ob_fit(d[sample(nrow(d)), ], moderator = "m")
+    after <- !is.na(d$k)
+    expect_equal(.ob_get(f$T.off, .ob_at(f, d))[after], d$k[after], info = nm)
+    for (L in 1:3) {
+      ## with L = 1 no period of south could be compared
+      if (nm == "south.first" && L == 1) next
+      info <- paste(nm, "L", L)
+      r <- suppressMessages(fect_carryover(f, L = L, nboots = 0))
+      expect_equal(.ob_reported(r$estimates, L), .ob_gaps(d, L), tolerance = 1e-8,
+                   info = info)
+      expect_equal(unname(r$n.unsupported), 0, info = info)
+    }
+  }
+  ## the period without an outcome is one that would have been held out
+  a <- .ob_gaps(.ob_spell.panels$complete, 1)
+  expect_gt(max(abs(a - .ob_gaps(.ob_spell.panels$first, 1))), 0.01)
+})
+
+test_that("12: the message says why there is no difference to report", {
+  d <- .ob_spells()
+  south <- d$m == "south"
+  ask <- function(rows, L) {
+    d$Y[rows] <- NA
+    f <- .ob_fit(d[sample(nrow(d)), ], moderator = "m")
+    e <- NULL
+    msg <- .ob_msg(e <- suppressMessages(fect_carryover(f, L = L, nboots = 0))$estimates)
+    list(msg = msg, estimates = e, gaps = if (is.na(msg)) .ob_gaps(d, L))
+  }
+  ## south has outcomes only from the 3rd period after a spell
+  late <- south & d$k %in% 1:2
+  for (L in 1:2) {
+    r <- ask(late, L)
+    expect_match(r$msg, paste("No untreated periods with an outcome follow a",
+                              "treatment spell within L =", L), fixed = TRUE)
+    expect_match(r$msg, "m = south", fixed = TRUE)
+    expect_no_match(r$msg, "north")
+    expect_no_match(r$msg, "not in the same period")
+  }
+  ## the numbers, once L reaches that period
+  r <- ask(late, 3)
+  expect_identical(r$msg, NA_character_)
+  expect_equal(.ob_reported(r$estimates, 3), r$gaps, tolerance = 1e-8)
+  expect_true(is.finite(.ob_reported(r$estimates, 3)[3, "difference"]))
+  ## the other group
+  r <- ask(!south & d$k %in% 1, 1)
+  expect_match(r$msg, "within L = 1", fixed = TRUE)
+  expect_match(r$msg, "m = north", fixed = TRUE)
+  expect_no_match(r$msg, "south")
+  ## north has outcomes only in the 1st of the two periods, south in the 2nd
+  split <- (south & d$k %in% 1) | (!south & d$k %in% 2)
+  r <- ask(split, 2)
+  expect_match(r$msg, "not in the same period", fixed = TRUE)
+  expect_no_match(r$msg, "No untreated periods")
+  ## in the 3rd period both have them
+  r <- ask(split, 3)
+  expect_identical(r$msg, NA_character_)
+  expect_equal(.ob_reported(r$estimates, 3), r$gaps, tolerance = 1e-8)
+  expect_true(is.finite(.ob_reported(r$estimates, 3)[3, "difference"]))
+})
+
+test_that("12: the jackknife SE leaves one unit out at a time", {
+  for (nm in c("complete", "first")) {
+    d <- .ob_spell.panels[[nm]]
+    f <- .ob_fit(d[sample(nrow(d)), ], moderator = "m")
+    for (L in 1:2) {
+      info <- paste(nm, "L", L)
+      e <- suppressMessages(fect_carryover(f, L = L, vartype = "jackknife"))$estimates
+      est <- .ob_gaps(d, L)
+      th <- vapply(1:22, function(j) .ob_gaps(d[d$i != j, ], L), est)
+      dim(th) <- c(length(est), 22)
+      se <- array(apply(th, 1, function(v) sqrt(21 / 22 * sum((v - mean(v))^2))), dim(est))
+      expect_equal(unname(.ob_reported(e, L, "se")), se, tolerance = 1e-8, info = info)
+      z <- stats::qnorm(0.975)
+      expect_equal(unname(.ob_reported(e, L, "ci.lower")), unname(est) - z * se,
+                   tolerance = 1e-8, info = info)
+      expect_equal(unname(.ob_reported(e, L, "ci.upper")), unname(est) + z * se,
+                   tolerance = 1e-8, info = info)
+    }
+  }
 })
