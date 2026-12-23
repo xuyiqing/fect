@@ -698,10 +698,15 @@ cv.sample.rolling <- function(II, D = NULL,
 
 ## carryover.rm: code as 2 the untreated cells in the `k` periods after a
 ## treated one. D has one row per period in the data and one column per unit
-## (NaN: not known, left alone).
+## (NaN: not known, left alone). As in the event times, a unit keeps its last
+## known treatment where its row is absent.
 .mark_carryover <- function(D, k) {
     for (i in seq_len(ncol(D))) {
-        after <- outer(which(D[, i] == 1), seq_len(k), "+")
+        known <- D[, i]
+        for (s in seq_along(known)[-1]) {
+            if (is.na(known[s])) known[s] <- known[s - 1]
+        }
+        after <- outer(which(known == 1), seq_len(k), "+")
         D[which(D[, i] == 0 & seq_len(nrow(D)) %in% after), i] <- 2
     }
     D

@@ -88,10 +88,19 @@ fect_sens <- function(
   ## The restrictions compare neighboring periods, so none may be missing
   ## (for example a period that fect() dropped).
   if (anyNA(idx)) {
+    gap <- suppressWarnings(as.numeric(all.periods.char[is.na(idx)]))
+    hint <- if (any(gap <= 0, na.rm = TRUE)) {
+      "Choose another \"placebo.period\" in fect()."
+    } else if (min(gap) > min(post.periods)) {
+      paste0("Choose \"post.periods\" without a gap, for example post.periods = ",
+             min(post.periods), if (min(gap) - 1 > min(post.periods))
+               paste0(":", min(gap) - 1), ".")
+    } else {
+      "Choose \"post.periods\" without a gap."
+    }
     stop("fect_sens() needs an estimate at every event time it uses; est.att ",
          "has none at ", paste(all.periods.char[is.na(idx)], collapse = ", "),
-         ". Choose \"post.periods\" (or, in fect(), \"placebo.period\") ",
-         "without a gap, for example post.periods = 1:2.", call. = FALSE)
+         ". ", hint, call. = FALSE)
   }
 
   # Extract DTE estimates (beta.hat) and var-cov (vcov.hat)

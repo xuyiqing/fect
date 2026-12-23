@@ -3097,7 +3097,7 @@ fect.default <- function(
         }
         T.off <- T.off[kept, , drop = FALSE]
         if (nrow(full$D) > TT) {
-            T.off[, colSums(D1 == 1, na.rm = TRUE) == 0] <- NA
+            T.off[, colSums(D == 1, na.rm = TRUE) == 0] <- NA
         }
         rm(D1.all)
     }
