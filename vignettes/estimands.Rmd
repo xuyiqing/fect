@@ -268,6 +268,22 @@ A small cohort is missing from many bootstrap draws: a cohort of one unit is in 
 
 All rows come from one fit with one set of period effects. Reading a row as the effect in that period or cohort assumes shared trends: without treatment, every cohort would have followed the same trend (see [Section @sec-fect-hte]). If groups may follow different trends, use [Chapter @sec-ddd].
 
+### Units already treated when first observed {#sec-estimands-onset}
+
+A unit that is already treated in its first period and leaves treatment later has treated cells without an event time, because the data do not show when its treatment began. `estimand()` leaves these cells out of the overall ATT and of both tables, and prints how many. `fit$att.avg` includes them. With `onset = "any"`, `estimand()` includes them too. In `gs2020`, three districts are treated from the first period on:
+
+```{r est-onset, eval = TRUE}
+data(gs2020)
+fit_gs <- fect(general_sharetotal_A_all ~ cand_A_all, data = gs2020,
+               index = c("district_final", "cycle"), se = FALSE)
+c(observed = estimand(fit_gs, "att", "overall", vartype = "none")$estimate,
+  any      = estimand(fit_gs, "att", "overall", vartype = "none",
+                      onset = "any")$estimate,
+  att.avg  = fit_gs$att.avg)
+```
+
+In the cohort table, these cells join the row of the first period, which then means "treated in this period or earlier". All the untreated periods of such a unit up to its next spell come after treatment, so its effects rest on the assumption of no carryover. The rows by event time, and `"att.cumu"`, `"aptt"` and `"log.att"`, need event times and stop with `onset = "any"`.
+
 ## Custom estimands
 
 If the summary you need is not one of the four built-in types, you can compute it yourself from the cell-level data:

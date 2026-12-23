@@ -22,7 +22,8 @@ estimand(
   direction   = c("on", "off"),
   vartype     = c("bootstrap", "jackknife", "parametric", "none"),
   conf.level  = 0.95,
-  ci.method   = NULL
+  ci.method   = NULL,
+  onset       = c("observed", "any")
 )
 }
 
@@ -140,6 +141,18 @@ estimand(
     For \code{"att"} with \code{by = "event.time"} and no test, only
     the default is available (it returns \code{fit$est.att}); other
     values stop, so use \code{by = "overall"}.}
+
+  \item{onset}{Which treated cells the ATT averages, for \code{type = "att"} with
+    \code{by = "overall"}, \code{"calendar.time"} or \code{"cohort"}.
+    \code{"observed"} (the default) takes the cells of treatment spells whose
+    start is in the data. A unit that is already treated when first observed and
+    leaves treatment later has cells without an event time; they are left out,
+    with a message that counts them. \code{"any"} includes them, as
+    \code{fit$att.avg} and \code{fit$est.avg} do. All the untreated periods of
+    such a unit up to its next spell come after treatment, so its effects rest on
+    the assumption of no carryover. \code{"any"} stops with
+    \code{by = "event.time"}, \code{window}, a \code{test},
+    \code{direction = "off"} and the other types, which need event times.}
 }
 
 \value{
@@ -176,9 +189,11 @@ estimand(
   the bootstrap draws, a cohort of two in about 86\%.
 
   Treated cells without an event time (a unit treated from its first period,
-  until it leaves treatment) are not in these tables, as they are not in
-  \code{by = "overall"}; \code{fit$est.eff.calendar} includes them. The
-  tables do not take \code{direction = "off"}, a \code{test}, a fit made
+  until it leaves treatment) are in these tables only with
+  \code{onset = "any"}, as for \code{by = "overall"};
+  \code{fit$est.eff.calendar} includes them. In the cohort table they join
+  the row of the unit's first treated period, which then means treated in
+  that period or earlier. The tables do not take \code{direction = "off"}, a \code{test}, a fit made
   with \code{balance.period} or a conformal fit.
 }
 
@@ -197,7 +212,8 @@ estimand(
   (\code{fit$colnames.boot}). The exception is a panel with treated cells
   that have no event time (units treated from the first period on that
   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
-  average those cells too, and \code{estimand()} leaves them out.
+  average those cells too, and \code{estimand()} does so with
+  \code{onset = "any"}.
 }
 
 \seealso{

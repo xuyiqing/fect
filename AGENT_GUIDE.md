@@ -184,7 +184,7 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
 
 | Slot | Contents |
 |---|---|
-| `att.avg`, `est.avg` | Overall ATT. With `se = TRUE`, `est.avg` adds `S.E.`, `CI.lower`, `CI.upper`, `p.value` |
+| `att.avg`, `est.avg` | Overall ATT, over all treated cells. With `se = TRUE`, `est.avg` adds `S.E.`, `CI.lower`, `CI.upper`, `p.value` |
 | `est.att` | ATT by period relative to onset, with the same columns plus `count` |
 | `eff`, `Y.ct` | Cell-level effects and predicted untreated outcomes (periods by units) |
 | `test.out` | F test, equivalence tests, placebo or carryover test |
@@ -199,6 +199,11 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 ## Common mistakes to avoid
 
 - Do not invent arguments. Check `args(fect)` or `?fect` before using an option you have not seen work.
+- Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
+  tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose
+  treatment start is unknown, until they leave treatment. From 2.5.4 on, `estimand()` prints how many cells it leaves
+  out, and `onset = "any"` includes them, which gives `fit$est.avg`. Tell the user which one you report. The effects
+  for those units rest on the assumption of no carryover, because their untreated periods come after treatment.
 - `method = "gsynth"` stops when treatment switches off. `vartype = "parametric"` stops with
   `time.component.from = "notyettreated"`. `placeboTest` stops with cross-validation, so give a single `r`.
 - For `"ife"` and `"gsynth"`, fect cross-validates when `r` is not given or is a range such as `c(0, 5)`. A
