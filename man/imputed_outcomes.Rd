@@ -58,7 +58,8 @@ imputed_outcomes(
       (\code{direction = "on"}) or first-exit calendar time
       (\code{direction = "off"}).}
     \item{\code{treated}}{Logical; always \code{TRUE} in returned rows.}
-    \item{\code{Y_obs}}{Observed outcome at this cell.}
+    \item{\code{Y_obs}}{Observed outcome at this cell; \code{NA} if the
+      data have none.}
     \item{\code{Y0_hat}}{Imputed counterfactual outcome
       (\code{Y_obs - eff}).}
     \item{\code{eff}}{Cell-level score: contribution to the ATT estimator.

@@ -359,7 +359,8 @@
 #'       (\code{direction = "off"}).}
 #'     \item{\code{treated}}{logical; always \code{TRUE} in the returned
 #'       rows (untreated cells are filtered out).}
-#'     \item{\code{Y_obs}}{observed outcome at this cell.}
+#'     \item{\code{Y_obs}}{observed outcome at this cell; \code{NA} if the
+#'       data have none.}
 #'     \item{\code{Y0_hat}}{imputed counterfactual outcome
 #'       (\code{Y_obs - eff}).}
 #'     \item{\code{eff}}{cell-level score: contribution to the ATT
@@ -427,6 +428,8 @@ imputed_outcomes <- function(fit,
     .validate_po_contract(fit, require_replicates = replicates)
 
     Y      <- fit$Y.dat
+    ## a missing outcome is stored as 0
+    Y[!.po_has_outcome(fit)] <- NA
     D      <- fit$D.dat
     eff    <- fit$eff
     eff_db <- if (is.null(fit$eff_debias)) {
@@ -684,6 +687,7 @@ imputed_outcomes <- function(fit,
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
 #'   \code{vartype}. Always tidy regardless of \code{type} or \code{by}.
+#'   \code{n_cells} counts the cells with an outcome.
 #'   With \code{by = "calendar.time"} or \code{"cohort"} three columns
 #'   follow: \code{n_est} (cells with an estimate), \code{weight} (their
 #'   total weight; equal to \code{n_est} for a fit without weights) and
@@ -1029,11 +1033,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         w_t   <- if (is.null(Wm)) NULL else Wm[cell_mask]
@@ -1109,11 +1114,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         estimate[k] <- .po_wmean(eff_t, if (is.null(Wm)) NULL else Wm[cell_mask])
@@ -1286,7 +1292,8 @@ estimand <- function(fit,
         se       = se,
         ci.lo    = ci_lo,
         ci.hi    = ci_hi,
-        n_cells  = as.integer(tabulate(match(key[cell_mask], rows), nbins = K)),
+        n_cells  = as.integer(tabulate(match(key[cell_mask & .po_has_outcome(fit)], rows),
+                                       nbins = K)),
         vartype  = if (vartype == "none") "none"
                    else if (is.null(fit$vartype)) "bootstrap"
                    else fit$vartype,
@@ -1323,11 +1330,11 @@ estimand <- function(fit,
     ## conversion (faster). Build a per-cell mask matching shape(eff).
     cell_mask <- .po_filter_mask(fit, treated_mask, cells, direction)
 
-    n_cells <- sum(cell_mask)
-    if (n_cells == 0L) {
+    if (!any(cell_mask)) {
         stop("No treated cells satisfy the requested filter.",
              call. = FALSE)
     }
+    n_cells <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Aggregation weights of a weighted fit (W or W.agg), else NULL
     Wm <- .po_agg_weights_or_null(fit)
@@ -1429,7 +1436,7 @@ estimand <- function(fit,
         return(data.frame(
             estimate = estimate, se = NA_real_,
             ci.lo = NA_real_, ci.hi = NA_real_,
-            n_cells = as.integer(sum(cell_mask)),
+            n_cells = as.integer(sum(cell_mask & .po_has_outcome(fit))),
             vartype = "none",
             stringsAsFactors = FALSE
         ))
@@ -1437,7 +1444,7 @@ estimand <- function(fit,
 
     estimate <- .po_wmean(fit$eff[cell_mask],
                           if (is.null(Wm)) NULL else Wm[cell_mask])
-    n_cells  <- sum(cell_mask)
+    n_cells  <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Determine whether the cell_mask is "all treated cells" (no filter
     ## beyond the standard treated-cell mask). In that case we can use the
@@ -1744,6 +1751,7 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
@@ -1751,7 +1759,7 @@ estimand <- function(fit,
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- treated_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         ## Point estimate (weighted means for a weighted fit).
         eff_t <- fit$eff[cell_mask]
@@ -1902,6 +1910,8 @@ estimand <- function(fit,
     ## so all Y0_hat > 0; refit; then re-call estimand).
     mask_info  <- .test_cell_mask(fit, test, direction)
     cells_mask <- mask_info$mask
+    ## a cell without an outcome (stored as 0) is in no average
+    cells_mask <- cells_mask & .po_has_outcome(fit)
     Y_chk  <- fit$Y.dat[cells_mask]
     Y0_chk <- Y_chk - fit$eff[cells_mask]
     n_bad_Y  <- sum(!is.na(Y_chk)  & Y_chk  <= 0)
@@ -1948,6 +1958,7 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
@@ -2453,6 +2464,12 @@ estimand <- function(fit,
 ##                     fit$carryoverTest == TRUE and hasRevs.
 ##
 ## v2.4.3+ (closes issue #131, ajunquera).
+## TRUE at the cells of the panel (as fit$Y.dat) whose outcome is in the data.
+## fit$Y.dat holds 0 at the others, and fit$eff is NA there.
+.po_has_outcome <- function(fit) {
+    !is.na(fit$I.dat) & fit$I.dat == 1
+}
+
 .test_cell_mask <- function(fit, test, direction) {
 
     Tev <- if (direction == "on") fit$T.on else fit$T.off

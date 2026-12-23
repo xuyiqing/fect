@@ -175,27 +175,12 @@ fect_iden <- function(x,
     r2v
   }
 
+  ## The kept coefficients that are not linear terms. Quadratic terms are not
+  ## looked up by name: fixest names them I(X^2) or I(I(X^2)), depending on its
+  ## version.
   df_nonlinear <- function(mod) {
     cn <- names(stats::coef(mod))
-    if (is.null(cn) || length(cn) == 0) return(0L)
-
-    keep <- rep(FALSE, length(cn))
-    # quadratic terms
-    if (isTRUE(quadratic)) {
-      keep <- keep | grepl(paste0("^I\\(", moderator, "\\^2\\)$"), cn)
-      if (length(covariates) > 0) {
-        for (nm in covariates) {
-          keep <- keep | grepl(paste0("^I\\(", nm, "\\^2\\)$"), cn)
-        }
-      }
-    }
-    # interaction terms
-    if (isTRUE(interaction) && length(covariates) > 0) {
-      for (nm in covariates) {
-        keep <- keep | (cn == paste0(moderator, ":", nm)) | (cn == paste0(nm, ":", moderator))
-      }
-    }
-    sum(keep)
+    sum(!cn %in% c("(Intercept)", moderator, covariates))
   }
 
   run_one <- function(resp_vec, keep_idx, lhs_name) {

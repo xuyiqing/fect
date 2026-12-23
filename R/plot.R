@@ -3749,7 +3749,8 @@ plot.fect <- function(
 
       if (use_loess) {
         fit_group <- function(rel_vals_g, eff_g, N_g) {
-          if (length(eff_g) <= 1) {
+          # loess cannot predict from two periods: the line connects them
+          if (length(eff_g) <= 2) {
             return(list(fit = eff_g, se = rep(NA_real_, length(eff_g))))
           }
           loess_model <- suppressWarnings(try(loess(eff_g ~ rel_vals_g, weights = N_g), silent = TRUE))
@@ -3920,7 +3921,8 @@ plot.fect <- function(
       eff.calendar.fit <- NULL
       se.fit <- NULL
       if (use_loess) {
-        if (sum(!is.na(eff.calendar)) > 1) {
+        # loess cannot predict from two periods: the line connects them
+        if (sum(!is.na(eff.calendar)) > 2) {
           loess_model <- suppressWarnings(try(loess(eff.calendar ~ T.calendar, weights = N.calendar), silent = TRUE))
           if ("try-error" %in% class(loess_model)) {
             eff.calendar.fit <- eff.calendar
