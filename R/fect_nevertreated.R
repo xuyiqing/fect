@@ -232,7 +232,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     T0 <- apply(pre, 2, sum)
     T0.min <- min(T0)
     pre.v <- as.vector(pre) ## vectorized "pre-treatment" indicator
-    id.tr.pre.v <- rep(id, each = TT)[which(pre.v == 1)] ## vectorized pre-treatment grouping variable for the treated
+    ## vectorized pre-treatment grouping variable for the treated. The levels keep
+    ## a unit without pre-treatment periods in the lists below: they are read by
+    ## position, and a shorter list gave the units after it another unit's effect.
+    id.tr.pre.v <- factor(rep(id, each = TT)[which(pre.v == 1)], levels = seq_len(Ntr))
     time.pre <- split(rep(time, Ntr)[which(pre.v == 1)], id.tr.pre.v) ## a list of pre-treatment periods
     sameT0 <- length(unique(T0)) == 1
     ## Rows 1:T0 hold a treated unit's pre-treatment periods only when they come
@@ -241,7 +244,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## missing observation; such fits take the paths that read each unit's own
     ## periods (time.pre). Before 2.5.2 only missing observations did, so held-out
     ## periods went back into the loadings and outcomes met the wrong periods' factors.
-    pre.block <- (!0 %in% I.tr) && all(vapply(seq_len(Ntr), function(i)
+    ## A unit without any pre-treatment period needs these paths, too: its fixed
+    ## effect and loadings cannot be estimated, so its effects are missing.
+    pre.block <- (!0 %in% I.tr) && T0.min > 0 && all(vapply(seq_len(Ntr), function(i)
         all(which(pre[, i]) == seq_len(T0[i])), logical(1)))
 
     ## ---- count.T.cv construction ---- ##
@@ -863,7 +868,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
                                     },
@@ -1272,10 +1277,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     cv_U_pre <- lapply(U.tr.pre, as.numeric)
                 } else {
                     ## Some missing observations in treated pre-period
-                    cv_F_pre <- lapply(seq_along(U.tr.pre), function(i.tr)
+                    cv_F_pre <- lapply(which(T0 > 0), function(i.tr)
                         F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                     )
-                    cv_U_pre <- lapply(U.tr.pre, as.numeric)
+                    cv_U_pre <- lapply(U.tr.pre[T0 > 0], as.numeric)
                 }
                 gamma_use <- .cv_gamma_loading(
                     U_tr_pre   = cv_U_pre,
@@ -1376,7 +1381,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         lambda.tr <- matrix(NA, r.cv, Ntr)
                     }
                     test <- try(
-                        for (i.tr in 1:Ntr) {
+                        for (i.tr in which(T0 > 0)) {
                             F.hat.pre <- as.matrix(F.hat[time.pre[[i.tr]], ])
                             lambda.tr[, i.tr] <- solve(t(F.hat.pre) %*% F.hat.pre) %*% t(F.hat.pre) %*% as.matrix(U.tr.pre[[i.tr]])
                         },
@@ -1390,7 +1395,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     W_tr <- matrix(NA_real_, nrow = Ntr, ncol = Nco_b)
                     loading.proj.resid <- numeric(Ntr)
                     alpha_vec <- numeric(Ntr)
-                    for (i.tr in seq_len(Ntr)) {
+                    for (i.tr in which(T0 > 0)) {
                         vec    <- as.numeric(U.tr.pre[[i.tr]])
                         F.pre.i <- F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                         sol <- .solve_bounded_loading_int(
@@ -1991,7 +1996,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*%
                                             t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
@@ -2452,7 +2457,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         } else {
             lam <- matrix(NA, ncol_f, Ntr)
             test <- try(
-                for (i.tr in 1:Ntr) {
+                for (i.tr in which(T0 > 0)) {
                     F.pre <- as.matrix(F.hat.aug[time.pre[[i.tr]], , drop = FALSE])
                     lam[, i.tr] <- solve(t(F.pre) %*% F.pre) %*%
                         t(F.pre) %*% as.matrix(U.cur[time.pre[[i.tr]], i.tr])
@@ -2555,10 +2560,11 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
             ## Check convergence of all components
             delta <- max(
-                max(abs(kappa_fit  - old_kappa)),
-                max(abs(typeA_fit  - old_typeA)),
-                if (alpha_in_lambda) 0 else max(abs(alpha_mat - old_alpha)),
-                max(abs(lambda_fit - old_lambda))
+                abs(kappa_fit  - old_kappa),
+                abs(typeA_fit  - old_typeA),
+                if (alpha_in_lambda) 0 else abs(alpha_mat - old_alpha),
+                abs(lambda_fit - old_lambda),
+                na.rm = TRUE
             )
             if (delta < tol_bcd) break
         }
@@ -2765,6 +2771,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (0 %in% I) {
         eff[which(I == 0)] <- NA
     }
+
+    ## the effects of a treated unit without pre-treatment outcomes
+    eff[is.nan(eff)] <- NA
 
     ## From here on D is the treatment itself, so that the averages take the
     ## treated cells only. They differ when treatment switches off: D.ever is

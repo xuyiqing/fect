@@ -1790,12 +1790,18 @@ fect_boot <- function(
     }
   } else {
     ## The jackknife leaves out each unit once. `lone.unit` tells which refits
-    ## lose the period effect of which periods. A two-way model without period
-    ## effects needs none.
+    ## lose the period effect of which periods. A model without anything to
+    ## estimate period by period needs none: neither period effects, nor
+    ## factors, nor (cfe) other fixed effects or coefficients that vary over time.
     lone.unit <- integer(TT)
-    if (vartype == "jackknife" &&
-        (force %in% c(2, 3) || method %in% c("mc", "cfe") ||
-         isTRUE(out$r.cv[1] > 0))) {
+    time.varying <- force %in% c(2, 3) || method == "mc" ||
+      isTRUE(out$r.cv[1] > 0) ||
+      (method == "cfe" && (
+        (!is.null(X.Z) && isTRUE(dim(X.Z)[3] > 0)) ||
+        (!is.null(X.extra.FE) && length(dim(X.extra.FE)) == 3L &&
+         any(apply(X.extra.FE, c(2, 3), function(v) length(unique(v[!is.na(v)])) > 1L)))
+      ))
+    if (vartype == "jackknife" && time.varying) {
       lone.unit <- .fect_lone_unit(
         I, II, D,
         never.treated = method == "gsynth" ||
@@ -1924,10 +1930,12 @@ fect_boot <- function(
         W.boot <- W[, boot.id]
       }
 
+      ## The probit estimator cannot leave a period out: such a refit fails.
       if (
         sum(c(D.boot) == 0) == 0 |
           sum(c(D.boot) == 1) == 0 |
-          sum(c(I.boot) == 1) == 0
+          sum(c(I.boot) == 1) == 0 |
+          (binary == TRUE && length(lost.t) > 0L)
       ) {
         boot0 <- list(
           att.avg = NA,
@@ -2266,9 +2274,13 @@ fect_boot <- function(
           boot$boot.id <- boot.id
           if (length(lost.t) > 0L) {
             ## the stored indicator keeps the lost cells: they have an outcome,
-            ## but no effect in this refit
+            ## but no effect in this refit. Besides the cells of the lost
+            ## periods, these are the cells of a treated unit whose only
+            ## outcomes before treatment were in them (never-treated estimators).
             boot$I <- I[, boot.id]
-            lost <- boot$I == 1 & row(boot$I) %in% lost.t
+            lost <- boot$I == 1 &
+              (row(boot$I) %in% lost.t | (is.na(boot$eff) & !is.na(out$eff[, boot.id])))
+            boot$lost.cells <- lost
             boot <- .fect_mark_lost(
               boot, lost, D = D.boot, W = W.boot, T.on = T.on[, boot.id],
               T.off = T.off.boot, T.on.carry = T.on.carry[, boot.id],
@@ -3088,6 +3100,7 @@ fect_boot <- function(
         ncol = n_replicates
       )
       rownames(event_repl_cf) <- rownames(event_repl_tr) <- event_times_range
+      n_lost_cf <- integer(n_event_times)
       if (n_replicates > 0) {
         for (b in seq_len(n_replicates)) {
           repl_data <- boot.out[[b]]
@@ -3172,7 +3185,10 @@ fect_boot <- function(
             next
           } # If a replicate has 0 units, skip it (relevant if N > 0 originally)
 
-          Y_b[is.na(Yct_b)] <- NA
+          ## a cell whose effect this refit lost (.fect_mark_lost()) keeps its
+          ## outcome; an average prediction that includes it is missing
+          lost_b <- if (is.null(repl_data$lost.cells)) array(FALSE, dim(Y_b)) else repl_data$lost.cells
+          Y_b[is.na(Yct_b) & !lost_b] <- NA
 
           first_treat_period_b <- calculate_first_treatment(D_b, N_b)
           if (!is.null(period.pos)) {
@@ -3219,13 +3235,21 @@ fect_boot <- function(
               idx_use <- idx_all_list[[lvl_chr[e_i]]]
               if (!is.null(idx_use) && length(idx_use) > 0L) {
                 tr_col[e_i] <- mean(Y_vec[idx_use], na.rm = TRUE)
-                cf_col[e_i] <- mean(Yct_vec[idx_use], na.rm = TRUE)
+                if (any(lost_b[idx_use])) {
+                  n_lost_cf[e_i] <- n_lost_cf[e_i] + 1L
+                } else {
+                  cf_col[e_i] <- mean(Yct_vec[idx_use], na.rm = TRUE)
+                }
               }
             } else {
               idx_use <- idx_d1_list[[lvl_chr[e_i]]]
               if (!is.null(idx_use) && length(idx_use) > 0L) {
                 tr_col[e_i] <- mean(Y_vec[idx_use], na.rm = TRUE)
-                cf_col[e_i] <- mean(Yct_vec[idx_use], na.rm = TRUE)
+                if (any(lost_b[idx_use])) {
+                  n_lost_cf[e_i] <- n_lost_cf[e_i] + 1L
+                } else {
+                  cf_col[e_i] <- mean(Yct_vec[idx_use], na.rm = TRUE)
+                }
               }
             }
           }
@@ -3254,6 +3278,7 @@ fect_boot <- function(
       calendar_repl_cf <- matrix(NA_real_, nrow = T_val, ncol = n_replicates)
       calendar_repl_tr <- matrix(NA_real_, nrow = T_val, ncol = n_replicates)
       rownames(calendar_repl_cf) <- rownames(calendar_repl_tr) <- 1:T_val # Use 1:T_val for internal consistency
+      n_lost_cf <- integer(T_val)
       if (n_replicates > 0) {
         for (b in seq_len(n_replicates)) {
           repl_data <- boot.out[[b]]
@@ -3374,7 +3399,10 @@ fect_boot <- function(
             next
           } # If N > 0, but this replicate has 0 units, skip. If N=0, N_b=0 is expected.
 
-          Y_b[is.na(Yct_b)] <- NA
+          ## a cell whose effect this refit lost (.fect_mark_lost()) keeps its
+          ## outcome; an average prediction that includes it is missing
+          lost_b <- if (is.null(repl_data$lost.cells)) array(FALSE, dim(Y_b)) else repl_data$lost.cells
+          Y_b[is.na(Yct_b) & !lost_b] <- NA
 
           # Get the column indices *in the current replicate D_b* that correspond to these target units
           replicate_cols_for_target_units <- which(
@@ -3413,10 +3441,14 @@ fect_boot <- function(
 
             if (length(cols_to_avg) > 0) {
               calendar_repl_tr[t, b] <- mean(Y_b[t, cols_to_avg], na.rm = TRUE)
-              calendar_repl_cf[t, b] <- mean(
-                Yct_b[t, cols_to_avg],
-                na.rm = TRUE
-              )
+              if (any(lost_b[t, cols_to_avg], na.rm = TRUE)) {
+                n_lost_cf[t] <- n_lost_cf[t] + 1L
+              } else {
+                calendar_repl_cf[t, b] <- mean(
+                  Yct_b[t, cols_to_avg],
+                  na.rm = TRUE
+                )
+              }
             }
             # If cols_to_avg is empty, the NA_real_ initialized in calendar_repl_tr/cf remains.
           }
@@ -3495,7 +3527,9 @@ fect_boot <- function(
             "Jackknife replicate matrix dimensions mismatch with number of output periods. Skipping CI."
           )
         } else {
-          jackknife_ci_alpha <- function(theta, replicates, alpha) {
+          ## `n_lost`: refits without a value because they lost an effect. The
+          ## formula then runs over the others, as for est.att.
+          jackknife_ci_alpha <- function(theta, replicates, alpha, n_lost = 0L) {
             n_p <- length(theta) # number of periods
             n_repl <- ncol(replicates) # number of jackknife replicates (should be N)
 
@@ -3509,7 +3543,9 @@ fect_boot <- function(
             sum_dev_sq <- rowSums(dev_sq, na.rm = TRUE)
             valid_counts <- rowSums(!is.na(replicates)) # Count non-NA replicates per period
 
-            jk_variance <- ((n_repl - 1) / n_repl) * sum_dev_sq
+            n_used <- n_repl - n_lost
+            jk_variance <- ((n_repl - 1) / n_repl) * sum_dev_sq *
+              (n_repl * (n_repl - 1) / (n_used * (n_used - 1)))
             # For periods where all replicates were NA (so theta is NA), jk_variance is NA.
             # For periods where theta is a number but all replicates were NA (sum_dev_sq=0), jk_variance is 0.
             # For periods where valid_counts <=1, variance is not well-defined or unstable.
@@ -3535,9 +3571,9 @@ fect_boot <- function(
             ci
           }
           ci_tr95 <- jackknife_ci_alpha(theta_tr, repl_tr, alpha = 0.05)
-          ci_cf95 <- jackknife_ci_alpha(theta_cf, repl_cf, alpha = 0.05)
+          ci_cf95 <- jackknife_ci_alpha(theta_cf, repl_cf, alpha = 0.05, n_lost_cf)
           ci_tr90 <- jackknife_ci_alpha(theta_tr, repl_tr, alpha = 0.10)
-          ci_cf90 <- jackknife_ci_alpha(theta_cf, repl_cf, alpha = 0.10)
+          ci_cf90 <- jackknife_ci_alpha(theta_cf, repl_cf, alpha = 0.10, n_lost_cf)
         }
       } else {
         if (num_periods_out > 0) {

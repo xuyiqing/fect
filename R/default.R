@@ -4933,6 +4933,21 @@ fect.default <- function(
         )
     }
     output$lone.period <- NULL
+    ## The never-treated estimators fit a treated unit's own effect and loadings
+    ## on its outcomes before the first treatment.
+    if (identical(time.component.from, "nevertreated") || method == "gsynth") {
+        no.pre <- colSums(D == 1 & I == 1) > 0 &
+            colSums(!is.na(output$eff) & D == 1) == 0
+        if (any(no.pre)) {
+            message(
+                sum(no.pre), if (sum(no.pre) > 1L) " treated units have" else " treated unit has",
+                " no outcome before the first treatment that the model can use. ",
+                "With never-treated units as the comparison group, the effects ",
+                "of such a unit cannot be estimated. The averages leave ",
+                if (sum(no.pre) > 1L) "them" else "it", " out."
+            )
+        }
+    }
     output$para.sim.check <- NULL
 
     ## Surface the user's group.fe input on the fit object so print/summary
