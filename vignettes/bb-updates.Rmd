@@ -22,6 +22,8 @@ Estimates do not change. The intervals of the covariate plot do, for fits with s
   - Near the ends of the covariate, few units support the curve and the new band is still too narrow. `?plot.fect` gives the coverage we found in simulations.
   - The curve and the points do not change.
 - **Fixed: `id =` chose the wrong cells.** The plot now shows the treated cells of the units in `id`, and only those.
+- **Fixed: fits that use never-treated units as the comparison group** (such as `method = "gsynth"`) stopped with "subscript out of bounds". They now store the values of their covariates, as other fits do. The calendar plot with `covariate.value` works for them too. Refit to plot a fit saved with an earlier version.
+- **Fixed: the wrong covariate after `fect()` had dropped one.** When a covariate could not be estimated and was dropped, this plot and the calendar plot with `covariate.value` could use the values of another covariate, without a message, or stop. They now use the covariate you name, and stop if it is the dropped one.
 - **`return.data = TRUE`** also returns the smooth curve with its band, and the standard error, the number of draws and the type of interval.
 - **For the moderator of a `moderator =` fit, the plot stops** and names `fect_moderate()`, which reports effects by that moderator.
 

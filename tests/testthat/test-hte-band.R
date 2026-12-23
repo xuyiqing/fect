@@ -45,19 +45,6 @@ band.kind <- "normal"
                         seed = 4, ...))
 }
 
-## The plot reads the covariate values from the period-by-unit-by-covariate
-## array that a fit stores as its second `X`. Fits that take the period
-## effects from never-treated units (all parametric and conformal ones) do not
-## store it; put it there, so that the plot of such a fit can be tested.
-.hb_with_x <- function(fit, d) {
-  if (sum(names(fit) == "X") > 1L) return(fit)
-  X <- vapply(fit$X, function(v) .hb_mat(fit, v, d), fit$eff)
-  cls <- class(fit)
-  fit <- c(unclass(fit), list(X = X))
-  class(fit) <- cls
-  fit
-}
-
 ## A column of the data as a period-by-unit matrix in the order of the fit.
 .hb_mat <- function(fit, v, d = if (is.null(attr(fit, "d"))) .hb_d else attr(fit, "d")) {
   m <- matrix(NA_real_, length(fit$rawtime), length(fit$id))
@@ -71,9 +58,8 @@ band.kind <- "normal"
 .hb_case <- .hb_fit(.hb_d, nboots = 20, group = "G2")
 .hb_clus <- .hb_fit(.hb_d, nboots = 20, cl = "cl")
 .hb_jack <- .hb_fit(.hb_d, vartype = "jackknife", group = "G2")
-.hb_para <- .hb_with_x(.hb_fit(.hb_full, vartype = "parametric", nboots = 20,
-                               time.component.from = "nevertreated",
-                               group = "G2"), .hb_full)
+.hb_para <- .hb_fit(.hb_full, vartype = "parametric", nboots = 20,
+                    time.component.from = "nevertreated", group = "G2")
 attr(.hb_para, "d") <- .hb_full
 .hb_fits <- list(case = .hb_case, cluster = .hb_clus, jackknife = .hb_jack,
                  parametric = .hb_para)
@@ -515,7 +501,6 @@ test_that("a conformal fit keeps the interval of independent cells, quietly", {
                              index = c("id", "time"), method = "gsynth",
                              force = "two-way", r = 0, CV = FALSE, se = TRUE,
                              vartype = "conformal", parallel = FALSE))
-  f <- .hb_with_x(f, .hb_full)
   for (cv in c("X1", "X2")) {
     z <- .hb_cells(f, .hb_mat(f, cv, .hb_full))
     want <- .hb_cell(z$x, z$y)
