@@ -436,7 +436,7 @@ With `by = "cohort"`, `estimand()` returns one row per cohort, the units first t
 plot(out.fect, type = "hte", covariate = "X1")
 ```
 
-In `sim_base`, the true effect does not depend on `X1`, and the curve is nearly flat. For a covariate with only a few values, the plot shows one estimate per value. `group` in `fect()` gives the same estimates as numbers, as in the cohort example.
+In `sim_base`, the true effect does not depend on `X1`. The curve is nearly flat over most of the range. It bends at the two ends, where there are few treated cells and the band is wide. For a covariate with only a few values, the plot shows one estimate per value. `group` in `fect()` gives the same estimates as numbers, as in the cohort example.
 
 The band shows a 95% interval at each covariate value. Here it comes from the bootstrap, as in the calendar plot. In each draw that `keep.sims = TRUE` stored, the curve is fitted again through that draw's treated cells. For a fit without stored draws, the plot prints a message and shows a band from the loess fit alone. That band treats observations as independent, so it can be too narrow; read it as descriptive. `hte.band = "cell"` asks for it. Near the two ends of the covariate, few units support the curve, and the bootstrap band is too narrow as well (see `?plot.fect`).
 
