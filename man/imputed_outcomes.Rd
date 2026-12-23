@@ -59,7 +59,7 @@ imputed_outcomes(
       (\code{direction = "off"}).}
     \item{\code{treated}}{Logical; always \code{TRUE} in returned rows.}
     \item{\code{Y_obs}}{Observed outcome at this cell; \code{NA} if the
-      data have none.}
+      fit did not use the row, because its outcome or a covariate is missing.}
     \item{\code{Y0_hat}}{Imputed counterfactual outcome
       (\code{Y_obs - eff}).}
     \item{\code{eff}}{Cell-level score: contribution to the ATT estimator.

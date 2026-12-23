@@ -4,7 +4,7 @@
 
 [Development version, not yet on CRAN.]{.text-muted}
 
-Estimates do not change. The intervals of the covariate plot do, for fits with stored bootstrap draws.
+The estimates of `fect()` do not change. The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ### New
 
@@ -21,9 +21,9 @@ Estimates do not change. The intervals of the covariate plot do, for fits with s
 - **`estimand()` reads jackknife fits in which some leave-one-out refits failed.** It stopped before. The standard errors use the refits that worked, as the fit's own do.
 - **`fect_iden()` after `fect()` had dropped a covariate** could test another covariate than the one named, or stop. It now looks covariates up by name, leaves dropped ones out of the default list, and stops if you name one.
 - **`fect_iden()` reported wrong p-values** with recent versions of fixest: the quadratic terms were missing from the degrees of freedom (`df`), so the p-value was too small, or `NA` with one covariate or with `interaction = FALSE`. The test statistic does not change.
-- **Treated rows without an outcome:** `estimand(fit, "log.att")` stopped because it read the missing outcome as 0. It now leaves the row out, as the other estimands do. `imputed_outcomes()` gives `Y_obs = NA` for such a row, not 0. In every table of `estimand()`, `n_cells` now counts the cells with an outcome. The overall, calendar-time, cohort and APTT tables, and the tables of the placebo and carryover tests, also counted rows without one. The estimates do not change.
-- **`fect_carryover()` gives the right reason when it cannot report a difference.** It always said that no untreated periods follow a treatment spell. The cause can also be that only one group has such periods, or that their untreated outcomes cannot be estimated.
-- **`fect_carryover()` counts periods from the end of the spell.** When the first period after a spell had no outcome, the next one was held out and reported as the first. Estimates change in panels with missing outcomes right after a spell.
+- **Treated rows without an outcome:** `estimand(fit, "log.att")` stopped because it read the missing outcome as 0. It now leaves the row out, as the other estimands do. `estimand(fit, "aptt")` no longer stops as "unreliable" because some draws contain only such rows at an event time. `imputed_outcomes()` gives `Y_obs = NA` for such a row, not 0. In every table of `estimand()`, `n_cells` now counts the cells with an outcome. The overall, calendar-time, cohort and APTT tables, and the tables of the placebo and carryover tests, also counted rows without one. The estimates do not change.
+- **`fect_carryover()` gives the right reason when it cannot report a difference.** It always said that no untreated periods follow a treatment spell. The cause can also be that only one group has such periods, that the groups have them at different distances from the spell, or that their untreated outcomes cannot be estimated.
+- **`fect_carryover()` counts periods from the end of the spell.** When the first period after a spell had no outcome, the next one was held out and reported as the first. Estimates can change in panels where outcomes are missing during a spell or right after it.
 
 ### The covariate plot, `plot(type = "hte")`
 

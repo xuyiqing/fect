@@ -1553,18 +1553,30 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
-        none <- !vapply(lv, function(k) any(co & mo$cells$g == k), logical(1))
+        ## which group has held-out cells in which period after the spell
+        has <- vapply(lv, function(k) {
+            seq_len(L) %in% mo$cells$after[co & mo$cells$g == k]
+        }, logical(L))
+        has <- matrix(has, nrow = L)
+        none <- colSums(has) == 0
+        within <- paste("within L =", L, if (L == 1L) "period" else "periods")
         if (any(none)) {
-            stop("No untreated periods with an outcome follow a treatment spell",
+            stop("No untreated periods with an outcome follow a treatment spell ", within,
                  if (any(co)) paste0(" for ", mo$name, " = ",
                                      paste(mo$levels[lv[none]], collapse = " or ")),
                  ", so there is no difference to report.", call. = FALSE)
         }
+        both <- which(rowSums(has) == 2)
+        if (length(both) == 0) {
+            stop("The two values of ", mo$name, " have untreated periods with an outcome ",
+                 within, " after a treatment spell, but not in the same period, so there ",
+                 "is no difference to report.", call. = FALSE)
+        }
+        lost <- vapply(lv, function(k) anyNA(pt[paste0("carrylev", k, "_", both)]), logical(1))
         stop("The carryover difference cannot be estimated. Untreated periods do follow a ",
              "treatment spell for both values of ", mo$name, ", but once they are held out, ",
              "too few untreated cells are left to estimate the period or unit effects for ",
-             mo$name, " = ",
-             paste(mo$levels[lv[is.na(pt[paste0("carrylev", lv, "_1")])]], collapse = " and "),
+             mo$name, " = ", paste(mo$levels[lv[lost]], collapse = " and "),
              ".", call. = FALSE)
     }
     est <- do.call(rbind, lapply(seq_len(L), function(s) {

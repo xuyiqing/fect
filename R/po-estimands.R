@@ -360,7 +360,7 @@
 #'     \item{\code{treated}}{logical; always \code{TRUE} in the returned
 #'       rows (untreated cells are filtered out).}
 #'     \item{\code{Y_obs}}{observed outcome at this cell; \code{NA} if the
-#'       data have none.}
+#'       fit did not use the row, because its outcome or a covariate is missing.}
 #'     \item{\code{Y0_hat}}{imputed counterfactual outcome
 #'       (\code{Y_obs - eff}).}
 #'     \item{\code{eff}}{cell-level score: contribution to the ATT
@@ -687,7 +687,7 @@ imputed_outcomes <- function(fit,
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
 #'   \code{vartype}. Always tidy regardless of \code{type} or \code{by}.
-#'   \code{n_cells} counts the cells with an outcome.
+#'   \code{n_cells} counts the cells with an outcome that the fit used.
 #'   With \code{by = "calendar.time"} or \code{"cohort"} three columns
 #'   follow: \code{n_est} (cells with an estimate), \code{weight} (their
 #'   total weight; equal to \code{n_est} for a fit without weights) and
@@ -1760,6 +1760,10 @@ estimand <- function(fit,
         et <- ets[k]
         cell_mask <- treated_mask & Tev == et
         n_cells[k] <- sum(cell_mask & has_y)
+        if (n_cells[k] == 0L) {
+            estimate[k] <- NA_real_
+            next
+        }
 
         ## Point estimate (weighted means for a weighted fit).
         eff_t <- fit$eff[cell_mask]
@@ -1814,7 +1818,7 @@ estimand <- function(fit,
                 den_b <- rep(NA_real_, nboots)
                 has_b <- logical(nboots)
                 for (b in seq_len(nboots)) {
-                    rc <- .po_replicate_cells(fit, cell_mask, b)
+                    rc <- .po_replicate_cells(fit, cell_mask & has_y, b)
                     if (length(rc$eff) == 0L) next  # no unit of this group drawn
                     has_b[b] <- TRUE
                     w_b <- if (is.null(Wm)) NULL else Wm[rc$orig]
@@ -1827,7 +1831,7 @@ estimand <- function(fit,
                 ## For APTT specifically: when E(Y0_b) crosses zero in any
                 ## replicate, the denominator blows up (or flips sign),
                 ## producing wildly unstable per-replicate APTT values.
-                ## A replicate that drew no unit of this group has no
+                ## A replicate that drew no unit of this group with an outcome has no
                 ## denominator at all; it is a missing draw (NA), not a bad one.
                 n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
                 if (n_bad_reps > 0L) {
@@ -2184,6 +2188,13 @@ estimand <- function(fit,
     sum(v[ok] * w[ok]) / sum(w[ok])
 }
 
+## TRUE at the cells of the panel (as fit$Y.dat) that the fit used: rows with
+## an outcome and all covariates. fit$Y.dat holds 0 at the others, and fit$eff
+## is NA there.
+.po_has_outcome <- function(fit) {
+    !is.na(fit$I.dat) & fit$I.dat == 1
+}
+
 ## Internal: the draws of bootstrap / parametric replicate b at the cells of
 ## `cell_mask`.
 ##
@@ -2464,12 +2475,6 @@ estimand <- function(fit,
 ##                     fit$carryoverTest == TRUE and hasRevs.
 ##
 ## v2.4.3+ (closes issue #131, ajunquera).
-## TRUE at the cells of the panel (as fit$Y.dat) whose outcome is in the data.
-## fit$Y.dat holds 0 at the others, and fit$eff is NA there.
-.po_has_outcome <- function(fit) {
-    !is.na(fit$I.dat) & fit$I.dat == 1
-}
-
 .test_cell_mask <- function(fit, test, direction) {
 
     Tev <- if (direction == "on") fit$T.on else fit$T.off

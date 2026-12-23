@@ -4001,6 +4001,17 @@ plot.fect <- function(
       }
     }
 
+    # a fit whose treated cells lie in two periods stores an empty smooth line
+    # (loess cannot fit it): the line connects the two effects, without a band
+    if (use_loess && !isTRUE(relative.time) && is.null(covariate.value) &&
+          sum(!is.na(x$eff.calendar[, 1])) == 2) {
+      for (nm in c("eff.calendar.fit", "est.eff.calendar.fit")) {
+        if (is.matrix(x[[nm]]) && all(is.na(x[[nm]][, 1]))) {
+          x[[nm]][, 1] <- x$eff.calendar[, 1]
+        }
+      }
+    }
+
     CI <- NULL
     if (is.null(x$est.eff.calendar) == TRUE) {
       CI <- FALSE

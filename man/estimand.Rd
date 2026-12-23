@@ -145,7 +145,7 @@ estimand(
 \value{
   A data frame with columns \code{<by_key>}, \code{estimate}, \code{se},
   \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and \code{vartype}.
-  \code{n_cells} counts the cells with an outcome.
+  \code{n_cells} counts the cells with an outcome that the fit used.
   Always tidy regardless of \code{type} or \code{by}.
   With \code{by = "calendar.time"} or \code{"cohort"} three columns
   follow: \code{n_est} (cells with an estimate), \code{weight} (their
