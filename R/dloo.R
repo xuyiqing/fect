@@ -203,9 +203,12 @@
 ## normalization constant, 1 if none) to return them to the units of fit$eff.
 ## The per-cell coefficients beta_(g,t) are then computed here (see header).
 ## ---------------------------------------------------------------------------
+## `period.pos`: the rows' positions among all periods in the data, when the
+## fit dropped some of them (NULL otherwise); fit$T.on is then used as well.
 .dloo_prepare <- function(fit, controls = "not-yet-treated",
                           Y = NULL, X = NULL, scale = 1,
-                          W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
+                          W = NULL, W.in.fit = FALSE, W.in.agg = FALSE,
+                          period.pos = NULL) {
 
     eff     <- fit$eff
     D       <- fit$D.dat
@@ -227,16 +230,19 @@
     ##     seq_len(TT). The two must never disagree.
     ## The original calendar labels are kept for cell_cohort_label only.
     rawtime_orig <- fit$rawtime
-    rawtime      <- seq_len(TT)
+    rawtime      <- if (is.null(period.pos)) seq_len(TT) else period.pos
 
     ## Control (= not-treated, observed) cell mask.
     ctrl_mask <- (!is.na(I) & I == 1) & (!is.na(D) & D == 0)
 
-    ## First-treated row per unit; Inf for never-treated.
+    ## First-treated row per unit; Inf for never-treated. With dropped periods:
+    ## the position of the start of treatment, which may be a dropped period.
     first_treat <- vapply(seq_len(N), function(i) {
         d <- D[, i]
         w <- which(!is.na(d) & d == 1)
-        if (length(w) == 0) Inf else rawtime[min(w)]
+        if (length(w) == 0) return(Inf)
+        w <- min(w)
+        if (is.null(period.pos)) rawtime[w] else rawtime[w] - fit$T.on[w, i] + 1
     }, numeric(1))
 
     cohorts    <- sort(unique(first_treat))            # incl. Inf if present
@@ -256,14 +262,14 @@
     gcol_v <- integer(0); et_v <- numeric(0)
     for (gi in treated_pos) {
         g    <- cohorts[gi]
-        gcol <- match(g, rawtime)
+        gcol <- which(rawtime >= g)[1]
         pre  <- which(rawtime < g)
         if (length(pre) < 2) next
         for (tcol in pre) {
             cohort_v <- c(cohort_v, gi)
             tcol_v   <- c(tcol_v, tcol)
             gcol_v   <- c(gcol_v, gcol)
-            et_v     <- c(et_v, tcol - gcol + 1)        # fect event time (T.on)
+            et_v     <- c(et_v, rawtime[tcol] - g + 1)  # fect event time (T.on)
         }
     }
 
@@ -323,7 +329,7 @@
          cell_cohort = cohort_v, cell_tcol = tcol_v,
          cell_event = et_v,
          cell_cohort_label = ifelse(is.finite(cohorts[cohort_v]),
-                                    rawtime_orig[cohorts[cohort_v]], NA),
+                                    rawtime_orig[gcol_v], NA),
          unit_group = unit_group, group_labels = group_labels,
          Ycov = Ycov, Xcov = Xcov, cell_beta = cell_beta)
 }
@@ -672,11 +678,13 @@
 .dloo_boot_draw <- function(eff, D, I, rawtime, group.map, G,
                             controls, correct, pre.term,
                             Y = NULL, X = NULL, scale = 1,
-                            W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
+                            W = NULL, W.in.fit = FALSE, W.in.agg = FALSE,
+                            period.pos = NULL, T.on = NULL) {
     pseudo <- list(eff = eff, D.dat = D, I.dat = I, rawtime = rawtime,
-                   group = group.map, G = G)
+                   group = group.map, G = G, T.on = T.on)
     prep <- .dloo_prepare(pseudo, controls, Y = Y, X = X, scale = scale,
-                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg,
+                          period.pos = period.pos)
     ev   <- .dloo_eval(prep, correct)
     pos  <- match(pre.term, ev$event.time)
     list(att       = ev$att[pos],
@@ -723,10 +731,12 @@
                        scale          = 1,
                        W              = NULL,
                        W.in.fit       = FALSE,
-                       W.in.agg       = FALSE) {
+                       W.in.agg       = FALSE,
+                       period.pos     = NULL) {
 
     prep <- .dloo_prepare(fit, controls, Y = Y, X = X, scale = scale,
-                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg,
+                          period.pos = period.pos)
 
     ## Point estimate, aligned to the object's pre.term.
     pt <- .dloo_eval(prep, dloo.adjust)

@@ -471,9 +471,16 @@ imputed_outcomes <- function(fit,
     ## ("off") for each unit. NA for units that are never treated /
     ## never exit.
     cohort_per_unit <- if (direction == "on") {
-        apply(D == 1 & !is.na(D), 2, function(d) {
-            pos <- which(d)
-            if (length(pos) == 0) NA_real_ else fit$rawtime[min(pos)]
+        cohorts <- .po_cohorts(fit)
+        sapply(cohorts$start, function(s) {
+            if (is.na(s)) NA_real_ else cohorts$labels[s]
+        })
+    } else if (!is.null(fit$periods.all)) {
+        ## the exit may be in a period the fit dropped
+        pos <- match(fit$rawtime, fit$periods.all)
+        apply(Tev, 2, function(s) {
+            k <- which(s >= 1)
+            if (length(k) == 0) NA_real_ else fit$periods.all[pos[k[1]] - s[k[1]] + 1]
         })
     } else {
         apply(Tev == 1 & !is.na(Tev), 2, function(d) {
@@ -642,8 +649,8 @@ imputed_outcomes <- function(fit,
 #'   \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
 #'   when it is given. For \code{"att"} it keeps the treated cells in the
 #'   window; for \code{"att.cumu"} it sets the range of event times whose
-#'   per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
-#'   take it.
+#'   per-period ATTs are summed, and the sum is \code{NA} when one of them
+#'   has no estimate. \code{"aptt"} and \code{"log.att"} do not take it.
 #' @param direction Either \code{"on"} (default) or \code{"off"}; see
 #'   \code{\link{imputed_outcomes}}. For \code{type = "att"} with
 #'   \code{test = "none"}, \code{"off"} needs \code{by = "overall"}:
@@ -1247,6 +1254,22 @@ estimand <- function(fit,
 }
 
 
+## Each unit's first treated period, as a position in `labels` (NA for units
+## that are never treated). In a fit that dropped periods, treatment may start
+## in one of them: the event time of the first treated cell says how long ago.
+.po_cohorts <- function(fit) {
+    D <- fit$D.dat
+    first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
+    if (is.null(fit$periods.all)) {
+        return(list(start = first, labels = fit$rawtime))
+    }
+    s <- fit$T.on[cbind(first, seq_along(first))]
+    list(start  = match(fit$rawtime, fit$periods.all)[first] -
+             ifelse(is.na(s), 1, s) + 1,
+         labels = fit$periods.all)
+}
+
+
 ## ATT by calendar period or by cohort (a unit's first treated period).
 ## The rows split the cells that .estimand_att_overall() averages: same
 ## mask, missing-value rule, weights, replicate mapping and interval code.
@@ -1269,13 +1292,15 @@ estimand <- function(fit,
     }
 
     D <- fit$D.dat
+    labels <- fit$rawtime
     key <- if (by == "calendar.time") {
         row(D)
     } else {
         ## before any filter: a filter on event time or period must not
         ## move a unit to another cohort
-        first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
-        matrix(first[col(D)], nrow(D), ncol(D))
+        cohorts <- .po_cohorts(fit)
+        labels  <- cohorts$labels
+        matrix(cohorts$start[col(D)], nrow(D), ncol(D))
     }
     rows <- sort(unique(key[cell_mask]))
     K    <- length(rows)
@@ -1358,7 +1383,7 @@ estimand <- function(fit,
     }
 
     out <- data.frame(
-        axis     = fit$rawtime[rows],
+        axis     = labels[rows],
         estimate = estimate,
         se       = se,
         ci.lo    = ci_lo,
@@ -1684,7 +1709,7 @@ estimand <- function(fit,
                 stop("No post-treatment event times in fit$time.",
                      call. = FALSE)
             }
-            window <- c(min(available_post), max(available_post))
+            window <- c(1, max(available_post))
         }
         return(.compute_att_cumu_overall(fit, window, conf.level,
                                          ci.method, vartype))

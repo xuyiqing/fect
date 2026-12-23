@@ -90,8 +90,8 @@ estimand(
     \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
     when it is given. For \code{"att"} it keeps the treated cells in the
     window; for \code{"att.cumu"} it sets the range of event times whose
-    per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
-    take it.}
+    per-period ATTs are summed, and the sum is \code{NA} when one of them
+    has no estimate. \code{"aptt"} and \code{"log.att"} do not take it.}
 
   \item{direction}{Either \code{"on"} (default) or \code{"off"}; see
     \code{\link{imputed_outcomes}}. For \code{type = "att"} with

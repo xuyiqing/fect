@@ -2197,6 +2197,9 @@ fect.default <- function(
         }
     }
 
+    ## every period in the data, before any row is dropped: event times count
+    ## over these, also over the periods the fit drops
+    time.all <- sort(unique(data[, index[2]]))
     if (na.rm == TRUE) {
         data <- na.omit(data)
     } else {
@@ -2323,6 +2326,7 @@ fect.default <- function(
     p <- length(Xname)
     id.series <- unique(sort(data[, id])) ## unit id
     time.uni <- unique(sort(data[, time])) ## period
+    D.gone <- NULL
 
     if (!is.null(knots)) {
         for (i in 1:length(knots)) {
@@ -2363,6 +2367,8 @@ fect.default <- function(
 
         if (length(setdiff(data.full[, time], data[, time])) > 0) {
             rm.na.time <- setdiff(data.full[, time], data[, time])
+            ## the treatment in the periods in which no unit has an outcome
+            D.gone <- data.full[which(data.full[, time] %in% rm.na.time), ]
             data.full <- data.full[which(!data.full[, time] %in% rm.na.time), ]
         } else {
             rm.na.time <- NULL
@@ -2506,34 +2512,22 @@ fect.default <- function(
     if (!is.null(carryover.rm)) {
         ## carryover.rm is validated above: one whole number > 0. The window is
         ## the k periods that follow each treated period, counted by position in
-        ## the sorted periods of the data (a balanced panel still holds raw time
-        ## values here, an unbalanced one holds positions already), so a panel
-        ## observed every 5 years marks the next k observed periods
-        data <- data[order(data[, id], data[, time]), ]
-        time.pos <- match(data[, time], sort(unique(data[, time])))
-        tempID <- unique(data[, id])
-        for (i in tempID) {
-            subpos <- which(data[, id] == i)
-            subtime <- time.pos[subpos]
-            subd <- data[subpos, Dname]
-            if (sum(subd) >= 1) {
-                tr.time <- subtime[which(subd == 1)]
-                cr.time <- c() # carryover period
-                for (k in 1:carryover.rm) {
-                    cr.time <- c(cr.time, tr.time + k)
-                }
-                # note: if a period has both treatment effect and carryover effect,
-                # regard carryover effect as 0
-                cr.time <- unique(cr.time)
-                cr.time <- setdiff(cr.time, tr.time)
-
-                cr.pos <- subpos[which(subtime %in% cr.time)]
-
-                if (length(cr.pos) > 0) {
-                    data[cr.pos, Dname] <- 2
-                }
-            }
+        ## the periods of the data, so a panel observed every 5 years marks the
+        ## next k observed periods. `data` holds TT rows per unit, in the order
+        ## of the units and periods, with the rows of absent cells NaN. (Before
+        ## 2.5.4 it was sorted again here. The NaN rows then went last, so in a
+        ## panel with a missing outcome or an absent row the treatment and the
+        ## outcomes moved to other units.)
+        D.mark <- matrix(NaN, length(time.all), N)
+        D.mark[match(time.uni, time.all), ] <- data[, Dname]
+        if (!is.null(D.gone)) {
+            gone.cell <- cbind(match(D.gone[, time], time.all),
+                               match(D.gone[, id], id.series))
+            D.mark[gone.cell] <- D.gone[, Dname]
         }
+        D.mark <- .mark_carryover(D.mark, carryover.rm)
+        data[, Dname] <- c(D.mark[match(time.uni, time.all), ])
+        if (!is.null(D.gone)) D.gone[, Dname] <- D.mark[gone.cell]
         if (!(2 %in% data[, Dname])) {
             message("carryover.rm = ", carryover.rm, " marked no cell: no treated ",
                     "unit leaves treatment within the panel.")
@@ -2891,6 +2885,11 @@ fect.default <- function(
 
     ## 2. check if some periods when all units are missing or treated
     I.use <- apply(II, 1, sum)
+    ## the panel over every period in the data, for the event times; `kept`
+    ## holds the positions in it of the periods the fit keeps
+    full <- .full_period_panel(D, I.D, I, time.uni, time.all, I.use != 0,
+                               D.gone, id.series[rem.id], c(id, time, Dname))
+    kept <- full$kept
     time.dropped <- NULL
     if (0 %in% I.use) {
         time.dropped <- .time_label(time.uni[which(I.use == 0)])
@@ -2962,40 +2961,48 @@ fect.default <- function(
     }
 
     ## message("\nOK2\n")
-    ## 3. relative period
-    T.on <- matrix(NA, TT, (N - length(rm.id)))
+    ## 3. relative period, counted over every period in the data. (Before
+    ## 2.5.4 the count skipped the periods dropped above, so the event times
+    ## after such a period were too small.)
+    T.on <- matrix(NA, nrow(full$D), (N - length(rm.id)))
     D1 <- D2 <- NULL
     T.on.carry <- NULL
     if (hasCarryover == 0) {
         for (i in 1:(N - length(rm.id))) {
-            T.on[, i] <- get_term(D[, i], I.D[, i], type = "on")
+            T.on[, i] <- get_term(full$D[, i], full$I.D[, i], type = "on")
         }
     } else {
         # separate T.on and T.on.carry
-        D1 <- D2 <- D
+        D1 <- D2 <- full$D
         D1[which(D1 == 2)] <- 0
         D2[which(D2 == 1)] <- 0
         D2[which(D2 == 2)] <- 1
 
-        T.on.carry <- matrix(NA, TT, (N - length(rm.id)))
+        T.on.carry <- matrix(NA, nrow(full$D), (N - length(rm.id)))
 
         for (i in 1:(N - length(rm.id))) {
-            T.on[, i] <- get_term(D1[, i], I.D[, i], type = "on")
-            T.on.carry[, i] <- get_term(D2[, i], I.D[, i], type = "on")
+            T.on[, i] <- get_term(D1[, i], full$I.D[, i], type = "on")
+            T.on.carry[, i] <- get_term(D2[, i], full$I.D[, i], type = "on")
         }
-        T.on[which(D == 2)] <- NA ## remove carryover effect
+        T.on[which(full$D == 2)] <- NA ## remove carryover effect
         T.on.carry[which(T.on.carry <= 0)] <- NA ## only keep carryover effect
+        T.on.carry <- T.on.carry[kept, , drop = FALSE]
     }
     rm(D1, D2)
+    ## a unit whose treated periods were all dropped is a control in the fit
+    if (nrow(full$D) > TT) {
+        T.on[, colSums(D == 1, na.rm = TRUE) == 0] <- NA
+    }
     # calendar.time <- as.matrix(replicate((N - length(rm.id)), c(time.uni)))
 
     ## 3.1 balance samples
     ## for balance group, add group indicator
+    ## (on the full panel; a dropped period counts as a missing outcome)
     T.on.balance <- matrix(NA, TT, (N - length(rm.id)))
     if (!is.null(balance.period)) {
         if (fill.missing == FALSE) {
             T.on.miss <- T.on
-            T.on.miss[which(I == 0)] <- NA
+            T.on.miss[which(full$I == 0)] <- NA
             T.on.balance <- apply(T.on.miss, 2, function(x) {
                 v_replace(balance.periods, x)
             })
@@ -3005,10 +3012,12 @@ fect.default <- function(
                 v_replace(balance.periods, x)
             })
         }
+        T.on.balance <- as.matrix(T.on.balance)[kept, , drop = FALSE]
         if (sum(!is.na(T.on.balance)) == 0) {
             stop("No Balanced Sample Found.\n")
         }
     }
+    T.on <- T.on[kept, , drop = FALSE]
 
     ## 4. check reversals
     D1 <- D
@@ -3080,18 +3089,41 @@ fect.default <- function(
     ## 5. switch-off periods
     T.off <- NULL
     if (hasRevs == 1) {
-        T.off <- matrix(NA, TT, (N - length(rm.id)))
-        for (i in 1:(N - length(rm.id))) {
-            T.off[, i] <- get_term(D1[, i], I.D[, i], type = "off")
+        D1.all <- full$D
+        I1.all <- full$I.D
+        if (is.null(carryover.rm)) {
+            D1.all[which(D1.all == 2)] <- 1
+        } else {
+            ## the window counts as treated; an absent row after it does not
+            D1.all[which(D1.all == 2)] <- 0
+            D1.all[which(I1.all == 0)] <- NaN
+            D1.all <- .carryover_path(D1.all, carryover.rm)
+            I1.all <- matrix(as.numeric(!is.na(D1.all)), nrow(D1.all))
         }
+        T.off <- matrix(NA, nrow(full$D), (N - length(rm.id)))
+        for (i in 1:(N - length(rm.id))) {
+            T.off[, i] <- get_term(D1.all[, i], I1.all[, i], type = "off")
+        }
+        T.off <- T.off[kept, , drop = FALSE]
+        if (nrow(full$D) > TT) {
+            T.off[, colSums(D == 1, na.rm = TRUE) == 0] <- NA
+        }
+        rm(D1.all, I1.all)
     }
     rm(D1)
+    ## NULL when the fit keeps every period: rows are then positions
+    period.pos <- if (nrow(full$D) > TT) kept else NULL
 
     ## 6. regard placebo period as under treatment
     if (placeboTest == TRUE) {
         II.origin <- II
         if (length(placebo.period) == 1) {
             placebo.pos <- which(T.on == placebo.period)
+            if (se && !any(I[placebo.pos] == 1)) {
+                stop("placeboTest: no outcome is observed at event time ",
+                     placebo.period, ". Choose another \"placebo.period\".",
+                     call. = FALSE)
+            }
             II[placebo.pos] <- 0
         } else {
             placebo.pos <- which(
@@ -3171,6 +3203,11 @@ fect.default <- function(
         II.origin <- II
         if (length(carryover.period) == 1) {
             carryover.pos <- which(T.off == carryover.period)
+            if (se && !any(I[carryover.pos] == 1)) {
+                stop("carryoverTest: no outcome is observed in period ",
+                     carryover.period, " after treatment ends. Choose another ",
+                     "\"carryover.period\".", call. = FALSE)
+            }
             II[carryover.pos] <- 0
         } else {
             carryover.pos <- which(
@@ -3838,6 +3875,7 @@ fect.default <- function(
             conformal.time = if (!is.null(time.labels)) time.labels[time.uni] else time.uni,
             conformal.block = conformal.block,
             conformal.relabel = conformal.relabel,
+            period.pos = period.pos,
             conformal.full = identical(method_arg, "fe"),
             time.component.from = time.component.from,
             loading.bound      = loading.bound,
@@ -4609,6 +4647,17 @@ fect.default <- function(
     ## (method = "fe"); with latent factors / matrix completion the fixed effects
     ## do not cleanly cancel in the DiD, so we hard-stop (backstop to the
     ## argument-level check; also catches any r.cv > 0 path).
+    ## the periods of the data, when the fit dropped some of them
+    if (!is.null(period.pos)) {
+        output$periods.all <- .time_label(time.all)
+        ## by calendar time, the averages of the counterfactual plot are
+        ## numbered by row, which is no longer the period
+        if (identical(attr(output$Y.avg, "period_type"), "calendar_time") &&
+            is.numeric(tname) && nrow(output$Y.avg) == length(tname)) {
+            output$Y.avg$period <- tname
+        }
+    }
+
     if (isTRUE(dloo)) {
         dloo.ife.ok <- identical(output$method, "ife") &&
             !is.null(output$r.cv) && isTRUE(output$r.cv == 0)
@@ -4638,7 +4687,8 @@ fect.default <- function(
             scale          = if (is.null(norm.para)) 1 else norm.para[1],
             W              = W,
             W.in.fit       = use.W.in.fit,
-            W.in.agg       = use.W.in.agg
+            W.in.agg       = use.W.in.agg,
+            period.pos     = period.pos
         )
         ## drop the raw per-replicate draws now that SEs are assembled
         output$dloo.pre.att.boot <- NULL

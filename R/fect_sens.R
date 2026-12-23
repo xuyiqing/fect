@@ -85,7 +85,29 @@ fect_sens <- function(
 
   # Numeric indices corresponding to those event-time strings
   idx <- match(all.periods.char, rownames(fect.out$est.att))
-  idx <- idx[!is.na(idx)] # remove anything not found
+  ## The restrictions compare neighboring periods, so none may be missing
+  ## (for example a period that fect() dropped).
+  if (anyNA(idx)) {
+    gap <- as.numeric(all.periods.char[is.na(idx)])
+    hint <- if (any(gap <= 0)) {
+      ## the placebo periods end at 0, and one of them alone is not enough
+      last <- max(gap[gap <= 0])
+      if (last < -1) {
+        paste0("Fit again with placebo.period = c(", last + 1, ", 0).")
+      } else {
+        "It cannot use this fit: it needs the last two periods before treatment."
+      }
+    } else if (min(gap) > min(post.periods)) {
+      paste0("Choose \"post.periods\" without a gap, for example post.periods = ",
+             min(post.periods), if (min(gap) - 1 > min(post.periods))
+               paste0(":", min(gap) - 1), ".")
+    } else {
+      "Choose \"post.periods\" without a gap."
+    }
+    stop("fect_sens() needs an estimate at every event time it uses; est.att ",
+         "has none at ", paste(all.periods.char[is.na(idx)], collapse = ", "),
+         ". ", hint, call. = FALSE)
+  }
 
   # Extract DTE estimates (beta.hat) and var-cov (vcov.hat)
   beta.hat <- fect.out$est.att[idx, 1]

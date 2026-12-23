@@ -663,6 +663,64 @@ cv.sample.rolling <- function(II, D = NULL,
 }
 
 
+## The treatment over every period in the data, one column per unit the fit
+## keeps, for counting event times. fect() drops the periods without an
+## untreated outcome, but time passes in them all the same.
+##   D, I.D, I   treatment, is it known, is the outcome observed: matrices
+##               over the periods `time.uni`
+##   time.all    every period in the data
+##   use         which of `time.uni` the fit keeps
+##   gone        rows of the data for the periods in `time.all` but not in
+##               `time.uni` (no unit has an outcome), or NULL; `cols` names
+##               its unit, period and treatment columns, `ids` the units
+## Returns the same matrices over `time.all`, with I = 0 in every dropped
+## period, and `kept`, the rows the fit keeps.
+.full_period_panel <- function(D, I.D, I, time.uni, time.all, use, gone, ids,
+                               cols) {
+    if (all(use) && length(time.all) == length(time.uni)) {
+        return(list(D = D, I.D = I.D, I = I, kept = seq_along(time.uni)))
+    }
+    pos <- match(time.uni, time.all)
+    blank <- matrix(0, length(time.all), length(ids))
+    out <- list(D = blank, I.D = blank, I = blank, kept = pos[use])
+    out$D[pos, ] <- D
+    out$I.D[pos, ] <- I.D
+    out$I[out$kept, ] <- I[use, ]
+    if (!is.null(gone)) {
+        cell <- cbind(match(gone[, cols[2]], time.all),
+                      match(gone[, cols[1]], ids))
+        ok <- !is.na(cell[, 2])
+        out$D[cell[ok, , drop = FALSE]] <- gone[ok, cols[3]]
+        out$I.D[cell[ok, , drop = FALSE]] <- 1
+    }
+    out
+}
+
+## carryover.rm: 1 for the cells that are treated or in the `k` periods after a
+## treated one, 0 for the others, NaN before the first cell with a known
+## treatment. D has one row per period in the data and one column per unit (NaN:
+## row absent). As in the event times, an absent row keeps the last known
+## treatment.
+.carryover_path <- function(D, k) {
+    for (i in seq_len(ncol(D))) {
+        known <- D[, i]
+        for (s in seq_along(known)[-1]) {
+            if (is.na(known[s])) known[s] <- known[s - 1]
+        }
+        after <- outer(which(known == 1), seq_len(k), "+")
+        known[which(known == 0 & seq_along(known) %in% after)] <- 1
+        D[, i] <- known
+    }
+    D
+}
+
+## carryover.rm: code as 2 the untreated cells in the `k` periods after a
+## treated one.
+.mark_carryover <- function(D, k) {
+    D[which(D == 0 & .carryover_path(D, k) == 1)] <- 2
+    D
+}
+
 v_replace <- function(needle, haystack) {
     sieved <- which(haystack == needle[1L])
     for (i in seq.int(1L, length(needle) - 1L)) {
