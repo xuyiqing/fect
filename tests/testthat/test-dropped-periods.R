@@ -90,14 +90,16 @@ skip_on_cran()
   d
 }
 
-## Outcome minus unit and period effects, estimated on the untreated rows in `fit`.
-.dp_gap <- function(d, fit = TRUE) {
+## Outcome minus unit and period effects (and, with `x`, a covariate X), estimated on
+## the untreated rows in `fit`.
+.dp_gap <- function(d, fit = TRUE, x = FALSE) {
   use <- d$kept & !is.na(d$Y)
   fit <- which(use & d$D == 0 & fit)
   z <- data.frame(y = d$Y, u = factor(d$id, unique(d$id[fit])),
                   p = factor(d$time, unique(d$time[fit])))
-  r <- stats::lm(y ~ u + p, data = z[fit, ])
-  stopifnot(r$rank == nlevels(z$u) + nlevels(z$p) - 1)
+  if (x) z$x <- d$X
+  r <- stats::lm(if (x) y ~ u + p + x else y ~ u + p, data = z[fit, ])
+  stopifnot(r$rank == nlevels(z$u) + nlevels(z$p) - 1 + x)
   k <- which(use & !is.na(z$u) & !is.na(z$p))
   g <- rep(NA_real_, nrow(d))
   g[k] <- d$Y[k] - stats::predict(r, z[k, ])
@@ -114,9 +116,9 @@ skip_on_cran()
 
 ## -- fits -----------------------------------------------------------------------
 
-.dp_fit <- function(d, ..., method = "fe") {
+.dp_fit <- function(d, ..., method = "fe", formula = Y ~ D) {
   set.seed(99)
-  suppressMessages(fect(Y ~ D, data = d[sample(nrow(d)), ], index = c("id", "time"),
+  suppressMessages(fect(formula, data = d[sample(nrow(d)), ], index = c("id", "time"),
                         method = method, force = "two-way", CV = FALSE, tol = 1e-8,
                         parallel = FALSE, ...))
 }
@@ -381,6 +383,32 @@ test_that("carryover periods are counted from the end of treatment", {
   }
 })
 
+test_that("a test of one period without an outcome stops and names the period", {
+  d <- .dp_panel(rep(list(6:8), 6), N = 24, noise = 0.3)
+  treated <- d$D == 1 | d$i <= 6
+  for (how in c("untreated", "all", "treated units")) {
+    lose <- function(t) {
+      if (how != "treated units") return(.dp_lose(d, t, how))
+      d$Y[d$t == t & treated] <- NA
+      d
+    }
+    for (s in c(0, -2)) {
+      expect_error(.dp_boot(lose(5 + s), placeboTest = TRUE, placebo.period = s, nboots = 5),
+                   paste0("no outcome is observed at event time ", s, "\\."), info = how)
+    }
+    for (s in 1:2) {
+      expect_error(.dp_boot(lose(8 + s), carryoverTest = TRUE, carryover.period = s, nboots = 5),
+                   paste("no outcome is observed in period", s, "after treatment"), info = how)
+    }
+    ## the next period works
+    e <- .dp_expect(lose(5))
+    held <- e$on %in% -1
+    f <- .dp_boot(e, placeboTest = TRUE, placebo.period = -1, nboots = 5)
+    expect_equal(as.numeric(f$est.placebo[1, 1]), mean(.dp_gap(e, !held)[held]),
+                 tolerance = 1e-6, info = how)
+  }
+})
+
 test_that("leaving out one pre-treatment period at a time", {
   e <- .dp_expect(.dp_lose(.dp_panel(.dp_starts), 6))
   f <- .dp_boot(e, loo = TRUE, nboots = 5)
@@ -547,7 +575,230 @@ test_that("fect_moderate() on such a fit has the same event times", {
                one$att[match(both, one$s)] - two$att[match(both, two$s)], tolerance = 1e-6)
 })
 
-## -- 7. conformal intervals -----------------------------------------------------
+## -- 7. cumulative effects ------------------------------------------------------
+
+## The panels of this section, with event times up to 5: `gap` has no estimate. Either
+## all treated units start in period 6 and one period is dropped, or no treated unit has
+## an outcome at that event time, and no period is dropped.
+.dp_gap_at <- function(gap, reason = "dropped") {
+  starts <- if (reason == "dropped") rep(list(6:10), 6) else rep(list(6:10, 7:10), c(4, 2))
+  d <- .dp_panel(starts, N = 24, TT = 10, noise = 0.3, seed = 3)
+  if (reason == "dropped") return(.dp_lose(d, gap + 5))
+  s <- .dp_expect(d)$on
+  d$Y[which(s == gap | (d$i == 1 & s == gap + 1) | (d$i == 5 & s == 2))] <- NA
+  d
+}
+
+## The running sum of the effects by event time from the first one in the window, or the
+## count-weighted version; NA from the first event time without an estimate on.
+.dp_cumulate <- function(by, window, weighted = FALSE) {
+  by <- by[match(seq(window[1], window[2]), by$s), ]
+  a <- cumsum(by$att)
+  if (weighted) a <- seq_along(a) * cumsum(by$n * by$att) / cumsum(by$n)
+  a
+}
+
+.dp_quiet <- function(x) suppressWarnings(suppressMessages(x))
+
+## att.cumu() and estimand(, "att.cumu", "overall") against the table by event time.
+.dp_check_cumu <- function(f, by, gap, windows, type = "on", info = NULL) {
+  names.gap <- paste0("no estimate at event time ", gap)
+  for (w in windows) for (weighted in c(FALSE, TRUE)) {
+    tag <- paste(info, "window", w[1], "to", w[2], "weighted", weighted)
+    want <- .dp_cumulate(by, w, weighted)
+    said <- capture_messages(a <- att.cumu(f, period = w, weighted = weighted, type = type))
+    holds <- gap >= w[1] && gap <= w[2]
+    expect_identical(any(grepl(names.gap, said)), holds, info = tag)
+    expect_equal(unname(a[, "end"]), seq(w[1], w[2]), info = tag)
+    expect_true(all(a[, "start"] == w[1]), info = tag)
+    expect_equal(unname(a[, "catt"]), want, tolerance = 1e-6, info = tag)
+    for (v in intersect(c("S.E.", "CI.lower", "CI.upper", "p.value"), colnames(a))) {
+      expect_equal(unname(is.na(a[, v])), is.na(want), info = paste(tag, v))
+    }
+    if (weighted || type == "off") next
+    r <- .dp_quiet(estimand(f, "att.cumu", "overall", window = w))
+    expect_equal(r$estimate, want[length(want)], tolerance = 1e-6, info = tag)
+    if ("S.E." %in% colnames(a)) {
+      expect_equal(c(r$se, r$ci.lo, r$ci.hi),
+                   unname(a[nrow(a), c("S.E.", "CI.lower", "CI.upper")]), info = tag)
+    } else {
+      expect_true(all(is.na(c(r$se, r$ci.lo, r$ci.hi))), info = tag)
+    }
+  }
+}
+
+test_that("cumulative effects are NA from the first event time without an estimate on", {
+  windows <- list(c(1, 5), c(1, 2), c(2, 4), c(4, 5), c(3, 3), c(-1, 4), c(1, 1))
+  for (reason in c("dropped", "treated outcomes missing")) {
+    for (gap in c(3, 1)) {
+      e <- .dp_expect(.dp_gap_at(gap, reason))
+      by <- .dp_by(.dp_gap(e), e$on)
+      expect_equal(setdiff(1:5, by$s), gap)
+      info <- paste(reason, "gap", gap)
+      .dp_check_cumu(.dp_fit(e), by, gap, windows, info = paste(info, "no SE"))
+      f <- .dp_boot(e, nboots = 8)
+      .dp_check_cumu(f, by, gap, windows, info = paste(info, "bootstrap"))
+      ## the default window runs over all event times
+      expect_equal(unname(.dp_quiet(att.cumu(f))[, "catt"]), .dp_cumulate(by, c(1, 5)),
+                   tolerance = 1e-6, info = info)
+    }
+  }
+  expect_true(is.na(.dp_quiet(estimand(.dp_boot(.dp_gap_at(3), nboots = 5), "att.cumu",
+                                       "overall"))$estimate))
+})
+
+test_that("without a window the overall cumulative effect starts at event time 1", {
+  for (reason in c("dropped", "treated outcomes missing")) {
+    f <- .dp_boot(.dp_gap_at(1, reason), nboots = 5)
+    expect_true(all(is.na(.dp_quiet(estimand(f, "att.cumu", "event.time"))$estimate)))
+    r <- .dp_quiet(estimand(f, "att.cumu", "overall"))
+    expect_true(all(is.na(r[, c("estimate", "se", "ci.lo", "ci.hi")])), info = reason)
+  }
+})
+
+test_that("a window past the event times of the fit is cut, with a message", {
+  ## treated in periods 6 to 10: event times -4 to 5, or to 4 without period 10
+  for (last in 4:5) {
+    d <- if (last == 4) .dp_gap_at(5) else .dp_panel(rep(list(6:10), 6), N = 24, TT = 10)
+    e <- .dp_expect(d)
+    by <- .dp_by(.dp_gap(e), e$on)
+    expect_equal(range(by$s), c(-4, last))
+    cut <- function(from, to) {
+      paste0("The fit has event times from -4 to ", last,
+             ", so the cumulative ATT is summed from ", from, " to ", to, ".")
+    }
+    for (f in list(.dp_fit(e), .dp_boot(e, nboots = 5))) {
+      ## a window, and the range that is summed
+      for (w in list(list(c(1, last + 1), c(1, last)), list(c(2, 9), c(2, last)),
+                     list(c(-7, 2), c(-4, 2)), list(c(-7, 9), c(-4, last)),
+                     list(c(1, last), NULL), list(c(1, 2), NULL), list(c(-4, last), NULL),
+                     list(NULL, NULL))) {
+        asked <- w[[1]]
+        info <- paste("last", last, "window", paste(asked, collapse = " to "))
+        used <- if (!is.null(w[[2]])) w[[2]] else if (is.null(asked)) c(1, last) else asked
+        want <- .dp_cumulate(by, used)
+        said <- list(
+          capture_messages(a <- att.cumu(f, period = asked)),
+          capture_messages(r <- suppressWarnings(
+            estimand(f, "att.cumu", "overall", window = asked)))
+        )
+        expect_equal(unname(a[, "end"]), seq(used[1], used[2]), info = info)
+        expect_equal(unname(a[, "catt"]), want, tolerance = 1e-6, info = info)
+        expect_equal(r$estimate, want[length(want)], tolerance = 1e-6, info = info)
+        for (m in said) {
+          if (is.null(w[[2]])) {
+            expect_false(any(grepl("The fit has event times", m)), info = info)
+          } else {
+            expect_equal(sum(grepl(cut(used[1], used[2]), m, fixed = TRUE)), 1L, info = info)
+          }
+        }
+      }
+    }
+  }
+})
+
+test_that("cumulative effects agree with effect() and with the table by event time", {
+  for (gap in c(3, 1)) {
+    e <- .dp_expect(.dp_gap_at(gap))
+    by <- .dp_by(.dp_gap(e), e$on)
+    fits <- list(bootstrap = .dp_boot(e, nboots = 8),
+                 jackknife = .dp_fit(e, se = TRUE, vartype = "jackknife", keep.sims = TRUE),
+                 parametric = .dp_fit(e, method = "gsynth", r = 0, se = TRUE, nboots = 20,
+                                      vartype = "parametric", keep.sims = TRUE, seed = 1))
+    for (nm in names(fits)) {
+      f <- fits[[nm]]
+      info <- paste(nm, "gap", gap)
+      for (w in list(c(1, 5), c(2, 5), c(4, 5))) {
+        a <- .dp_quiet(att.cumu(f, period = w))[, c("catt", "S.E.", "CI.lower", "CI.upper")]
+        x <- .dp_quiet(effect(f, period = w))$effect.est.att
+        expect_equal(as.numeric(rownames(x)), seq(w[1], w[2]), info = info)
+        expect_equal(unname(x[, 1:4]), unname(a), tolerance = 1e-8, info = info)
+        if (nm != "parametric") {
+          expect_equal(unname(a[, 1]), .dp_cumulate(by, w), tolerance = 1e-6, info = info)
+        }
+      }
+      a <- .dp_quiet(att.cumu(f))
+      x <- .dp_quiet(estimand(f, "att.cumu", "event.time", vartype = nm))
+      expect_equal(x$event.time, 1:5, info = info)
+      expect_equal(x$estimate, unname(a[, "catt"]), tolerance = 1e-8, info = info)
+      expect_equal(x$se, unname(a[, "S.E."]), tolerance = 1e-8, info = info)
+      ## one period at a time, only the gap is missing
+      x <- .dp_quiet(effect(f, cumu = FALSE))$effect.est.att
+      expect_equal(unname(which(is.na(x[, 1]))), gap, info = info)
+      expect_equal(unname(x[-gap, 1]), unname(f$att[f$time > 0]), tolerance = 1e-8, info = info)
+    }
+  }
+})
+
+test_that("cumulative effects after treatment ends", {
+  d <- .dp_panel(rep(list(3:5, 4:5), c(4, 2)), N = 24, TT = 10, noise = 0.3, seed = 3)
+  for (gap in c(3, 1)) {
+    e <- .dp_expect(.dp_lose(d, gap + 5, "all"))
+    by <- .dp_by(.dp_gap(e), e$off)
+    windows <- list(c(1, 5), c(1, 2), c(2, 4), c(4, 5), c(3, 3))
+    .dp_check_cumu(.dp_fit(e), by, gap, windows, "off", paste("off, gap", gap))
+    .dp_check_cumu(.dp_boot(e, nboots = 8), by, gap, windows, "off", paste("off, SE, gap", gap))
+  }
+})
+
+## -- 8. the counterfactual plot -------------------------------------------------
+
+## The two lines of the plot (observed and predicted) and the vertical line.
+.dp_drawn <- function(f, ...) {
+  b <- ggplot2::ggplot_build(.dp_quiet(plot(f, type = "counterfactual", ...)))
+  geom <- vapply(b$plot$layers, function(l) class(l$geom)[1], "")
+  z <- b$data[[which(geom == "GeomLine")[1]]]
+  y <- z[z$linetype == "solid", ]
+  ct <- z[z$linetype != "solid", ]
+  list(x = y$x, y = y$y, gap = y$y - ct$y[match(y$x, ct$x)],
+       at = b$data[[which(geom == "GeomVline")[1]]]$xintercept)
+}
+
+test_that("with several treatment dates the plot shows est.att at each event time", {
+  dates <- list("one date in the dropped period" = .dp_starts,
+                "two dates, one of them dropped" = rep(list(6:12, 7:12), c(3, 3)),
+                "no date in the dropped period" = rep(list(7:12, 9:12), c(3, 3)))
+  for (nm in names(dates)) {
+    e <- .dp_expect(.dp_lose(.dp_panel(dates[[nm]]), 6))
+    fits <- list(plain = .dp_fit(e), bootstrap = .dp_boot(e, nboots = 6),
+                 parametric = .dp_fit(e, method = "gsynth", r = 0, se = TRUE, nboots = 20,
+                                      vartype = "parametric", seed = 1))
+    for (type in names(fits)) {
+      f <- fits[[type]]
+      info <- paste(nm, type)
+      a <- .dp_drawn(f, proportion = 0)
+      g <- if (type == "parametric") .dp_cell(f, "eff", e) else .dp_gap(e)
+      want <- .dp_by(g, e$on)
+      expect_equal(a$x, want$s, info = info)
+      expect_equal(a$gap, want$att, tolerance = 1e-6, info = info)
+      expect_equal(a$gap, as.numeric(f$att), tolerance = 1e-6, info = info)
+      if (type != "plain") {
+        expect_equal(a$gap, unname(f$est.att[, "ATT"]), tolerance = 1e-6, info = info)
+      }
+      seen <- .dp_by(ifelse(is.na(g), NA, e$Y), e$on)
+      expect_equal(a$y, seen$att, tolerance = 1e-6, info = info)
+      ## treatment starts between event times 0 and 1
+      expect_true(a$at > 0 && a$at < 1, info = info)
+    }
+  }
+})
+
+test_that("with one treatment date the vertical line is before the dropped first period", {
+  for (start in 4:9) {
+    d <- .dp_panel(rep(list(start:10), 6), N = 24, TT = 10, noise = 0.3, seed = 3)
+    info <- paste("start", start)
+    f <- .dp_fit(.dp_lose(d, start))
+    a <- .dp_drawn(f)
+    expect_equal(a$x, .dp_years[setdiff(1:10, start)], info = info)
+    expect_equal(a$gap, as.numeric(f$att), tolerance = 1e-6, info = info)
+    ## after the last period before treatment, before the first one of treatment
+    expect_true(a$at > .dp_years[start - 1] && a$at < .dp_years[start], info = info)
+    ## as in the panel with that period
+    expect_equal(a$at, .dp_drawn(.dp_fit(d))$at, info = info)
+  }
+})
+
+## -- 9. conformal intervals -----------------------------------------------------
 
 ## The tables by unit and by event time against the panel and against each other.
 .dp_conformal <- function(f, e, info) {
@@ -640,7 +891,7 @@ test_that("full conformal intervals when the first treated outcomes are missing"
   .dp_conformal(.dp_fit(e, se = TRUE, vartype = "conformal", conformal.diag = 1), e, "several")
 })
 
-## -- 8. sensitivity analysis ----------------------------------------------------
+## -- 10. sensitivity analysis ----------------------------------------------------
 
 ## All treated units start in period 7, so a dropped period p leaves no estimate at
 ## event time p - 6.
@@ -720,7 +971,7 @@ test_that("fect_sens() cannot do without the last two periods before treatment",
   }
 })
 
-## -- 9. carryover.rm ------------------------------------------------------------
+## -- 11. carryover.rm -----------------------------------------------------------
 
 ## Periods of the data since the unit was last treated, at its untreated rows (NA before
 ## its first treated period). Where a unit has no row, it keeps the treatment of its
@@ -740,18 +991,42 @@ test_that("fect_sens() cannot do without the last two periods before treatment",
   since
 }
 
+## T.off of a fit with carryover.rm = k: it counts from the end of the k periods, so that
+## a spell and its window are one stretch. An absent row right after the window is
+## outside it.
+.dp_off_after <- function(e, k) {
+  periods <- sort(unique(e$time))
+  off <- rep(NA_real_, nrow(e))
+  for (rows in split(which(!is.na(e$on) | !is.na(e$off)), e$id[!is.na(e$on) | !is.na(e$off)])) {
+    unit <- which(e$id == e$id[rows[1]])
+    D <- e$D[unit][match(periods, e$time[unit])]
+    for (p in seq_along(D)[-1]) if (is.na(D[p])) D[p] <- D[p - 1]
+    for (p in which(D == 1)) D[intersect(p + seq_len(k), seq_along(D))] <- 1
+    known <- which(!is.na(D))
+    off[unit] <- .dp_count(D[known])[match(e$time[unit], periods[known]), "off"]
+  }
+  ifelse(e$kept, off, NA)
+}
+
 ## carryover.rm = k against the calculation by hand: the cells removed, the average
 ## effect and the effects by event time without them in the fit, and the mean gap of
-## all cells removed (carry.att) by period since treatment ended.
-.dp_removed <- function(e, k, info = NULL) {
+## all cells removed (carry.att) by period since treatment ended. `data` is what fect()
+## gets: `e`, or the same panel with a covariate that is missing where `e` has no outcome.
+.dp_removed <- function(e, k, info = NULL, data = e, formula = Y ~ D) {
   since <- .dp_since(e)
   out <- since %in% seq_len(k)
-  f <- .dp_fit(e, carryover.rm = k)
+  f <- .dp_fit(data, carryover.rm = k, formula = formula)
   mark <- f$obs.missing[cbind(match(as.character(e$time), rownames(f$obs.missing)),
                               match(as.character(e$id), colnames(f$obs.missing)))]
-  g <- .dp_gap(e, !out)
+  g <- .dp_gap(e, !out, x = "X" %in% all.vars(formula))
   ## a unit without an untreated outcome outside the window leaves the fit
   e$on[!e$id %in% e$id[!is.na(g)]] <- NA
+  e$off[!e$id %in% e$id[!is.na(g)]] <- NA
+  off <- .dp_off_after(e, k)
+  expect_equal(.dp_cell(f, "T.off", e)[e$kept], off[e$kept], info = info)
+  want <- .dp_by(g, off)
+  expect_equal(as.numeric(f$time.off), want$s, info = info)
+  expect_equal(as.numeric(f$att.off), want$att, tolerance = 1e-6, info = info)
   expect_equal(which(mark %in% 6), unname(which(out & !is.na(g))), info = info)
   expect_equal(f$att.avg, mean(g[e$D == 1], na.rm = TRUE), tolerance = 1e-6, info = info)
   expect_equal(.dp_cell(f, "T.on", e)[e$D == 1], e$on[e$D == 1], info = info)
@@ -817,6 +1092,45 @@ test_that("carryover.rm: a row that is absent right after a spell", {
   expect_equal(unname(which(.dp_removed(e, 2)$obs.missing[, unit] == 6)), 10:11)
   e <- .dp_expect(d[!(d$i == 1 & d$t == 9), ])
   expect_equal(unname(which(.dp_removed(e, 2)$obs.missing[, unit] == 6)), 8L)
+})
+
+test_that("carryover.rm: a row that is absent right after the window", {
+  ## treated in periods 4 and 5, k = 1: period 6 is removed, 7 is the first one after it
+  d <- .dp_panel(list(4:5, 5:7, 4:5, 4:6, 6:8), N = 20)
+  at <- function(e, k) {
+    f <- .dp_removed(.dp_expect(e), k)
+    unname(f$T.off[, match(d$id[1], f$id)])
+  }
+  ##                                                    1   2   3   4   5  6  7  8  9 10 11 12
+  expect_equal(at(d, 1),                             c(NA, NA, NA, -2, -1, 0, 1, 2, 3, 4, 5, 6))
+  expect_equal(at(d[!(d$i == 1 & d$t == 7), ], 1)[-7],  c(NA, NA, NA, -2, -1, 0, 2, 3, 4, 5, 6))
+  expect_equal(at(d[!(d$i == 1 & d$t == 8), ], 2)[-8],
+               c(NA, NA, NA, -3, -2, -1, 0, 2, 3, 4, 5))
+  ## the carryover test counts the same periods
+  e <- .dp_expect(d[!(d$i == 1 & d$t == 7), ])
+  held <- .dp_off_after(e, 1) %in% 1:2
+  g <- .dp_gap(e, !held & !.dp_since(e) %in% 1)
+  f <- .dp_boot(e, carryover.rm = 1, carryoverTest = TRUE, carryover.period = c(1, 2), nboots = 5)
+  expect_equal(sum(f$obs.missing == 5), sum(held))
+  expect_equal(as.numeric(f$est.carryover[1, 1]), mean(g[held]), tolerance = 1e-6)
+})
+
+test_that("carryover.rm when only a covariate is missing", {
+  d <- .dp_panel(.dp_spells, N = 34)
+  set.seed(8)
+  d$X <- stats::rnorm(nrow(d))
+  d$Y <- d$Y + d$X
+  scattered <- d
+  scattered$X[sample(nrow(d), 30)] <- NA
+  dropped <- scattered
+  dropped$X[d$t == 6 & d$D == 0] <- NA
+  for (x in list(scattered, dropped)) {
+    ## a cell without the covariate cannot be used, like one without the outcome
+    e <- x
+    e$Y[is.na(x$X)] <- NA
+    e <- .dp_expect(e)
+    for (k in 1:3) .dp_removed(e, k, paste("k =", k), data = x, formula = Y ~ D + X)
+  }
 })
 
 test_that("carryover.rm with absent rows", {

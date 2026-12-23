@@ -17,7 +17,8 @@ att.cumu <- function(x, ## a fect object
     .fect_stop_if_conformal(x, "att.cumu()")
 
     end <- catt <- CI.lower <- CI.upper <- NULL
-    if (is.null(period)) {
+    no.window <- is.null(period)
+    if (no.window) {
         period <- c(1, max(x$time))
     }
 
@@ -54,6 +55,16 @@ att.cumu <- function(x, ## a fect object
 
     p.start <- max(period[1], min(time))
     p.end <- min(period[2], max(time))
+    if (p.start > p.end) {
+        stop("The window from ", period[1], " to ", period[2], " holds no event ",
+             "time of the fit, which has ", min(time), " to ", max(time), ".",
+             call. = FALSE)
+    }
+    if (!no.window && (p.start > period[1] || p.end < period[2])) {
+        message("The fit has event times from ", min(time), " to ", max(time),
+                ", so the cumulative ATT is summed from ", p.start, " to ",
+                p.end, ".")
+    }
 
     pl <- p.end - p.start + 1 
 

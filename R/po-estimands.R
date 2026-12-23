@@ -1709,7 +1709,7 @@ estimand <- function(fit,
                 stop("No post-treatment event times in fit$time.",
                      call. = FALSE)
             }
-            window <- c(min(available_post), max(available_post))
+            window <- c(1, max(available_post))
         }
         return(.compute_att_cumu_overall(fit, window, conf.level,
                                          ci.method, vartype))
