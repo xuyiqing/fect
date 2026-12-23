@@ -24,14 +24,14 @@ Estimates do not change. The intervals of the covariate plot do, for fits with s
 
 ### The covariate plot, `plot(type = "hte")`
 
-- **The band now comes from the bootstrap or jackknife** in the default plot of a fit with `keep.sims = TRUE`: the curve is refitted in each draw, on that draw's treated cells. See [Section @sec-fect-hte]. Plots with `pretreatment = TRUE`, `cm = TRUE` or `loess.fit = FALSE`, and plots of conformal fits, are as before.
+- **The band now comes from the bootstrap or jackknife** in the default plot of a fit with `keep.sims = TRUE`: the curve is refitted in each draw, on that draw's treated cells. See [Section @sec-fect-hte]. The band of plots with `pretreatment = TRUE`, `cm = TRUE` or `loess.fit = FALSE`, and of conformal fits, is as before.
   - The band of earlier versions comes from the loess fit alone and treats cells as independent, so it was too narrow. `hte.band = "cell"` still draws it, and so does a fit without stored draws, with a message.
   - Near the ends of the covariate, few units support the curve and the new band is still too narrow. `?plot.fect` gives the coverage we found in simulations.
-  - The curve and the points do not change.
+  - The curve and the points do not change, apart from the fixes below.
 - **Fixed: `id =` chose the wrong cells.** The plot now shows the treated cells of the units in `id`, and only those.
 - **Fixed: fits that use never-treated units as the comparison group** (such as `method = "gsynth"`) stopped with "subscript out of bounds". They now store the values of their covariates, as other fits do. The calendar plot with `covariate.value` works for them too. Refit to plot a fit saved with an earlier version.
 - **Fixed: the wrong covariate after `fect()` had dropped one.** When a covariate could not be estimated and was dropped, this plot and the calendar plot with `covariate.value` could use the values of another covariate, without a message, or stop. They now use the covariate you name, and stop if it is the dropped one.
-- **Fixed: missing outcomes.** A treated row without an outcome added a value 0 to the plot of a covariate with few values, and a point at 0 with `cm = TRUE`. Such rows are now left out.
+- **Fixed: missing outcomes.** A treated row without an outcome added a value 0 to the plot of a covariate with few values. With `cm = TRUE` it added a point at 0, and the other points averaged over that row too, so they move. Such rows are now left out.
 - **Fixed: the calendar plot.** With `normalize = TRUE`, `covariate.value` could miss cells, because the stored covariate values differed from the data in the last digit; refit to plot an older fit. `return.data = TRUE` without a smooth line stopped, and now returns the points.
 - **`return.data = TRUE`** also returns the smooth curve with its band, and the standard error, the number of draws and the type of interval.
 - **For the moderator of a `moderator =` fit, the plot stops** and names `fect_moderate()`, which reports effects by that moderator.

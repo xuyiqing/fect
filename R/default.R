@@ -188,21 +188,25 @@ fect <- function(
     list(Y = Yname, rhs = rhs)
 }
 
+## With normalize = TRUE the covariates are divided by sd(Y) = s for fitting.
+## Multiplying by s again can change a value in its last digit, so that 30 is
+## no longer equal to 30. Each value of the stored array `x` is therefore
+## looked up among its own covariate's values in the data divided by s
+## (`given`: the covariate columns, in the array's order).
+.fect_given_values <- function(x, given, s) {
+    if (length(given) != dim(x)[3]) return(x * s)
+    for (i in seq_along(given)) {
+        v <- unique(as.numeric(given[[i]]))
+        k <- match(x[, , i], v / s)
+        x[, , i] <- ifelse(is.na(k), x[, , i] * s, v[k])
+    }
+    x
+}
+
 ## The data.long slot of a fit: the input panel's index, outcome and
 ## treatment columns. With a factor time index whose levels are not numbers
 ## the time column holds level positions internally (see time.labels in
 ## fect.default()); return it as a factor of the labels, in level order.
-## With normalize = TRUE the covariates are divided by sd(Y) = s for fitting.
-## Multiplying by s again can change a value in its last digit, so that 30 is
-## no longer equal to 30. Each stored value `x` is therefore looked up among
-## the data's own values divided by s (`given`: the covariate columns).
-.fect_given_values <- function(x, given, s) {
-    given <- unique(as.numeric(unlist(given, use.names = FALSE)))
-    k <- match(x, given / s)
-    x[] <- ifelse(is.na(k), x * s, given[k])
-    x
-}
-
 .fect_data_long <- function(d, time, time.labels) {
     if (!is.null(time.labels)) {
         d[[time]] <- factor(time.labels[d[[time]]], levels = time.labels)
@@ -4505,7 +4509,8 @@ fect.default <- function(
     ## the covariates' own scale: with normalize = TRUE they were divided by
     ## sd(Y) for fitting (before 2.4.7 it stayed divided)
     if (!is.null(norm.para) && is.numeric(out[["X", exact = TRUE]])) {
-        out[["X"]] <- .fect_given_values(out[["X"]], data.old[, Xname], norm.para[1])
+        out[["X"]] <- .fect_given_values(
+            out[["X"]], lapply(Xname, function(v) data.old[[v]]), norm.para[1])
     }
 
     output <- c(

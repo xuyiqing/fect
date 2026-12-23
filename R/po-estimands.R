@@ -153,7 +153,8 @@
                     "Slot contract (jackknife): fit$eff.boot[3] = ",
                     dim(eb)[3], " must equal N = ", N,
                     " (one leave-one-out replicate per unit), or ",
-                    "fit$colnames.boot must give each replicate's units.",
+                    "fit$colnames.boot must give each replicate's units. ",
+                    "Refit with the current package version.",
                     call. = FALSE
                 )
             }

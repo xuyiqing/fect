@@ -1551,10 +1551,11 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
         none <- !vapply(lv, function(k) any(co & mo$cells$g == k), logical(1))
-        if (all(none)) stop("No untreated periods follow a treatment spell.", call. = FALSE)
         if (any(none)) {
-            stop("No untreated periods follow a treatment spell for ", mo$name, " = ",
-                 mo$levels[lv[none]], ", so there is no difference to report.", call. = FALSE)
+            stop("No untreated periods with an outcome follow a treatment spell",
+                 if (any(co)) paste0(" for ", mo$name, " = ",
+                                     paste(mo$levels[lv[none]], collapse = " or ")),
+                 ", so there is no difference to report.", call. = FALSE)
         }
         stop("The carryover difference cannot be estimated. Untreated periods do follow a ",
              "treatment spell for both values of ", mo$name, ", but once they are held out, ",
