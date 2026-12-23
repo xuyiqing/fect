@@ -23,6 +23,7 @@ The estimates of `fect()` do not change, except in two kinds of panels with miss
   - The overall ATT, the effects by calendar period and the effect of each cell do not change. With one treatment date, the dropped period leaves a gap in the event times. The cumulative ATT by event time is then `NA` from the gap on.
   - `fit$periods.all`, new, lists every period in the data when `fect()` dropped some of them.
 - **`carryover.rm` in panels with a missing outcome or an absent row gave wrong estimates.** One missing outcome was enough: the treatment and the outcomes of the units after it were moved by a row, to other periods and units. In a simulated panel with a true effect of 2, one missing outcome among 720 gave 1.63 instead of 2.01. Refit such panels. Panels without missing rows or outcomes, and fits without `carryover.rm`, are not affected.
+- **Conformal intervals with `method = "fe"`** counted event times from a unit's first treated period with an outcome. When the first treated period had none, the effects and intervals by event time were shown one event time too early, and the last event time had no interval. They now use the event times of the fit.
 - **`fect_sens()` says which event time has no estimate** when there is a gap, instead of stopping with an error about matrix sizes.
 
 ### Fixed: estimands, `fect_iden()` and the moderator tools

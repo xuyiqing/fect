@@ -737,8 +737,8 @@
          call. = FALSE)
   }
   TT <- nrow(Y)
-  ## event time of row s of unit i, treated from row `on`: from `T.on` when
-  ## given (fits that dropped a period), else counted over the rows
+  ## event time of row s of unit i, whose first treated outcome is in row `on`:
+  ## the fit's own (`T.on`) when given, else counted over the rows
   event.time <- function(s, i, on) {
     if (is.null(T.on)) s - on + 1L else as.integer(T.on[s, i])
   }
@@ -1561,8 +1561,7 @@ plot.conformal_sc <- function(x, y = NULL, y.axis = c("outcome", "t"),
 ## around the rule's estimate (column eff; fect's estimate is in eff.fit).
 conformal_full_fe <- function(Y, D, I, T.on, out, force, alpha,
                               norm.para = NULL, diag = 0,
-                              score = "absolute", time.lab = NULL,
-                              period.pos = NULL) {
+                              score = "absolute", time.lab = NULL) {
   scale <- if (is.null(norm.para)) 1 else norm.para[1]
   TT <- nrow(Y)
   N <- ncol(Y)
@@ -1584,12 +1583,12 @@ conformal_full_fe <- function(Y, D, I, T.on, out, force, alpha,
                    units = seq_len(N), times = seq_len(TT),
                    time.names = time.lab,
                    known.affine = TRUE, score = score,
-                   T.on = if (is.null(period.pos)) NULL else T.on)
+                   T.on = T.on)
   res90 <- .fc_panel(Yr, Dm, rule, "full", 2 * alpha, diag = diag,
                      units = seq_len(N), times = seq_len(TT),
                      time.names = time.lab,
                      known.affine = TRUE, score = score,
-                     T.on = if (is.null(period.pos)) NULL else T.on)
+                     T.on = T.on)
   u <- res$unit
   if (length(res$skipped)) {
     message("vartype = \"conformal\": treated unit(s) without a ",

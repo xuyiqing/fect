@@ -954,8 +954,7 @@ fect_boot <- function(
                               force = force, alpha = alpha,
                               norm.para = norm.para, diag = conformal.diag,
                               score = conformal.score,
-                              time.lab = conformal.time,
-                              period.pos = period.pos)
+                              time.lab = conformal.time)
       return(c(out, cf))
     }
     cf <- conformal_jplus(
