@@ -59,7 +59,7 @@ out.cv$r.cv
 out.boot <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
                  binary = TRUE, method = "ife", r = 1, CV = FALSE,
                  se = TRUE, vartype = "bootstrap", nboots = 200,
-                 parallel = TRUE, cores = 4)
+                 parallel = TRUE, cores = 4, seed = 1234)
 out.boot$est.avg
 
 
