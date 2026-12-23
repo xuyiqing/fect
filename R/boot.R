@@ -2871,6 +2871,15 @@ fect_boot <- function(
     } else {
       integer(0)
     }
+    ## Position of each row, and of the period in which each unit's treatment
+    ## starts, among all periods in the data: the fit's event times also count
+    ## the periods that fect() dropped, and treatment may start in one of them.
+    row_pos <- if (is.null(period.pos)) seq.int(T_val) else period.pos
+    start_D0 <- first_treat_period_D0
+    if (!is.null(period.pos)) {
+      s_first <- T.on[cbind(first_treat_period_D0, seq_along(first_treat_period_D0))]
+      start_D0 <- row_pos[first_treat_period_D0] - ifelse(is.na(s_first), 1, s_first) + 1
+    }
     treated_units_idx_D0 <- which(!is.na(first_treat_period_D0))
     control_units_idx_D0 <- which(is.na(first_treat_period_D0))
     Ntr <- length(treated_units_idx_D0)
@@ -2881,12 +2890,9 @@ fect_boot <- function(
       is_staggered <- FALSE
       common_G_D0 <- NA
     } else {
-      unique_adoption_times_D0 <- unique(first_treat_period_D0[
-        treated_units_idx_D0
-      ])
-      is_staggered <- length(unique_adoption_times_D0) > 1
+      is_staggered <- length(unique(start_D0[treated_units_idx_D0])) > 1
       if (!is_staggered) {
-        common_G_D0 <- unique_adoption_times_D0
+        common_G_D0 <- first_treat_period_D0[treated_units_idx_D0][1]
       } else {
         common_G_D0 <- NA
       }
@@ -2923,17 +2929,10 @@ fect_boot <- function(
 
     if (is_staggered) {
       period_type_attr <- "event_time"
-      min_event_time <- -(T_val - 1) + 1
-      max_event_time <- T_val
+      max_event_time <- row_pos[T_val]
+      min_event_time <- -(max_event_time - 1) + 1
       event_times_range <- min_event_time:max_event_time
       n_event_times <- length(event_times_range)
-      event_time_matrix_D0 <- outer(
-        seq.int(T_val),
-        first_treat_period_D0,
-        FUN = "-"
-      ) +
-        1
-
       # Calculate Replicates if Bootstrap/Jackknife
       event_repl_cf <- matrix(
         NA_real_,
@@ -3033,8 +3032,15 @@ fect_boot <- function(
           Y_b[is.na(Yct_b)] <- NA
 
           first_treat_period_b <- calculate_first_treatment(D_b, N_b)
+          if (!is.null(period.pos)) {
+            first_treat_period_b <- if (length(repl_data$boot.id) == N_b) {
+              start_D0[repl_data$boot.id]
+            } else {
+              row_pos[first_treat_period_b]
+            }
+          }
           event_time_matrix_b <- outer(
-            seq.int(T_val),
+            row_pos,
             first_treat_period_b,
             FUN = "-"
           ) +

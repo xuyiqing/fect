@@ -235,7 +235,8 @@
     ## event times, and periods since a spell ended, count every period in the
     ## data. A row without an outcome has no cell, but
     ## the rows after it are still numbered from the start (or the end) of the
-    ## spell. fit$T.on differs where fect() drops a period: it skips the period
+    ## spell, as in fit$T.on. With na.rm = TRUE they differ: the fit does not see
+    ## the treatment in the rows it removes
     known <- as.character(uid) %in% as.character(ids) & !is.na(Dv)
     path <- list(u = match(as.character(uid[known]), as.character(ids)),
                  t = match(tid[known], sort(unique(tid))), D = as.integer(Dv[known]))

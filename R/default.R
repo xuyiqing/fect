@@ -3090,16 +3090,25 @@ fect.default <- function(
     T.off <- NULL
     if (hasRevs == 1) {
         D1.all <- full$D
-        D1.all[which(D1.all == 2)] <- 1
+        I1.all <- full$I.D
+        if (is.null(carryover.rm)) {
+            D1.all[which(D1.all == 2)] <- 1
+        } else {
+            ## the window counts as treated; an absent row after it does not
+            D1.all[which(D1.all == 2)] <- 0
+            D1.all[which(I1.all == 0)] <- NaN
+            D1.all <- .carryover_path(D1.all, carryover.rm)
+            I1.all <- matrix(as.numeric(!is.na(D1.all)), nrow(D1.all))
+        }
         T.off <- matrix(NA, nrow(full$D), (N - length(rm.id)))
         for (i in 1:(N - length(rm.id))) {
-            T.off[, i] <- get_term(D1.all[, i], full$I.D[, i], type = "off")
+            T.off[, i] <- get_term(D1.all[, i], I1.all[, i], type = "off")
         }
         T.off <- T.off[kept, , drop = FALSE]
         if (nrow(full$D) > TT) {
             T.off[, colSums(D == 1, na.rm = TRUE) == 0] <- NA
         }
-        rm(D1.all)
+        rm(D1.all, I1.all)
     }
     rm(D1)
     ## NULL when the fit keeps every period: rows are then positions
@@ -3110,6 +3119,11 @@ fect.default <- function(
         II.origin <- II
         if (length(placebo.period) == 1) {
             placebo.pos <- which(T.on == placebo.period)
+            if (se && !any(I[placebo.pos] == 1)) {
+                stop("placeboTest: no outcome is observed at event time ",
+                     placebo.period, ". Choose another \"placebo.period\".",
+                     call. = FALSE)
+            }
             II[placebo.pos] <- 0
         } else {
             placebo.pos <- which(
@@ -3189,6 +3203,11 @@ fect.default <- function(
         II.origin <- II
         if (length(carryover.period) == 1) {
             carryover.pos <- which(T.off == carryover.period)
+            if (se && !any(I[carryover.pos] == 1)) {
+                stop("carryoverTest: no outcome is observed in period ",
+                     carryover.period, " after treatment ends. Choose another ",
+                     "\"carryover.period\".", call. = FALSE)
+            }
             II[carryover.pos] <- 0
         } else {
             carryover.pos <- which(

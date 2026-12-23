@@ -491,6 +491,23 @@ test_that("a unit's cohort is the period its treatment starts, also a dropped on
   expect_equal(io$cohort, cohort[match(paste(io$id, io$time), paste(e$id, e$time))])
 })
 
+test_that("imputed_outcomes() gives cohorts as numbers when no period is dropped", {
+  d <- .dp_panel(.dp_starts)
+  cohort <- .dp_years[rep(5:8, c(4, 2, 3, 3))]
+  for (type in c("double", "integer", "character")) {
+    e <- d
+    e$time <- as.vector(e$time, type)
+    for (se in c(FALSE, TRUE)) {
+      f <- if (se) .dp_boot(e, nboots = 3) else .dp_fit(e, keep.sims = TRUE)
+      expect_null(f$periods.all)
+      io <- imputed_outcomes(f)
+      expect_identical(typeof(io$cohort), "double", info = type)
+      expect_null(attributes(io$cohort), info = type)
+      expect_identical(io$cohort, cohort[match(io$id, unique(d$id))], info = type)
+    }
+  }
+})
+
 test_that("group tables use the event times of the fit", {
   e <- .dp_expect(.dp_lose(.dp_panel(.dp_spells, N = 34), 6))
   e$g <- ifelse(e$i %% 2 == 0, "a", "b")
@@ -625,46 +642,82 @@ test_that("full conformal intervals when the first treated outcomes are missing"
 
 ## -- 8. sensitivity analysis ----------------------------------------------------
 
-test_that("fect_sens() names an event time without an estimate", {
+## All treated units start in period 7, so a dropped period p leaves no estimate at
+## event time p - 6.
+.dp_sens_fit <- function(gone, placebo = c(-4, 0)) {
+  d <- .dp_panel(rep(list(7:11), 6), N = 24, TT = 11, noise = 0.3, seed = 3)
+  .dp_boot(.dp_lose(d, gone), placeboTest = TRUE, placebo.period = placebo, nboots = 30)
+}
+.dp_sens <- function(f, ...) {
+  fect_sens(f, Mbarvec = c(0, 0.5), Mvec = NULL, periodMbarvec = NULL, periodMvec = NULL,
+            parallel = FALSE, ...)
+}
+.dp_sens_works <- function(f, ..., info = NULL) {
+  a <- .dp_sens(f, ...)$sensitivity.rm$results
+  expect_equal(nrow(a), 2L, info = info)
+  expect_true(all(is.finite(a$lb) & is.finite(a$ub) & a$lb < a$ub), info = info)
+}
+## The error of fect_sens(), and the values it suggests for an argument (NULL if none).
+.dp_sens_stops <- function(f, ...) tryCatch({
+  .dp_sens(f, ...)
+  "no error"
+}, error = conditionMessage)
+.dp_advice <- function(m, argument) {
+  x <- regmatches(m, regexpr(paste0(argument, " = [-c0-9:(), ]*[0-9)]"), m))
+  if (length(x)) eval(parse(text = sub(".* = ", "", x)))
+}
+
+test_that("fect_sens() stops at a gap after treatment, and its advice works", {
   skip_unless_honest_solvers()
-  sens <- function(f, ...) {
-    fect_sens(f, Mbarvec = c(0, 0.5), Mvec = NULL, periodMbarvec = NULL, periodMvec = NULL,
-              parallel = FALSE, ...)
+  for (gap in 2:4) {
+    f <- .dp_sens_fit(gap + 6)
+    expect_equal(as.numeric(rownames(f$est.att)), setdiff(-5:5, gap))
+    ## the default uses all event times
+    for (post in list(NA, seq_len(gap), 1:5)) {
+      m <- .dp_sens_stops(f, post.periods = post)
+      expect_match(m, paste0("est.att has none at ", gap, "\\."))
+      expect_equal(as.numeric(.dp_advice(m, "post.periods")), seq_len(gap - 1), info = m)
+      expect_null(.dp_advice(m, "placebo.period"), info = m)
+    }
+    .dp_sens_works(f, post.periods = .dp_advice(m, "post.periods"), info = m)
   }
-  ## all treated units start in period 6 and period 8 is dropped: nothing at 3
-  d <- .dp_panel(rep(list(6:10), 6), N = 24, TT = 10, noise = 0.3, seed = 3)
-  f <- .dp_boot(.dp_lose(d, 8), placeboTest = TRUE, placebo.period = c(-2, 0), nboots = 30)
-  expect_equal(as.numeric(rownames(f$est.att)), c(-4:2, 4, 5))
-  expect_error(sens(f), "est.att has none at 3\\.")
-  expect_error(sens(f, post.periods = 1:4), "est.att has none at 3\\.")
-  ## the hint is a call that works
-  expect_error(sens(f), "post.periods = 1:2\\.")
-  expect_error(sens(f, post.periods = 1:9), "none at 3, 6, 7, 8, 9\\..*post.periods = 1:2\\.")
-  a <- sens(f, post.periods = 1:2)$sensitivity.rm$results
-  expect_equal(nrow(a), 2L)
-  expect_true(all(is.finite(a$lb) & is.finite(a$ub) & a$lb < a$ub))
-  ## nothing at 2: only 1 is left before the gap
-  f <- .dp_boot(.dp_lose(d, 7), placeboTest = TRUE, placebo.period = c(-2, 0), nboots = 30)
-  for (p in list(NA, 1:2, 1:4)) {
-    expect_error(sens(f, post.periods = p), "none at 2\\..*post.periods = 1\\.")
-  }
-  expect_equal(nrow(sens(f, post.periods = 1)$sensitivity.rm$results), 2L)
+  expect_match(.dp_sens_stops(f, post.periods = 1:7), "est.att has none at 4, 6, 7\\.")
   ## nothing at 1: no event time to suggest
-  message.of <- function(...) tryCatch(sens(...), error = conditionMessage)
-  f <- .dp_boot(.dp_lose(d, 6), placeboTest = TRUE, placebo.period = c(-2, 0), nboots = 30)
-  m <- message.of(f)
+  m <- .dp_sens_stops(.dp_sens_fit(7))
   expect_match(m, "est.att has none at 1\\.")
-  expect_no_match(m, "example")
-  ## nothing at a placebo period: the hint is about placebo.period only
-  f <- .dp_boot(.dp_lose(d, 4), placeboTest = TRUE, placebo.period = c(-2, 0), nboots = 30)
-  m <- message.of(f, post.periods = 1:2)
-  expect_match(m, "est.att has none at -1\\..*placebo.period")
-  expect_no_match(m, "post.periods")
-  f <- .dp_boot(.dp_lose(d, 3), placeboTest = TRUE, placebo.period = c(-2, 0), nboots = 30)
-  expect_match(message.of(f), "est.att has none at -2\\..*placebo.period")
-  ## placebo periods after the gap work
-  f <- .dp_boot(.dp_lose(d, 3), placeboTest = TRUE, placebo.period = c(-1, 0), nboots = 30)
-  expect_equal(nrow(sens(f)$sensitivity.rm$results), 2L)
+  expect_null(.dp_advice(m, "post.periods"))
+})
+
+test_that("fect_sens() stops at a gap before treatment, and its advice works", {
+  skip_unless_honest_solvers()
+  ## the periods dropped, the event times without an estimate, the first one after them
+  cases <- list(list(4, "-2", -1), list(3, "-3", -2), list(2, "-4", -3),
+                list(c(2, 4), "-4, -2", -1), list(3:4, "-3, -2", -1))
+  for (a in cases) {
+    m <- .dp_sens_stops(.dp_sens_fit(a[[1]]))
+    expect_match(m, paste0("est.att has none at ", a[[2]], "\\."))
+    expect_equal(.dp_advice(m, "placebo.period"), c(a[[3]], 0), info = m)
+    expect_null(.dp_advice(m, "post.periods"), info = m)
+    .dp_sens_works(.dp_sens_fit(a[[1]], .dp_advice(m, "placebo.period")), info = m)
+  }
+  ## a gap on each side: one piece of advice after the other
+  m <- .dp_sens_stops(.dp_sens_fit(c(4, 9)))
+  expect_match(m, "est.att has none at -2, 3\\.")
+  f <- .dp_sens_fit(c(4, 9), .dp_advice(m, "placebo.period"))
+  .dp_sens_works(f, post.periods = .dp_advice(.dp_sens_stops(f), "post.periods"))
+})
+
+test_that("fect_sens() cannot do without the last two periods before treatment", {
+  skip_unless_honest_solvers()
+  for (a in list(list(6, "0"), list(5, "-1"), list(5:6, "-1, 0"), list(c(3, 5), "-3, -1"))) {
+    f <- .dp_sens_fit(a[[1]])
+    for (post in list(NA, 1:2)) {
+      m <- .dp_sens_stops(f, post.periods = post)
+      expect_match(m, paste0("est.att has none at ", a[[2]], "\\."))
+      expect_match(m, "cannot use this fit.*last two periods before treatment")
+      expect_no_match(m, "placebo.period|post.periods")
+    }
+  }
 })
 
 ## -- 9. carryover.rm ------------------------------------------------------------

@@ -1658,8 +1658,15 @@ plot.fect <- function(
   ## -------------------------------##
   ## Plotting
   ## -------------------------------##
+  ## positions of the rows among all periods in the data: a fit that dropped
+  ## periods still counts them in its event times
+  row_pos <- if (is.null(x$periods.all)) {
+    seq_along(x$rawtime)
+  } else {
+    match(x$rawtime, x$periods.all)
+  }
   align_time_series <- function(Y, T0_counts, D_full, tr_idx_logical_full) {
-    # Y: T × N matrix; T0_counts: length-N vector
+    # Y: T × N matrix; T0_counts: length-N vector (last period before treatment)
     T_rows <- nrow(Y)
     N_tr <- ncol(Y)
     # subset out just the treated columns of D_full
@@ -1676,8 +1683,8 @@ plot.fect <- function(
         Y_aug    = matrix(NA_real_, 0, N_tr)
       ))
     }
-    min_rel <- 1 - max(T0_valid)
-    max_rel <- T_rows - min(T0_valid)
+    min_rel <- row_pos[1] - max(T0_valid)
+    max_rel <- row_pos[T_rows] - min(T0_valid)
     timeline <- if (min_rel > max_rel) integer(0) else seq(min_rel, max_rel)
 
     # build aligned matrix
@@ -1688,7 +1695,7 @@ plot.fect <- function(
       t0 <- T0_counts[i]
       if (!is.finite(t0)) next
       for (t_abs in seq_len(T_rows)) {
-        rel_time <- t_abs - t0
+        rel_time <- row_pos[t_abs] - t0
         row_idx <- match(as.character(rel_time), rownames(Y_aug))
         if (is.na(row_idx)) next
         include <- (rel_time <= 0) ||
@@ -1819,6 +1826,14 @@ plot.fect <- function(
       first_one <- which(col == 1)[1]
       if (is.na(first_one)) length(col) else first_one - 1
     })
+    if (!is.null(x$periods.all)) {
+      ## as positions among all periods; treatment may start in a dropped one
+      T0 <- vapply(seq_along(T0), function(j) {
+        if (T0[j] == nrow(x$D.dat)) return(length(x$periods.all) + 0)
+        s <- x$T.on[T0[j] + 1, subset.tr[j]]
+        row_pos[T0[j] + 1] - if (is.na(s)) 1 else s
+      }, 0)
+    }
     id.tr_names <- colnames(Y.tr)
     id.co_names <- colnames(Y.co)
     sameT0 <- length(unique(T0)) == 1
@@ -1868,10 +1883,11 @@ plot.fect <- function(
       if (!is.finite(time_step_abs) || time_step_abs <= 0) time_step_abs <- 1
       if (sameT0) {
         unique_t0_val_count <- unique(T0)[1]
-        if (!is.na(unique_t0_val_count) && unique_t0_val_count >= 0 && (unique_t0_val_count + 1) <= length(plot_time_abs)) {
-          time_bf_abs_val <- plot_time_abs[unique_t0_val_count + 1]
-        } else if (!is.na(unique_t0_val_count) && unique_t0_val_count == length(plot_time_abs)) {
-          time_bf_abs_val <- plot_time_abs[length(plot_time_abs)] + time_step_abs
+        all_time_abs <- if (is.null(x$periods.all)) plot_time_abs else x$periods.all
+        if (!is.na(unique_t0_val_count) && unique_t0_val_count >= 0 && (unique_t0_val_count + 1) <= length(all_time_abs)) {
+          time_bf_abs_val <- all_time_abs[unique_t0_val_count + 1]
+        } else if (!is.na(unique_t0_val_count) && unique_t0_val_count == length(all_time_abs)) {
+          time_bf_abs_val <- all_time_abs[length(all_time_abs)] + time_step_abs
         }
       }
       vline_pos_abs <- if (!is.na(time_bf_abs_val)) time_bf_abs_val - (time_step_abs / 2) else NA
@@ -2417,6 +2433,12 @@ plot.fect <- function(
             warning("Invalid plot.ci provided.")
           }
         } else if (identical(x$vartype, "parametric") && raw == "none" && is.null(id)) {
+          if (!is.null(x$periods.all)) {
+            ## one row per event time, NA at those without an estimate
+            for (tab in c("est.att", "est.att90")) {
+              x[[tab]] <- x[[tab]][match(xx$timeline, rownames(x[[tab]])), , drop = FALSE]
+            }
+          }
           if (plot.ci == "95") {
             x$Y.avg <- data.frame(
               period   = xx$timeline,

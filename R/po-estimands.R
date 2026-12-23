@@ -472,14 +472,9 @@ imputed_outcomes <- function(fit,
     ## never exit.
     cohort_per_unit <- if (direction == "on") {
         cohorts <- .po_cohorts(fit)
-        ## NA_real_ for units that are never treated, so integer periods
-        ## come back as numbers
-        first.period <- cohorts$labels[cohorts$start]
-        if (is.integer(first.period) && anyNA(first.period)) {
-            as.numeric(first.period)
-        } else {
-            first.period
-        }
+        sapply(cohorts$start, function(s) {
+            if (is.na(s)) NA_real_ else cohorts$labels[s]
+        })
     } else if (!is.null(fit$periods.all)) {
         ## the exit may be in a period the fit dropped
         pos <- match(fit$rawtime, fit$periods.all)
@@ -654,8 +649,8 @@ imputed_outcomes <- function(fit,
 #'   \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
 #'   when it is given. For \code{"att"} it keeps the treated cells in the
 #'   window; for \code{"att.cumu"} it sets the range of event times whose
-#'   per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
-#'   take it.
+#'   per-period ATTs are summed, and the sum is \code{NA} when one of them
+#'   has no estimate. \code{"aptt"} and \code{"log.att"} do not take it.
 #' @param direction Either \code{"on"} (default) or \code{"off"}; see
 #'   \code{\link{imputed_outcomes}}. For \code{type = "att"} with
 #'   \code{test = "none"}, \code{"off"} needs \code{by = "overall"}:

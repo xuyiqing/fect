@@ -22,7 +22,9 @@ att.cumu(x, period = NULL, weighted = FALSE, alpha = 0.05, type = "on", plot = F
   to each subsequent period up to \code{period[2]}, with columns \code{start},
   \code{end}, and \code{catt}: the cumulative ATT over that window, as
   defined by \code{weighted} (by default, the sum of the per-period ATTs
-  from \code{start} to \code{end}). When the \code{fect} object carries
+  from \code{start} to \code{end}). It is \code{NA} from the first event
+  time without an estimate on, and a message names that event time. When the
+  \code{fect} object carries
   uncertainty estimates, four further columns give the standard error
   (\code{S.E.}) from the replicates, the confidence interval at level
   \code{alpha}
