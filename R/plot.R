@@ -3673,7 +3673,7 @@ plot.fect <- function(
           stop("Cannot locate covariate array in `x` for calendar plots.\n")
         }
 
-        mod.idx <- which(x$X == covariate)[1]
+        mod.idx <- .fect_covariate_index(x, X.arr, covariate)
         M <- X.arr[, , mod.idx]
 
         if (isTRUE(covariate.value.range)) {
@@ -3894,7 +3894,7 @@ plot.fect <- function(
         stop("Cannot locate covariate array in `x` for calendar plots.\n")
       }
 
-      mod.idx <- which(x$X == covariate)[1]
+      mod.idx <- .fect_covariate_index(x, X.arr, covariate)
       M <- X.arr[, , mod.idx]
 
       if (isTRUE(covariate.value.range)) {
@@ -4299,7 +4299,9 @@ plot.fect <- function(
 
   if (type == "heterogeneous") {
     hte.band <- match.arg(hte.band)
-    Xs <- x[names(x) == "X"][[2]]
+    ## the covariate values: the second `X` of the fit (the first has the names)
+    X.cands <- x[names(x) == "X"]
+    Xs <- if (length(X.cands) >= 2) X.cands[[2]] else NULL
 
     covariate_is_custom <- is.matrix(covariate) || is.data.frame(covariate) ||
       (is.numeric(covariate) && length(covariate) == TT * N)
@@ -4320,8 +4322,13 @@ plot.fect <- function(
     if (!covariate_is_custom && !is.null(covariate_name) && (!covariate_name %in% x$X)) {
       stop("Please provide a valid covariate to plot heterogeneous effects.\n")
     }
+    if (!covariate_is_custom && is.null(Xs)) {
+      stop("This fit does not store the values of its covariates: before 2.5.4, fits that use ",
+           "never-treated units as the comparison group left them out. Refit with this ",
+           "version, or give `covariate` as a T x N matrix.\n")
+    }
     if (!covariate_is_custom && is.null(covariate_name)) {
-      covariate_name <- x$X[1]
+      covariate_name <- c(.fect_stored_covariates(x, Xs), x$X)[1]
     }
     if (!covariate_is_custom && !is.null(covariate_name)) {
       maintext <- paste("CATT by", covariate_name)
@@ -4387,7 +4394,7 @@ plot.fect <- function(
         X.vec <- as.vector(covariate)
       }
     } else {
-      X.vec <- as.vector(x[names(x) == "X"][2]$X[, , which(x$X == covariate_name)])
+      X.vec <- as.vector(Xs[, , .fect_covariate_index(x, Xs, covariate_name)])
     }
     X.cell <- X.vec ## every cell of the panel, for the replicates' cells
     X.vec <- X.vec[keep.pos]
@@ -4412,7 +4419,7 @@ plot.fect <- function(
 
       # Full covariate array (T x N x p) stored as the 2nd `X` entry
       X.full <- x[names(x) == "X"][2]$X
-      cov.idx <- which(x$X == covariate_name)[1]
+      cov.idx <- .fect_covariate_index(x, X.full, covariate_name)
       if (length(cov.idx) == 0) {
         stop("Cannot find the requested covariate in x$X.\n")
       }
@@ -5599,6 +5606,29 @@ plot.fect <- function(
   # - return.test=TRUE: list(p=..., test.out=...)
   # - return.data=TRUE: list(p=..., data=..., [test.out])
   return(finalize_plot_return(p, data = NULL, test.out = test.out))
+}
+
+
+## Internal: names of the covariates whose values are in `X.arr`, the array
+## stored in the fit, in the array's order. A covariate that fect() dropped
+## stays in fit$X, with an NA coefficient, but is not in the array.
+.fect_stored_covariates <- function(fit, X.arr) {
+  nm <- fit$X
+  if (length(nm) != dim(X.arr)[3]) nm <- nm[!is.na(as.vector(fit$beta))]
+  if (length(nm) != dim(X.arr)[3]) {
+    stop("Cannot match the names of the covariates to the values stored in the fit.\n")
+  }
+  nm
+}
+
+## Internal: position of covariate `name` in the stored array.
+.fect_covariate_index <- function(fit, X.arr, name) {
+  k <- match(name, .fect_stored_covariates(fit, X.arr))
+  if (is.na(k)) {
+    stop("\"", name, "\" was dropped from the model because its coefficient could not be ",
+         "estimated, so the fit does not store its values.\n", call. = FALSE)
+  }
+  k
 }
 
 

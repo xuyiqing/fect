@@ -7,6 +7,17 @@
 ## progress visibility. Shared fixtures live in helper-score-unify.R.
 ## ---------------------------------------------------------------
 
+## A small panel on purpose. Each fect_mspe() call refits the model k = 20
+## times, about 490 refits in this file, and the tests below check
+## arithmetic, structure and error messages, not estimates. So this file
+## replaces the shared out_base (200 units, 35 periods) with the same model
+## fitted to the helper's 50-unit, 20-period panel; the file then takes a
+## couple of minutes instead of more than half an hour.
+out_base <- suppressMessages(fect(
+  Y ~ D, data = ntdata, index = c("id", "time"), method = "ife", r = 2,
+  CV = FALSE, se = FALSE, parallel = FALSE
+))
+
 ## =================================================================
 ## S3: fect_mspe criterion support (updated for Phase 2)
 ## =================================================================
@@ -28,18 +39,19 @@ test_that("S3.1: Default criterion='mspe' matches old RMSE", {
 test_that("S3.2: All 7 criteria produce finite, positive scores", {
 
   skip_on_cran()
-  for (crit in c("mspe", "wmspe", "gmspe", "wgmspe", "mad",
-                 "moment", "gmoment")) {
+  ## The column of each criterion; [, col] stops if a column is missing.
+  crit_cols <- c(mspe = "MSPE", wmspe = "WMSPE", gmspe = "GMSPE",
+                 wgmspe = "WGMSPE", mad = "MAD",
+                 moment = "Moment", gmoment = "GMoment")
+  for (crit in names(crit_cols)) {
     res <- suppressWarnings(suppressMessages(
       fect_mspe(out_base, seed = 123, criterion = crit)
     ))
-    crit_upper <- toupper(crit)
-    if (crit_upper %in% names(res$summary)) {
-      expect_true(all(is.finite(res$summary[[crit_upper]])),
-                  info = paste("Criterion", crit, "should be finite"))
-      expect_true(all(res$summary[[crit_upper]] > 0),
-                  info = paste("Criterion", crit, "should be positive"))
-    }
+    score <- res$summary[, crit_cols[[crit]]]
+    expect_true(all(is.finite(score)),
+                info = paste("Criterion", crit, "should be finite"))
+    expect_true(all(score > 0),
+                info = paste("Criterion", crit, "should be positive"))
   }
 })
 

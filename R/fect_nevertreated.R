@@ -3291,6 +3291,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         Y.ct.full = Y.ct.full,
         Y = Y,
         D = D,
+        X = X, ## the covariate values, as the other estimators return them
         tr = tr,
         co = co,
         eff = eff,
