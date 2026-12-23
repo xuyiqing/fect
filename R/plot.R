@@ -4284,10 +4284,12 @@ plot.fect <- function(
       df_point$time <- TTT
       df_point$plot_type <- "calendar"
       plot_data$point <- df_point
-      df_fit <- as.data.frame(d2)
-      df_fit$time <- TTT.2
-      df_fit$plot_type <- "calendar"
-      plot_data$fit <- df_fit
+      if (has_fit) {
+        df_fit <- as.data.frame(d2)
+        df_fit$time <- TTT.2
+        df_fit$plot_type <- "calendar"
+        plot_data$fit <- df_fit
+      }
       if (exists("data.toplot", inherits = FALSE) && is.data.frame(data.toplot) && nrow(data.toplot) > 0) {
         tmp <- as.data.frame(data.toplot)
         tmp$plot_type <- "calendar"
@@ -4356,6 +4358,13 @@ plot.fect <- function(
     D.missing.vec[!id.cell] <- NA
     t.on.vec <- as.vector(x$T.on)
     t.on.vec[!id.cell] <- NA
+    ## a row without an outcome has no effect, and its covariates are stored
+    ## as 0, which is not a value of the covariate
+    if (!is.null(x$I.dat)) {
+      no.outcome <- which(as.vector(x$I.dat) == 0)
+      D.missing.vec[no.outcome] <- NA
+      t.on.vec[no.outcome] <- NA
+    }
 
     if (isTRUE(pretreatment)) {
       if (!is.numeric(num.pretreatment) || length(num.pretreatment) != 1 || is.na(num.pretreatment)) {

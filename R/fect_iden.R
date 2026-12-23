@@ -9,8 +9,11 @@
 #'
 #' @param x A \code{fect} object estimated with \code{cm = TRUE} and at least one covariate, so that \code{x$est.cm} exists.
 #' @param moderator Character scalar. Name of the moderator \eqn{M_{it}} (must be in `x$X`).
+#'   A covariate that \code{fect()} dropped because its coefficient could not
+#'   be estimated cannot be used here or in \code{covariates}.
 #' @param covariates Optional character vector. Names of other covariates \eqn{X_{it}}.
-#'   Default is all covariates in `x$X` except `moderator`.
+#'   Default is all covariates in `x$X` except `moderator` and any that
+#'   \code{fect()} dropped.
 #' @param quadratic Logical. Include quadratic terms \eqn{M_{it}^2} and \eqn{X_{it}^2}. Default TRUE.
 #' @param interaction Logical. Include interaction terms \eqn{M_{it} \times X_{it}}. Default TRUE.
 #'
@@ -51,14 +54,13 @@ fect_iden <- function(x,
     stop("`moderator` must be one of `x$X`.\n")
   }
 
-  if (is.null(covariates)) {
-    covariates <- setdiff(x$X, moderator)
-  }
-  if (!is.character(covariates)) {
-    stop("`covariates` must be a character vector.\n")
-  }
-  if (length(covariates) > 0 && any(!covariates %in% x$X)) {
-    stop("All `covariates` must be in `x$X`.\n")
+  if (!is.null(covariates)) {
+    if (!is.character(covariates)) {
+      stop("`covariates` must be a character vector.\n")
+    }
+    if (length(covariates) > 0 && any(!covariates %in% x$X)) {
+      stop("All `covariates` must be in `x$X`.\n")
+    }
   }
 
   # Extract covariate array (T x N x p) from the fect object.
@@ -76,6 +78,11 @@ fect_iden <- function(x,
   }
   if (is.null(X.arr) || length(dim(X.arr)) != 3) {
     stop("Cannot locate covariate array in `x`.\n")
+  }
+  ## x$X also names the covariates that fect() dropped; the array has only
+  ## the others, so positions are looked up by name
+  if (is.null(covariates)) {
+    covariates <- setdiff(.fect_stored_covariates(x, X.arr), moderator)
   }
 
   TT <- nrow(x$Y.dat)
@@ -105,13 +112,13 @@ fect_iden <- function(x,
   time <- rep(x$rawtime, times = N)
 
   # Extract moderator and covariates into vectors aligned with c(Y).
-  m_idx <- which(x$X == moderator)[1]
+  m_idx <- .fect_covariate_index(x, X.arr, moderator)
   M.vec <- c(X.arr[, , m_idx])
 
   X.dat <- list()
   if (length(covariates) > 0) {
     for (nm in covariates) {
-      idx <- which(x$X == nm)[1]
+      idx <- .fect_covariate_index(x, X.arr, nm)
       X.dat[[nm]] <- c(X.arr[, , idx])
     }
   }

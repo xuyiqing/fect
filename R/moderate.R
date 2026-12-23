@@ -1550,7 +1550,18 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
-        stop("No untreated periods follow a treatment spell.", call. = FALSE)
+        none <- !vapply(lv, function(k) any(co & mo$cells$g == k), logical(1))
+        if (all(none)) stop("No untreated periods follow a treatment spell.", call. = FALSE)
+        if (any(none)) {
+            stop("No untreated periods follow a treatment spell for ", mo$name, " = ",
+                 mo$levels[lv[none]], ", so there is no difference to report.", call. = FALSE)
+        }
+        stop("The carryover difference cannot be estimated. Untreated periods do follow a ",
+             "treatment spell for both values of ", mo$name, ", but once they are held out, ",
+             "too few untreated cells are left to estimate the period or unit effects for ",
+             mo$name, " = ",
+             paste(mo$levels[lv[is.na(pt[paste0("carrylev", lv, "_1")])]], collapse = " and "),
+             ".", call. = FALSE)
     }
     est <- do.call(rbind, lapply(seq_len(L), function(s) {
         nm <- c(paste0("carrylev", c(lv[["ref"]], lv[["tgt"]]), "_", s), paste0("carry_", s))

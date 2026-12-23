@@ -12,6 +12,13 @@ Estimates do not change. The intervals of the covariate plot do, for fits with s
   - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
 - **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
 
+## Fixed: estimands, `fect_iden()` and `fect_carryover()`
+
+- **`estimand(fit, "att", "overall")` on jackknife fits:** in panels with units treated from the first period on that leave treatment later, the standard error included treated cells that the estimate leaves out. It now uses the cells of the estimate. The estimate does not change.
+- **`estimand()` reads jackknife fits in which some leave-one-out refits failed.** It stopped before. The standard errors use the refits that worked, as the fit's own do.
+- **`fect_iden()` after `fect()` had dropped a covariate** could test another covariate than the one named, or stop. It now looks covariates up by name, leaves dropped ones out of the default list, and stops if you name one.
+- **`fect_carryover()` gives the right reason when it cannot report a difference.** It always said that no untreated periods follow a treatment spell. The cause can also be that only one group has such periods, or that their untreated outcomes cannot be estimated.
+
 ## The covariate plot, `plot(type = "hte")`
 
 - **The band now comes from the bootstrap or jackknife** in the default plot of a fit with `keep.sims = TRUE`: the curve is refitted in each draw, on that draw's treated cells. Plots with `pretreatment = TRUE`, `cm = TRUE` or `loess.fit = FALSE`, and plots of conformal fits, are as before.
@@ -21,6 +28,8 @@ Estimates do not change. The intervals of the covariate plot do, for fits with s
 - **Fixed: `id =` chose the wrong cells.** The plot now shows the treated cells of the units in `id`, and only those.
 - **Fixed: fits that use never-treated units as the comparison group** (such as `method = "gsynth"`) stopped with "subscript out of bounds". They now store the values of their covariates, as other fits do. The calendar plot with `covariate.value` works for them too. Refit to plot a fit saved with an earlier version.
 - **Fixed: the wrong covariate after `fect()` had dropped one.** When a covariate could not be estimated and was dropped, this plot and the calendar plot with `covariate.value` could use the values of another covariate, without a message, or stop. They now use the covariate you name, and stop if it is the dropped one.
+- **Fixed: missing outcomes.** A treated row without an outcome added a value 0 to the plot of a covariate with few values, and a point at 0 with `cm = TRUE`. Such rows are now left out.
+- **Fixed: the calendar plot.** With `normalize = TRUE`, `covariate.value` could miss cells, because the stored covariate values differed from the data in the last digit; refit to plot an older fit. `return.data = TRUE` without a smooth line stopped, and now returns the points.
 - **`return.data = TRUE`** also returns the smooth curve with its band, and the standard error, the number of draws and the type of interval.
 - **For the moderator of a `moderator =` fit, the plot stops** and names `fect_moderate()`, which reports effects by that moderator.
 
