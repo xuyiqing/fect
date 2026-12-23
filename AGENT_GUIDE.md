@@ -201,6 +201,9 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 ## Common mistakes to avoid
 
 - Do not invent arguments. Check `args(fect)` or `?fect` before using an option you have not seen work.
+- `estimand(fit, "aptt", "event.time")` stops when an average untreated outcome is less than 5 standard errors from zero:
+  the ratio has no interval you can trust there. Report the ATT in levels, or the point estimates from
+  `vartype = "none"` and say that they have no interval. Do not shift the outcome to get past the stop.
 - Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
   tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose
   treatment start is unknown, until they leave treatment. From 2.5.4 on, `estimand()` prints how many cells it leaves

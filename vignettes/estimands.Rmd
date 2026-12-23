@@ -98,6 +98,8 @@ $$
 
 Inside each bootstrap replicate, both the numerator and the denominator are recomputed and then divided. The bootstrap distribution is therefore a distribution of ratios, not a ratio of two distributions of means. This requires the cell-level imputed counterfactuals, which is why APTT needs `keep.sims = TRUE` at fit time.
 
+A ratio has no useful interval when its denominator may be zero. `estimand()` stops when, at some event time, the average untreated outcome is less than 5 of its own standard errors away from zero, and names the event times. An outcome that can be negative, or one that has been demeaned, often runs into this. Use `"att"` for such outcomes, or `vartype = "none"` for the point estimates alone. The section "When the APTT has no interval" of `?estimand` says how the cutoff was chosen.
+
 ```{r plot-aptt-event-time, eval = TRUE, fig.width = 6, fig.height = 4.5}
 aptt <- estimand(fit, "aptt", "event.time")
 esplot(aptt, Period = "event.time",

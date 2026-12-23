@@ -197,6 +197,24 @@ estimand(
   with \code{balance.period} or a conformal fit.
 }
 
+\section{When the APTT has no interval}{
+  The APTT divides the average effect by the average untreated outcome.
+  When that average may be zero, the ratio can be anything, and its standard
+  error and interval mean little. \code{estimand(fit, "aptt")} therefore
+  stops when, at some event time, the average untreated outcome is less than
+  5 of its own standard errors away from zero. The standard error comes from
+  the same bootstrap, parametric or jackknife replicates. The message names
+  the event times with their averages. \code{vartype = "none"} still returns
+  the point estimates.
+
+  The cutoff was chosen in simulations by a rule set in advance. With an
+  average two standard errors from zero, the standard error of the APTT was
+  typically eight times the one implied by the middle half of the draws; with
+  an average five standard errors away, 1.1 times. The cutoff is strict: in
+  those simulations about four in ten of the event times whose standard error
+  was sound also fell below it. It does not check anything else, such as the number of treated units.
+}
+
 \section{Numerical equality with existing slots}{
   \code{estimand(fit, "att", "event.time")} returns \code{estimate},
   \code{se}, \code{ci.lo}, \code{ci.hi} byte-identical to columns

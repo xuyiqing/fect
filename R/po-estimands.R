@@ -753,6 +753,23 @@ imputed_outcomes <- function(fit,
 #'   The tables do not take \code{direction = "off"}, a \code{test}, a fit
 #'   made with \code{balance.period} or a conformal fit.
 #'
+#' @section When the APTT has no interval:
+#'   The APTT divides the average effect by the average untreated outcome.
+#'   When that average may be zero, the ratio can be anything, and its standard
+#'   error and interval mean little. \code{estimand(fit, "aptt")} therefore
+#'   stops when, at some event time, the average untreated outcome is less than
+#'   5 of its own standard errors away from zero. The standard error comes from
+#'   the same bootstrap, parametric or jackknife replicates. The message names
+#'   the event times with their averages. \code{vartype = "none"} still returns
+#'   the point estimates.
+#'
+#'   The cutoff was chosen in simulations by a rule set in advance. With an
+#'   average two standard errors from zero, the standard error of the APTT was
+#'   typically eight times the one implied by the middle half of the draws; with
+#'   an average five standard errors away, 1.1 times. The cutoff is strict: in
+#'   those simulations about four in ten of the event times whose standard error
+#'   was sound also fell below it. It does not check anything else, such as the number of treated units.
+#'
 #' @section Numerical equality with existing slots:
 #'   \code{estimand(fit, "att", "event.time")} returns
 #'   \code{estimate}, \code{se}, \code{ci.lo}, \code{ci.hi}
@@ -1858,6 +1875,48 @@ estimand <- function(fit,
            .po_same_cells(test, direction), ")")
 }
 
+## Internal: the APTT is a ratio, and its interval means little when the
+## denominator, the average untreated outcome, may be zero. An event time gets
+## an interval only when that average is at least this many of its standard
+## errors away from zero (?estimand, "When the APTT has no interval").
+.aptt_min_z <- 5
+
+## Distance of the average untreated outcome `den` from zero in standard
+## errors: over the bootstrap or parametric draws `den_b`, or by the jackknife
+## formula. NULL without an average or with fewer than two draws: there is no
+## interval anyway.
+.aptt_z <- function(den, den_b, jackknife = FALSE) {
+    if (!is.finite(den) || sum(is.finite(den_b)) < 2L) return(NULL)
+    se <- if (jackknife) .jackknife_se(den, den_b) else stats::sd(den_b, na.rm = TRUE)
+    ## 0 / 0: the average is zero in every draw
+    if (is.finite(se) && se == 0) return(if (den == 0) 0 else Inf)
+    abs(den) / se
+}
+
+## The error for the event times `et` whose interval cannot be trusted.
+.aptt_stop <- function(et, den, z, jackknife, test, direction) {
+    stop("The APTT ", if (jackknife) "jackknife" else "bootstrap",
+         " is unreliable at event time", if (length(et) > 1L) "s", " ",
+         paste(et, collapse = ", "), ".\n  The APTT divides the average effect ",
+         "by the average untreated outcome,\n  which is here too close to zero ",
+         "for its sampling error (at least ", .aptt_min_z, "\n  standard errors ",
+         "are needed):\n",
+         paste0("    event time ", et, ": average ", signif(den, 3), ", ",
+                formatC(z, digits = 1, format = "f"),
+                " standard errors from zero", collapse = "\n"),
+         "\n\n  Options:\n    1. Use a different estimand: ",
+         .po_same_att(test, direction),
+         "\n       has no denominator\n    2. Get the point estimates alone:\n",
+         "         estimand(fit, \"aptt\", \"event.time\"",
+         .po_same_cells(test, direction),
+         ",\n                  vartype = \"none\")\n    3. Refit fect on an ",
+         "outcome whose untreated average is away from\n       zero, if such a ",
+         "scale makes sense: a percentage effect depends\n       on where the ",
+         "outcome's zero is",
+         call. = FALSE)
+}
+
+
 ## Compute per-event-time APTT with bootstrap CI.
 .compute_aptt_event_time <- function(fit, conf.level, ci.method, vartype,
                                       direction, test = "none") {
@@ -1883,6 +1942,9 @@ estimand <- function(fit,
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
+    is_jack <- isTRUE(fit$vartype == "jackknife")
+    ## event times whose average untreated outcome is too close to zero
+    weak <- NULL
 
     for (k in seq_along(ets)) {
         et <- ets[k]
@@ -1904,13 +1966,14 @@ estimand <- function(fit,
 
         ## Bootstrap / jackknife distribution per replicate.
         if (nboots > 0L && vartype != "none") {
-            if (isTRUE(fit$vartype == "jackknife")) {
+            if (is_jack) {
                 ## Jackknife branch: column-drop masking for TT x (N-1) x N eff.boot.
                 ## For each replicate j (unit j dropped), extract the surviving cells
                 ## and compute per-replicate APTT.
                 keep_cols <- seq_len(ncol(fit$D.dat))
                 out <- .jack_left_out(fit)
                 theta_j <- numeric(nboots)
+                den_j   <- rep(NA_real_, nboots)
                 for (j in seq_len(nboots)) {
                     ## Build TT x (N-1) masks aligned with eff.boot[,,j].
                     kcols <- keep_cols[-out[j]]
@@ -1925,11 +1988,17 @@ estimand <- function(fit,
                     w_j       <- if (is.null(Wm)) NULL else
                                      Wm[, kcols, drop = FALSE][cm_j_full]
                     denom_j   <- .po_wmean(Y0_j_v, w_j)
+                    den_j[j]  <- denom_j
                     if (is.finite(denom_j) && abs(denom_j) > 1e-10) {
                         theta_j[j] <- .po_wmean(eff_j_v, w_j) / denom_j
                     } else {
                         theta_j[j] <- NA_real_
                     }
+                }
+                z_den <- .aptt_z(den, den_j, jackknife = TRUE)
+                if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
+                    weak <- rbind(weak, c(et, den, z_den))
+                    next
                 }
                 theta_valid <- theta_j[is.finite(theta_j)]
                 N_eff <- length(theta_valid)
@@ -1947,33 +2016,18 @@ estimand <- function(fit,
                 ## observed outcome of its source cell.
                 num_b <- rep(NA_real_, nboots)
                 den_b <- rep(NA_real_, nboots)
-                has_b <- logical(nboots)
                 for (b in seq_len(nboots)) {
                     rc <- .po_replicate_cells(fit, cell_mask & has_y, b)
                     if (length(rc$eff) == 0L) next  # no unit of this group drawn
-                    has_b[b] <- TRUE
                     w_b <- if (is.null(Wm)) NULL else Wm[rc$orig]
                     num_b[b] <- .po_wmean(rc$eff, w_b)
                     den_b[b] <- .po_wmean(fit$Y.dat[rc$orig] - rc$eff, w_b)
                 }
 
-                ## Hard-error on cell-drop pathology (v2.4.2+).
-                ## See .compute_log_att_event_time for the full rationale.
-                ## For APTT specifically: when E(Y0_b) crosses zero in any
-                ## replicate, the denominator blows up (or flips sign),
-                ## producing wildly unstable per-replicate APTT values.
-                ## A replicate that drew no unit of this group with an outcome has no
-                ## denominator at all; it is a missing draw (NA), not a bad one.
-                n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
-                if (n_bad_reps > 0L) {
-                    same <- .po_same_cells(test, direction)
-                    pct_bad <- 100 * n_bad_reps / nboots
-                    stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: %s\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
-                        as.character(et), den, n_bad_reps,
-                        nboots, pct_bad,
-                        .po_same_att(test, direction), same
-                    ), call. = FALSE)
+                z_den <- .aptt_z(den, den_b)
+                if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
+                    weak <- rbind(weak, c(et, den, z_den))
+                    next
                 }
 
                 aptt_b <- num_b / den_b
@@ -1999,6 +2053,9 @@ estimand <- function(fit,
                 ci_hi[k]  <- ci$ci.hi
             }
         }
+    }
+    if (!is.null(weak)) {
+        .aptt_stop(weak[, 1], weak[, 2], weak[, 3], is_jack, test, direction)
     }
 
     used_vartype <- if (vartype == "none") "none"
