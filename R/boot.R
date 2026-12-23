@@ -461,11 +461,14 @@ trim_closure_env <- function(fun) {
   boot$balance.att <- mark(boot$balance.att, balance.time, T.on.balance)
   if (any(treated)) {
     boot$att.avg <- boot$att.avg.unit <- NA_real_
+    boot$eff.calendar[rowSums(treated, na.rm = TRUE) > 0] <- NA_real_
     ## the smoothed calendar effects use every period
     boot$eff.calendar.fit[] <- NA_real_
   }
-  if (!is.null(T.on.balance) && any(treated & !is.na(T.on.balance))) {
-    boot$balance.avg.att <- NA_real_
+  if (!is.null(T.on.balance) && any(lost & !is.na(T.on.balance))) {
+    ## missing when a treated cell is lost; a lost cell before treatment is not
+    ## part of this average
+    boot$balance.avg.att <- mean(boot$eff[which(!is.na(T.on.balance) & D == 1)])
   }
   if (!is.null(placebo.period)) {
     if (within(T.on, placebo.period)) boot$att.placebo <- NA_real_
@@ -2217,7 +2220,12 @@ fect_boot <- function(
               time.on.seq.group = group.time.on,
               time.off.seq.group = group.time.off,
               time.on.seq = time.on,
-              time.off.seq = time.off
+              time.off.seq = time.off,
+              ## without these a refit reported only the event times it has
+              time.on.seq.W = time.on.W,
+              time.off.seq.W = time.off.W,
+              time.on.carry.seq = carry.time,
+              time.on.balance.seq = balance.time
             ),
             silent = TRUE
           )
@@ -3687,7 +3695,7 @@ fect_boot <- function(
 
   ## ATT estimates
   if (vartype == "jackknife") {
-    att.j <- jackknifed(att, att.boot, alpha, quantile.CI = quantile.CI)
+    att.j <- jackknifed(att, att.boot, alpha, quantile.CI = quantile.CI, lost = any(boot.lost))
     att.bound <- cbind(
       att + qnorm(alpha) * att.j$se,
       att + qnorm(1 - alpha) * att.j$se
@@ -3768,7 +3776,8 @@ fect_boot <- function(
         att.off,
         att.off.boot,
         alpha,
-        quantile.CI = quantile.CI
+        quantile.CI = quantile.CI,
+        lost = any(boot.lost)
       )
       est.att.off <- cbind(
         att.off,
@@ -3827,7 +3836,8 @@ fect_boot <- function(
         balance.att,
         balance.att.boot,
         alpha,
-        quantile.CI = quantile.CI
+        quantile.CI = quantile.CI,
+        lost = any(boot.lost)
       )
       est.balance.att <- cbind(
         balance.att,
@@ -5596,7 +5606,8 @@ jackknifed <- function(
   x, ## ols estimates
   y,
   alpha,
-  quantile.CI = FALSE
+  quantile.CI = FALSE,
+  lost = FALSE ## some refits lost effects: the rows of y differ in their NAs
 ) {
   ## sub-sample ols estimates)
 
@@ -5611,7 +5622,9 @@ jackknifed <- function(
 
   Ysd <- sqrt(Yvar / vn) ## jackknife se
 
-  vcov_matrix <- 1 / vn * cov(t(Y), use = "pairwise.complete.obs")
+  vcov_matrix <- cov(t(Y), use = "pairwise.complete.obs")
+  ## the same diagonal; with unequal counts, 1 / vn alone is not symmetric
+  vcov_matrix <- if (lost) vcov_matrix / sqrt(outer(vn, vn)) else 1 / vn * vcov_matrix
 
   if (quantile.CI == FALSE) {
     CI.l <- Ysd * qnorm(alpha / 2) + c(x)
