@@ -38,7 +38,7 @@ plot(out.fect, main = "Estimated ATT (FEct)", ylab = "Effect of D on Y")
 ## ----simdata_fect, eval=TRUE, cache = TRUE, message = FALSE, results = 'hide'----
 out.fect <- fect(Y ~ D + X1 + X2, data = sim_base, index = c("id","time"),
   method = "fe", force = "two-way", se = TRUE, seed = 1234,
-  parallel = TRUE, cores = 16, nboots = 1000)
+  parallel = TRUE, cores = 16, nboots = 1000, keep.sims = TRUE)
 
 
 ## ----fect_plot_nse, fig.width = 6, fig.height = 4.5---------------------------
@@ -209,6 +209,11 @@ plot(out.w, main = "Estimated Weighted ATT")
 
 ## ----fect_calendar, warning = FALSE, fig.width = 6, fig.height = 4.5----------
 plot(out.fect, type = "calendar", xlim = c(1, 35))
+
+
+## ----fect_calendar_table------------------------------------------------------
+est.calendar <- estimand(out.fect, "att", "calendar.time")
+head(est.calendar)
 
 
 ## ----fect_hte, warning = FALSE, fig.width = 6, fig.height = 4.5---------------

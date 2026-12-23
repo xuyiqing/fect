@@ -1,4 +1,31 @@
 <!-- markdownlint-disable MD025 -->
+# fect 2.5.4
+
+Estimates do not change. The intervals of the covariate plot do, for fits with stored bootstrap draws.
+
+## New
+
+- **ATT by calendar time and by cohort as tables.** `estimand(fit, "att", "calendar.time")` and `estimand(fit, "att", "cohort")` split the treated cells of the overall ATT into one row per calendar period or per cohort (units first treated in the same period), with standard errors and intervals from the stored bootstrap or jackknife draws.
+  - Three new columns give the cells with an estimate (`n_est`), their total weight (`weight`) and the draws that contain the row (`n_draws`). A row found in fewer than half of the draws has no interval.
+  - The average of the rows, weighted by `weight`, is the overall ATT.
+- **`unsupported = "drop"` in `fect_moderate()` and `fect_pb()`.** With a continuous moderator, how a period's effect changes with the moderator can be estimated only if the period's untreated cells have at least two different moderator values. In periods that fail this, the default, `"reference"`, keeps the treated cells and uses the first period's value for the missing part, as before. `"drop"` leaves these cells out of the estimate, of the refits that hold out pre-treatment periods, and of every draw.
+  - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
+- **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
+
+## The covariate plot, `plot(type = "hte")`
+
+- **The band now comes from the bootstrap or jackknife** in the default plot of a fit with `keep.sims = TRUE`: the curve is refitted in each draw, on that draw's treated cells. Plots with `pretreatment = TRUE`, `cm = TRUE` or `loess.fit = FALSE`, and plots of conformal fits, are as before.
+  - The band of earlier versions comes from the loess fit alone and treats cells as independent, so it was too narrow. `hte.band = "cell"` still draws it, and so does a fit without stored draws, with a message.
+  - Near the ends of the covariate, few units support the curve and the new band is still too narrow. `?plot.fect` gives the coverage we found in simulations.
+  - The curve and the points do not change.
+- **Fixed: `id =` chose the wrong cells.** The plot now shows the treated cells of the units in `id`, and only those.
+- **`return.data = TRUE`** also returns the smooth curve with its band, and the standard error, the number of draws and the type of interval.
+- **For the moderator of a `moderator =` fit, the plot stops** and names `fect_moderate()`, which reports effects by that moderator.
+
+## Manual
+
+- The imputation estimator chapter has a new section, "How effects vary". It covers effects over time and across a covariate, and says what each assumes.
+
 # fect 2.5.3
 
 Calls without `moderator` do not change, except for two fixes for binary outcomes.

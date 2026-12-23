@@ -30,7 +30,7 @@ A plot type can only draw what the fit stores. The table lists, for each `type`,
 | `"status"` | Any fit. | Draws the plot. |
 | `"box"` | Any fit. | Draws the plot (it uses the cell-level effects). |
 | `"calendar"` | Any fit. A conformal fit has no smoothed band. | Point estimates and the loess curve, with a message. |
-| `"heterogeneous"` (or `"hte"`) | `covariate`: the name of a covariate in the fit (`x$X`), or a T x N matrix of values for the fit's units and periods. `cm = TRUE` needs a fit made with `cm = TRUE`. | Draws the plot; its band does not come from `se`. |
+| `"heterogeneous"` (or `"hte"`) | `covariate`: the name of a covariate in the fit (`x$X`), or a T x N matrix of values for the fit's units and periods. `cm = TRUE` needs a fit made with `cm = TRUE`. | Draws the plot; its band then comes from the loess fit alone, and a message says so. |
 | `"factors"`, `"loadings"` | `method = "ife"` or `"gsynth"` with at least one factor (`x$r.cv >= 1`). | Draws the plot. |
 | `"loading.overlap"` | The same as `"factors"`. | Draws the plot. |
 | `"sens"`, `"sens_es"` | The output of `fect_sens()` ([Chapter @sec-panel-sens]). | --- |
@@ -558,7 +558,7 @@ plot(out.hh, type = "calendar", xlim = c(1995, 2009),
 
 ### HTE by covariate (`type = "hte"`)
 
-The `"hte"` plot (or equivalently `"heterogeneous"`) displays the conditional average treatment effect (CATT) as a function of a pre-treatment covariate. The `covariate` argument specifies which variable to use. The blue curve is a loess fit, and the band is a 95% interval from the loess fit's own standard errors (it does not use the bootstrap or clustering); the red dashed line marks the overall ATT; and a histogram at the bottom shows the covariate distribution.
+The `"hte"` plot (or equivalently `"heterogeneous"`) displays the conditional average treatment effect (CATT) as a function of a pre-treatment covariate. The `covariate` argument specifies which variable to use. The blue curve is a loess fit, the red dashed line marks the overall ATT, and a histogram at the bottom shows the covariate distribution. The band is a 95% interval. It comes from the bootstrap or jackknife when the fit has `keep.sims = TRUE`. Otherwise it comes from the loess fit's own standard errors, which ignore clustering, and a message says so. `hte.band = "cell"` asks for this second band.
 
 ```{r plot-hte-covariate}
 plot(out, type = "hte", covariate = "cand_B_all",
@@ -576,7 +576,7 @@ plot(out, type = "hte", covariate = "cand_H_all",
      ylab = "Effect on Asian Donation Share")
 ```
 
-Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE). Axis, text size, and color parameters apply as usual. For the estimands behind a comparison of effects across moderator groups, and the tools that estimate and check them, see [Chapter @sec-ddd].
+Key parameters for HTE plots: `covariate` (required), `covariate.labels` (for discrete covariates), `show.count` (toggle covariate histogram, default TRUE), `id` (show only the treated cells of these units), `hte.band` (`"bootstrap"`, the default, or `"cell"`). Axis, text size, and color parameters apply as usual. For the estimands behind a comparison of effects across moderator groups, and the tools that estimate and check them, see [Chapter @sec-ddd].
 
 ### Outcome-model causal moderation (`cm = TRUE`) {#sec-plots-cm}
 

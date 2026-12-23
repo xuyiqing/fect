@@ -189,7 +189,11 @@ em.c <- fect_moderate(fit.c, nboots = 200, seed = 1)
 em.c
 ```
 
-For `Y_c`, the least-squares slope is 0.37 with a 95% interval of [0.20, 0.57], and the average slope is 0.43 with a 95% interval of [0.20, 0.67]; both intervals cover the true slope of 0.5. Calling `plot(em.c, type = "curve")` draws the moderator-curve plot, placing the kernel curve of post-treatment gaps next to the same curve for held-out gaps (the last three pre-treatment periods held out of the first stage; see [Section @sec-ddd-diagnostics]).
+For `Y_c`, the least-squares slope is 0.37 with a 95% interval of [0.20, 0.57], and the average slope is 0.43 with a 95% interval of [0.20, 0.67]; both intervals cover the true slope of 0.5.
+
+The first stage can estimate how a period's effect changes with the moderator only if the untreated cells of that period have at least two different moderator values. Otherwise it sets the part it cannot estimate to its value in the first period of the panel and keeps the treated cells. A message gives their number, which is also in `n.unsupported`. To leave these cells out, set `unsupported = "drop"` in `fect_moderate()` or `fect_pb()`. They are then left out of the estimate, of the refits that hold out pre-treatment periods ([Section @sec-ddd-diagnostics]), and of every bootstrap draw. With a discrete moderator, treated cells in a period without untreated cells of their group are always left out.
+
+Calling `plot(em.c, type = "curve")` draws the moderator-curve plot, placing the kernel curve of post-treatment gaps next to the same curve for held-out gaps (the last three pre-treatment periods held out of the first stage; see [Section @sec-ddd-diagnostics]).
 
 ```{r cont_curve, cache = TRUE, fig.width = 8, fig.height = 4.5}
 plot(em.c, type = "curve")
@@ -378,4 +382,5 @@ The joint Wald test does not reject ($p = 0.65$), consistent with parallel bias 
 | `fect_carryover()` | gaps by group in the untreated periods right after a treatment spell ends |
 | `plot(<fect_pb>)` | parallel bias plot |
 | `plot(<fect_moderate>, type = "curve")` | moderator-curve plot |
+| `unsupported = "drop"` | in `fect_moderate()` and `fect_pb()`, continuous moderator: leave out treated and held-out cells in periods where the untreated cells have fewer than two moderator values |
 | `vartype = "jackknife"` | in every function above: leave-one-unit-out (or cluster) jackknife instead of the bootstrap |
