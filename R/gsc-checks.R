@@ -513,20 +513,30 @@ plot.fect_overlap <- function(x, type = c("gap", "percentile"), units = NULL, ..
 ## The check at the chosen rank
 ## ---------------------------------------------------------------------------
 
+## Which treated units have an outcome before their first treatment? The others
+## have no unit effect, loadings or effects.
+.gsc_has_pre <- function(fit) {
+    D <- fit$D.dat[, fit$tr, drop = FALSE] == 1
+    obs <- fit$I.dat[, fit$tr, drop = FALSE] == 1
+    vapply(seq_along(fit$tr), function(j) any(obs[, j] & cumsum(D[, j]) == 0), TRUE)
+}
+
 ## The parts of a GSC fit that the rank rule and the loading check need, for
 ## the fit's treated units: the outcome net of the grand mean, time effects
 ## and covariates (R), the regressors of each unit's loading regression (Z:
 ## an intercept with unit effects, and the factors), and the pretreatment and
 ## post-treatment cells. Checks that a regression on all pretreatment periods
 ## reproduces fect's own unit effects and loadings.
+## Units without a pre-treatment outcome have no effects and are left out.
 .gsc_treated_parts <- function(fit) {
-    tr <- fit$tr
+    use <- .gsc_has_pre(fit)
+    tr <- fit$tr[use]
     T <- nrow(fit$Y.dat)
     r <- if (is.null(fit$factor)) 0L else ncol(as.matrix(fit$factor))
     has.a <- fit$force %in% c(1, 3)
     F <- if (r > 0) as.matrix(fit$factor) else matrix(0, T, 0)
-    A <- if (has.a) as.vector(fit$alpha.tr) else rep(0, length(tr))
-    L <- if (r > 0) as.matrix(fit$lambda.tr) else matrix(0, length(tr), 0)
+    A <- if (has.a) as.vector(fit$alpha.tr)[use] else rep(0, length(tr))
+    L <- if (r > 0) as.matrix(fit$lambda.tr)[use, , drop = FALSE] else matrix(0, length(tr), 0)
     M <- fit$Y.ct[, tr, drop = FALSE] - outer(rep(1, T), A) - F %*% t(L)
     R <- fit$Y.dat[, tr, drop = FALSE] - M
     obs <- fit$I.dat[, tr, drop = FALSE] == 1
@@ -556,7 +566,7 @@ plot.fect_overlap <- function(x, type = c("gap", "percentile"), units = NULL, ..
 .gsc_control_loadings <- function(fit) {
     r <- if (is.null(fit$factor)) 0L else ncol(as.matrix(fit$factor))
     if (r == 0) return(NULL)
-    co <- fit$co; tr <- fit$tr
+    co <- fit$co; tr <- fit$tr[.gsc_has_pre(fit)]
     T <- nrow(fit$Y.dat)
     has.a <- fit$force %in% c(1, 3)
     F <- as.matrix(fit$factor)
@@ -633,8 +643,9 @@ plot.fect_overlap <- function(x, type = c("gap", "percentile"), units = NULL, ..
 .loading_table <- function(fit, level = 0.95) {
     Lco <- .gsc_control_loadings(fit)
     if (is.null(Lco)) return(NULL)
-    Ltr <- as.matrix(fit$lambda.tr)
-    ids <- as.character(fit$id[fit$tr])
+    use <- .gsc_has_pre(fit)
+    Ltr <- as.matrix(fit$lambda.tr)[use, , drop = FALSE]
+    ids <- as.character(fit$id[fit$tr[use]])
     P <- .gsc_treated_parts(fit)
     r <- ncol(Ltr)
     inside <- vapply(seq_len(nrow(Ltr)), function(i) .gsc_in_hull(Lco, Ltr[i, ]), TRUE)
@@ -654,7 +665,7 @@ plot.fect_overlap <- function(x, type = c("gap", "percentile"), units = NULL, ..
     list(table = data.frame(unit = ids, in.hull = inside, d2 = d2, flagged = flagged,
                             stringsAsFactors = FALSE),
          Lco = Lco, Ltr = Ltr, cutoff = cutoff,
-         window = sum(rowMeans(fit$D.dat[, fit$tr, drop = FALSE] == 0) >= 0.5))
+         window = sum(rowMeans(fit$D.dat[, fit$tr[use], drop = FALSE] == 0) >= 0.5))
 }
 
 #' Loading check at the chosen rank

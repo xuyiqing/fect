@@ -107,16 +107,20 @@ test_that("A1: placebo event-time, aptt and log.att use the replicate's cells", 
                            mean(c(0.2, -0.3)))),
                tolerance = 1e-12)
 
-  ## aptt = mean(eff_b) / mean(Y - eff_b) over each replicate's cells.
-  ## event time 1: (t3, u2) Y = 30 and (t2, u3) Y = 50
-  aptt1 <- c(mean(c(7, 8)) / mean(c(50 - 7, 50 - 8)),
-             mean(c(6, 10)) / mean(c(30 - 6, 50 - 10)),
-             mean(c(9, 5)) / mean(c(30 - 9, 30 - 5)))
-  ## event time 2: (t3, u3) Y = 52; replicate 3 drew no unit 3
-  aptt2 <- c(mean(c(9, 11)) / mean(c(52 - 9, 52 - 11)), 12 / (52 - 12))
-  ap <- fect::estimand(fit, "aptt", "event.time", ci.method = "normal")
+  ## aptt = mean(eff_b) / mean(Y - eff_b) over each replicate's cells. It stops
+  ## when the mean of Y - eff is within 5 of its standard errors of zero, as at
+  ## event time 1 here (31.5, SE 9.8), so this part adds 100 to every outcome.
+  fit_ap <- fit
+  fit_ap$Y.dat <- fit$Y.dat + 100
+  ## event time 1: (t3, u2) Y = 130 and (t2, u3) Y = 150
+  aptt1 <- c(mean(c(7, 8)) / mean(c(150 - 7, 150 - 8)),
+             mean(c(6, 10)) / mean(c(130 - 6, 150 - 10)),
+             mean(c(9, 5)) / mean(c(130 - 9, 130 - 5)))
+  ## event time 2: (t3, u3) Y = 152; replicate 3 drew no unit 3
+  aptt2 <- c(mean(c(9, 11)) / mean(c(152 - 9, 152 - 11)), 12 / (152 - 12))
+  ap <- fect::estimand(fit_ap, "aptt", "event.time", ci.method = "normal")
   expect_equal(ap$event.time, c(1, 2))
-  expect_equal(ap$estimate, c(8.5 / mean(c(22, 41)), 10 / 42),
+  expect_equal(ap$estimate, c(8.5 / mean(c(122, 141)), 10 / 142),
                tolerance = 1e-12)
   expect_equal(ap$se, c(stats::sd(aptt1), stats::sd(aptt2)), tolerance = 1e-12)
 

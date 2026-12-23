@@ -2959,7 +2959,6 @@ fect.default <- function(
             call. = FALSE
         )
     }
-
     ## message("\nOK2\n")
     ## 3. relative period, counted over every period in the data. (Before
     ## 2.5.4 the count skipped the periods dropped above, so the event times
@@ -3190,6 +3189,27 @@ fect.default <- function(
                 X.gamma <- X.gamma[, rm.id.2.diff, , drop = FALSE]
                 X.kappa <- X.kappa[, rm.id.2.diff, , drop = FALSE]
             }
+        }
+    }
+
+    ## With never-treated units as the comparison group, a treated unit's own
+    ## effect and loadings come from its outcomes before the first treatment.
+    ## The units without any are left out of the averages; here nothing would be
+    ## left. A placebo test holds out some of these outcomes. Without unit
+    ## effects, cross-validation falls back to a model without factors.
+    if ((force %in% c(1, 3) || (min(r) > 0 && !isTRUE(as.logical(CV)))) &&
+        (method == "gsynth" || identical(time.component.from, "nevertreated"))) {
+        seen <- colSums(D == 1 & I == 1) > 0
+        before <- colSums(II == 1 & apply(D == 1, 2, cumsum) == 0) > 0
+        if (any(seen) && !any(seen & before)) {
+            stop(
+                "No treated unit has an outcome before its first treatment",
+                if (placeboTest == TRUE) " outside the placebo periods", ". ",
+                "With never-treated units as the comparison group ",
+                "(time.component.from = \"nevertreated\"), no effect can be ",
+                "estimated.",
+                call. = FALSE
+            )
         }
     }
 
@@ -4037,6 +4057,7 @@ fect.default <- function(
 
         jj <- length(pre.term)
         pre.term <- sort(pre.term, decreasing = TRUE)
+        lone.loo <- integer(0)
 
         for (kk in pre.term) {
             placebo.pos <- which(T.on == kk)
@@ -4216,6 +4237,7 @@ fect.default <- function(
 
                 p.est.att <- p.out$est.att
                 p.att.bound <- p.out$att.bound
+                lone.loo <- union(lone.loo, p.out$lone.period)
                 p.pos <- which(as.numeric(rownames(p.est.att)) == kk)
                 pre.est.att[jj, ] <- p.est.att[p.pos, ]
                 pre.att.bound[jj, ] <- p.att.bound[p.pos, ]
@@ -4265,6 +4287,8 @@ fect.default <- function(
                 jj <- jj - 1
             }
         }
+
+        if (length(lone.loo) > 0L) out$lone.period.loo <- lone.loo
 
         pre.est.group.output <- NULL
         if (!is.null(group)) {
@@ -4913,6 +4937,42 @@ fect.default <- function(
     }
     output$boot.niter <- NULL
     output$n.boot.fail <- NULL
+    ## Jackknife: the refit without the only untreated unit of a period has no
+    ## effects there, and no other refit shows that unit's error. The fits that
+    ## hold out one pre-treatment period at a time (loo) can add such periods.
+    lone.all <- list(output$lone.period, setdiff(output$lone.period.loo, output$lone.period))
+    for (k.lone in which(lengths(lone.all) > 0L)) {
+        lone <- as.character(.time_label(time.uni[sort(lone.all[[k.lone]])]))
+        message(
+            if (k.lone == 2L) "In the leave-one-period-out fits (loo), only one " else "Only one ",
+            if (identical(time.component.from, "nevertreated") || method == "gsynth") "never-treated" else "untreated",
+            " unit has an outcome in ",
+            if (length(lone) > 1L) "each of the periods " else "period ",
+            paste(utils::head(lone, 10), collapse = ", "),
+            if (length(lone) > 10L) ", ...",
+            ". The jackknife cannot measure the error of such a unit: the ",
+            "standard error of an effect there is too small, and that of an ",
+            "average that includes such effects is unreliable. Tests that use ",
+            "them reject too often."
+        )
+    }
+    output$lone.period.loo <- NULL
+    output$lone.period <- NULL
+    ## The never-treated estimators fit a treated unit's own effect and loadings
+    ## on its outcomes before the first treatment.
+    if (identical(time.component.from, "nevertreated") || method == "gsynth") {
+        no.pre <- colSums(D == 1 & I == 1) > 0 &
+            colSums(!is.na(output$eff) & D == 1) == 0
+        if (any(no.pre)) {
+            message(
+                sum(no.pre), if (sum(no.pre) > 1L) " treated units have" else " treated unit has",
+                " no outcome before the first treatment that the model can use. ",
+                "With never-treated units as the comparison group, the effects ",
+                "of such a unit cannot be estimated. The averages leave ",
+                if (sum(no.pre) > 1L) "them" else "it", " out."
+            )
+        }
+    }
     output$para.sim.check <- NULL
 
     ## Surface the user's group.fe input on the fit object so print/summary

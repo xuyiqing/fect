@@ -5701,6 +5701,10 @@ plot.fect <- function(
   n <- s1 <- s2 <- numeric(length(at))
   for (b in seq_len(B)) {
     rc <- .po_replicate_cells(fit, cells, b)
+    ## a jackknife refit without the effect of a plotted cell gives no curve
+    ## (see .jack_effects())
+    if (identical(fit$vartype, "jackknife") &&
+        any(is.na(rc$eff) & !is.na(fit$eff[rc$orig]))) next
     xb <- m[rc$orig]
     ok <- is.finite(xb) & is.finite(rc$eff)
     xb <- xb[ok]

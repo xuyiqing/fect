@@ -83,7 +83,9 @@ A typical sequence:
 Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` chooses how:
 
 - `"bootstrap"` (the default) resamples whole units, or clusters with `cl = "column"`. It needs many treated units.
-- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units.
+- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units. When only one untreated
+  unit has an outcome in a period, `fect()` says so: the standard error of an effect in that period is too small, and
+  that of an average that includes it is unreliable. Tell the user.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.
@@ -199,6 +201,9 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 ## Common mistakes to avoid
 
 - Do not invent arguments. Check `args(fect)` or `?fect` before using an option you have not seen work.
+- `estimand(fit, "aptt", "event.time")` stops when an average untreated outcome is less than 5 standard errors from zero:
+  the ratio has no interval you can trust there. Report the ATT in levels, or the point estimates from
+  `vartype = "none"` and say that they have no interval. Do not shift the outcome to get past the stop.
 - Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
   tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose
   treatment start is unknown, until they leave treatment. From 2.5.4 on, `estimand()` prints how many cells it leaves

@@ -120,6 +120,27 @@ test_that("P.2: IFE notyettreated treated_units serial == parallel", {
   expect_identical(fit_seq$att.avg, fit_par$att.avg)
 })
 
+## simdata without the treated units that have no outcome before their first
+## treatment. With never-treated units as the comparison group the effects of
+## such a unit cannot be estimated.
+.nt_simdata <- function() {
+  d <- simdata[order(simdata$id, simdata$time), ]
+  since.first <- stats::ave(d$D, d$id, FUN = cummax) == 1
+  d[d$id %in% unique(d$id[!since.first & !is.na(d$Y)]), ]
+}
+
+## The fits in P.3 to P.6 against the stored ones, which an earlier version of
+## fect made on the same data: the ATT by event time and the mean effect of each
+## unit over all periods are the same. The stored files have no overall ATT,
+## because that version also averaged the untreated periods after a unit's first
+## treated one. The overall ATT is checked against the mean over the treated cells.
+expect_nt_fit <- function(fit, stored) {
+  expect_identical(fit$time, stored$time)
+  expect_identical(fit$att, stored$att)
+  expect_identical(unname(colMeans(fit$eff)), stored$eff.unit)
+  expect_equal(fit$att.avg, mean(fit$eff[fit$D.dat == 1]), tolerance = 1e-12)
+}
+
 ## -- P.3  IFE x nevertreated x all_units (helper-migration fixture) --
 ## Note: simdata triggers the nevertreated early-exit path
 ## (insufficient pre-treatment records -> r.cv=0, CV.out=NULL).
@@ -136,7 +157,7 @@ test_that("P.3: IFE nevertreated all_units — helper migration preserves output
   fit_new <- suppressWarnings(suppressMessages(
     fect::fect(
       Y ~ D,
-      data      = simdata,
+      data      = .nt_simdata(),
       index     = c("id", "time"),
       method    = "ife",
       r         = 0:3,
@@ -160,7 +181,7 @@ test_that("P.3: IFE nevertreated all_units — helper migration preserves output
       info = sprintf("CV.out max diff = %.2e (tolerance 1e-10)", cv_diff))
   }
 
-  expect_identical(fit_new$att.avg, fixture$att.avg)
+  expect_nt_fit(fit_new, fixture)
 })
 
 ## -- P.4  IFE x nevertreated x treated_units (helper-migration fixture) --
@@ -175,7 +196,7 @@ test_that("P.4: IFE nevertreated treated_units — helper migration preserves ou
   fit_new <- suppressWarnings(suppressMessages(
     fect::fect(
       Y ~ D,
-      data      = simdata,
+      data      = .nt_simdata(),
       index     = c("id", "time"),
       method    = "ife",
       r         = 0:3,
@@ -198,7 +219,7 @@ test_that("P.4: IFE nevertreated treated_units — helper migration preserves ou
       info = sprintf("CV.out max diff = %.2e (tolerance 1e-10)", cv_diff))
   }
 
-  expect_identical(fit_new$att.avg, fixture$att.avg)
+  expect_nt_fit(fit_new, fixture)
 })
 
 ## -- P.5  CFE x nevertreated x all_units (helper-migration fixture) --
@@ -213,7 +234,7 @@ test_that("P.5: CFE nevertreated all_units — helper migration preserves output
   fit_new <- suppressWarnings(suppressMessages(
     fect::fect(
       Y ~ D,
-      data      = simdata,
+      data      = .nt_simdata(),
       index     = c("id", "time"),
       method    = "cfe",
       r         = 0:3,
@@ -236,7 +257,7 @@ test_that("P.5: CFE nevertreated all_units — helper migration preserves output
       info = sprintf("CV.out max diff = %.2e (tolerance 1e-10)", cv_diff))
   }
 
-  expect_identical(fit_new$att.avg, fixture$att.avg)
+  expect_nt_fit(fit_new, fixture)
 })
 
 ## -- P.6  CFE x nevertreated x treated_units (helper-migration fixture) --
@@ -251,7 +272,7 @@ test_that("P.6: CFE nevertreated treated_units — helper migration preserves ou
   fit_new <- suppressWarnings(suppressMessages(
     fect::fect(
       Y ~ D,
-      data      = simdata,
+      data      = .nt_simdata(),
       index     = c("id", "time"),
       method    = "cfe",
       r         = 0:3,
@@ -274,7 +295,30 @@ test_that("P.6: CFE nevertreated treated_units — helper migration preserves ou
       info = sprintf("CV.out max diff = %.2e (tolerance 1e-10)", cv_diff))
   }
 
-  expect_identical(fit_new$att.avg, fixture$att.avg)
+  expect_nt_fit(fit_new, fixture)
+})
+
+## -- P.7  treated units without an outcome before treatment ---------------
+
+test_that("P.7: on the full simdata the other units keep their effects and these have none", {
+
+  skip_on_cran()
+
+  kept <- unique(.nt_simdata()$id)
+  expect_lt(length(kept), length(unique(simdata$id)))
+  for (method in c("ife", "cfe")) {
+    fits <- lapply(list(simdata, .nt_simdata()), function(d) {
+      suppressWarnings(suppressMessages(fect::fect(
+        Y ~ D, data = d, index = c("id", "time"), method = method, r = 0,
+        CV = FALSE, time.component.from = "nevertreated", se = FALSE,
+        parallel = FALSE)))
+    })
+    has <- fits[[1]]$id %in% kept
+    expect_equal(unname(fits[[1]]$eff[, has]), unname(fits[[2]]$eff),
+                 tolerance = 1e-12, info = method)
+    expect_true(all(is.na(fits[[1]]$eff[, !has])), info = method)
+    expect_equal(fits[[1]]$att.avg, fits[[2]]$att.avg, tolerance = 1e-12, info = method)
+  }
 })
 
 ## =================================================================

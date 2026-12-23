@@ -88,7 +88,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     ## once treated, always treated
     ## careful unbalanced case: calculate treated units
-    ## treat reversals as always treated
+    ## treat reversals as always treated: this D splits the units and picks the
+    ## cells the model is fitted on. The averages below use D.obs, the
+    ## treatment itself.
+    D.obs <- D
     D <- apply(D, 2, function(vec) {
         cumsum(vec)
     })
@@ -228,8 +231,14 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     T0 <- apply(pre, 2, sum)
     T0.min <- min(T0)
+    ## A unit without pre-treatment periods has no effects whatever the rank, so
+    ## it does not limit the ranks that cross-validation tries.
+    T0.min.cv <- if (any(T0 > 0)) min(T0[T0 > 0]) else 0
     pre.v <- as.vector(pre) ## vectorized "pre-treatment" indicator
-    id.tr.pre.v <- rep(id, each = TT)[which(pre.v == 1)] ## vectorized pre-treatment grouping variable for the treated
+    ## vectorized pre-treatment grouping variable for the treated. The levels keep
+    ## a unit without pre-treatment periods in the lists below: they are read by
+    ## position, and a shorter list gave the units after it another unit's effect.
+    id.tr.pre.v <- factor(rep(id, each = TT)[which(pre.v == 1)], levels = seq_len(Ntr))
     time.pre <- split(rep(time, Ntr)[which(pre.v == 1)], id.tr.pre.v) ## a list of pre-treatment periods
     sameT0 <- length(unique(T0)) == 1
     ## Rows 1:T0 hold a treated unit's pre-treatment periods only when they come
@@ -238,7 +247,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## missing observation; such fits take the paths that read each unit's own
     ## periods (time.pre). Before 2.5.2 only missing observations did, so held-out
     ## periods went back into the loadings and outcomes met the wrong periods' factors.
-    pre.block <- (!0 %in% I.tr) && all(vapply(seq_len(Ntr), function(i)
+    ## A unit without any pre-treatment period needs these paths, too: its fixed
+    ## effect and loadings cannot be estimated, so its effects are missing.
+    pre.block <- (!0 %in% I.tr) && T0.min > 0 && all(vapply(seq_len(Ntr), function(i)
         all(which(pre[, i]) == seq_len(T0[i])), logical(1)))
 
     ## ---- count.T.cv construction ---- ##
@@ -361,16 +372,16 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         cv_tol <- max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
 
         ## store all MSPE
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## The factors come from the never-treated units alone, so at most
         ## Nco - 1 of them can be estimated (fect's rule for a fixed r: at
@@ -860,7 +871,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
                                     },
@@ -1102,7 +1113,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 r.cv <- r.pc
             }
 
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
@@ -1269,10 +1280,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     cv_U_pre <- lapply(U.tr.pre, as.numeric)
                 } else {
                     ## Some missing observations in treated pre-period
-                    cv_F_pre <- lapply(seq_along(U.tr.pre), function(i.tr)
+                    cv_F_pre <- lapply(which(T0 > 0), function(i.tr)
                         F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                     )
-                    cv_U_pre <- lapply(U.tr.pre, as.numeric)
+                    cv_U_pre <- lapply(U.tr.pre[T0 > 0], as.numeric)
                 }
                 gamma_use <- .cv_gamma_loading(
                     U_tr_pre   = cv_U_pre,
@@ -1373,7 +1384,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         lambda.tr <- matrix(NA, r.cv, Ntr)
                     }
                     test <- try(
-                        for (i.tr in 1:Ntr) {
+                        for (i.tr in which(T0 > 0)) {
                             F.hat.pre <- as.matrix(F.hat[time.pre[[i.tr]], ])
                             lambda.tr[, i.tr] <- solve(t(F.hat.pre) %*% F.hat.pre) %*% t(F.hat.pre) %*% as.matrix(U.tr.pre[[i.tr]])
                         },
@@ -1387,7 +1398,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     W_tr <- matrix(NA_real_, nrow = Ntr, ncol = Nco_b)
                     loading.proj.resid <- numeric(Ntr)
                     alpha_vec <- numeric(Ntr)
-                    for (i.tr in seq_len(Ntr)) {
+                    for (i.tr in which(T0 > 0)) {
                         vec    <- as.numeric(U.tr.pre[[i.tr]])
                         F.pre.i <- F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                         sol <- .solve_bounded_loading_int(
@@ -1481,14 +1492,14 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         cv_tol <- max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## at most Nco - 1 factors from the never-treated units (as in the IFE block)
         r.max.co <- .fect_nt_r_max(Nco)
@@ -1988,7 +1999,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*%
                                             t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
@@ -2223,7 +2234,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             }
 
             MSPE.best <- .fect_cv_best(CV.out[, "MSPE"])
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
@@ -2449,7 +2460,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         } else {
             lam <- matrix(NA, ncol_f, Ntr)
             test <- try(
-                for (i.tr in 1:Ntr) {
+                for (i.tr in which(T0 > 0)) {
                     F.pre <- as.matrix(F.hat.aug[time.pre[[i.tr]], , drop = FALSE])
                     lam[, i.tr] <- solve(t(F.pre) %*% F.pre) %*%
                         t(F.pre) %*% as.matrix(U.cur[time.pre[[i.tr]], i.tr])
@@ -2552,10 +2563,11 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
             ## Check convergence of all components
             delta <- max(
-                max(abs(kappa_fit  - old_kappa)),
-                max(abs(typeA_fit  - old_typeA)),
-                if (alpha_in_lambda) 0 else max(abs(alpha_mat - old_alpha)),
-                max(abs(lambda_fit - old_lambda))
+                abs(kappa_fit  - old_kappa),
+                abs(typeA_fit  - old_typeA),
+                if (alpha_in_lambda) 0 else abs(alpha_mat - old_alpha),
+                abs(lambda_fit - old_lambda),
+                na.rm = TRUE
             )
             if (delta < tol_bcd) break
         }
@@ -2762,6 +2774,16 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (0 %in% I) {
         eff[which(I == 0)] <- NA
     }
+
+    ## the effects of a treated unit without pre-treatment outcomes
+    eff[is.nan(eff)] <- NA
+
+    ## From here on D is the treatment itself, so that the averages take the
+    ## treated cells only. They differ when treatment switches off: D.ever is
+    ## 1 in the periods after it, too.
+    D.ever <- D
+    D <- D.obs
+
     complete.index <- which(!is.na(eff))
     att.avg <- sum(eff[complete.index] * D[complete.index]) / (sum(D[complete.index]))
     marginal <- NULL
@@ -2807,7 +2829,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## 2. rmse for treated units' observations under control
     if (binary == 0) {
         tr <- which(apply(D, 2, sum) > 0)
-        tr.co <- which((as.matrix(1 - D[, tr]) * as.matrix(II[, tr])) == 1)
+        ## the cells before treatment, on which the loadings are fitted
+        tr.co <- which((as.matrix(1 - D.ever[, tr]) * as.matrix(II[, tr])) == 1)
         eff.tr <- as.matrix(eff[, tr])
         v.eff.tr <- eff.tr[tr.co]
         rmse <- sqrt(mean(v.eff.tr^2, na.rm = TRUE))
