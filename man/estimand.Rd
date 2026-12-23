@@ -47,9 +47,10 @@ estimand(
   \item{by}{Grouping axis. \code{"event.time"} (default; one row per
     event time) or \code{"overall"} (one row) for \code{"att"} and
     \code{"att.cumu"}; \code{"aptt"} and \code{"log.att"} take only
-    \code{"event.time"}. \code{"cohort"} and \code{"calendar.time"} are
-    not available in this release: they, and any other value, stop with a
-    message that names the values that work.}
+    \code{"event.time"}. \code{"att"} also takes \code{"calendar.time"}
+    (one row per period) and \code{"cohort"} (one row per first treated
+    period); see the section on these two tables. Any other value stops
+    with a message that names the values that work.}
 
   \item{test}{Selects which subset of cells to aggregate over.
     \code{"none"} (default) uses the standard treated post-treatment
@@ -69,8 +70,9 @@ estimand(
   \item{cells}{Optional filter on which treated cells to include.
     Accepts \code{NULL} (default), a logical vector, or a one-sided
     formula. See \code{\link{imputed_outcomes}}. It is used by
-    \code{type = "att"} with \code{by = "overall"}; other calls stop when
-    it is given. For \code{"att.cumu"}, which sums the per-period ATTs over
+    \code{type = "att"} with \code{by = "overall"},
+    \code{"calendar.time"} or \code{"cohort"}; other calls stop when it is
+    given. For \code{"att.cumu"}, which sums the per-period ATTs over
     a range of event times, choose the range with \code{window}.}
 
   \item{weights}{Must be \code{NULL} (the default). \code{estimand()}
@@ -83,7 +85,8 @@ estimand(
 
   \item{window}{Optional event-time window \code{c(L, R)}; convenience
     sugar for \code{cells = ~ event.time >= L & event.time <= R}. It
-    works only with \code{by = "overall"}; the event-time series stop
+    works with \code{by = "overall"} and, for \code{"att"},
+    \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
     when it is given. For \code{"att"} it keeps the treated cells in the
     window; for \code{"att.cumu"} it sets the range of event times whose
     per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
@@ -143,6 +146,39 @@ estimand(
   A data frame with columns \code{<by_key>}, \code{estimate}, \code{se},
   \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and \code{vartype}.
   Always tidy regardless of \code{type} or \code{by}.
+  With \code{by = "calendar.time"} or \code{"cohort"} three columns
+  follow: \code{n_est} (cells with an estimate), \code{weight} (their
+  total weight; equal to \code{n_est} for a fit without weights) and
+  \code{n_draws} (bootstrap or jackknife draws that contain the row;
+  \code{NA} with \code{vartype = "none"}).
+}
+
+\section{ATT by calendar time and by cohort}{
+  The rows split the treated cells that \code{by = "overall"} averages,
+  with the same weights, so the average of the rows' estimates weighted by
+  \code{weight} is the overall ATT. A cohort is a unit's first treated
+  period in the panel, whatever \code{cells} or \code{window} keep; units
+  that are never treated form no row. All rows come from one fit with one
+  set of period effects, so reading a row as the effect in that period or
+  cohort assumes shared trends: without treatment, every cohort would have
+  followed the same trend. For a fit without weights in which every treated
+  cell has an event time, the calendar rows equal
+  \code{fit$est.eff.calendar}, and the cohort rows equal
+  \code{fit$est.group.att} of a fit whose \code{group} is the first treated
+  period.
+
+  A small cohort is missing from many bootstrap draws. Its standard error
+  uses the draws that contain it (\code{n_draws}), and a row found in fewer
+  than half of the draws has no interval. The bootstrap and the jackknife
+  keep each unit's own outcomes fixed, so for a row that rests on one or two
+  units the interval is too narrow. A cohort of one unit is in about 63\% of
+  the bootstrap draws, a cohort of two in about 86\%.
+
+  Treated cells without an event time (a unit treated from its first period,
+  until it leaves treatment) are not in these tables, as they are not in
+  \code{by = "overall"}; \code{fit$est.eff.calendar} includes them. The
+  tables do not take \code{direction = "off"}, a \code{test}, a fit made
+  with \code{balance.period} or a conformal fit.
 }
 
 \section{Numerical equality with existing slots}{
