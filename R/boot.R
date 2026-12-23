@@ -3937,7 +3937,8 @@ fect_boot <- function(
         att.on.W,
         att.on.W.boot,
         alpha,
-        quantile.CI = quantile.CI
+        quantile.CI = quantile.CI,
+        lost = any(boot.lost)
       )
       est.att.W <- cbind(
         att.on.W,
@@ -4020,7 +4021,8 @@ fect_boot <- function(
           att.off.W,
           att.off.W.boot,
           alpha,
-          quantile.CI = quantile.CI
+          quantile.CI = quantile.CI,
+          lost = any(boot.lost)
         )
         est.att.off.W <- cbind(
           att.off.W,

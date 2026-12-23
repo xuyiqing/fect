@@ -89,7 +89,16 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
     }
     t.on <- c(T.on)
     II.colsums <- apply(II, 2, sum)
-    T0.min <- min(II.colsums[II.colsums > 0])
+    ## Never-treated units as the comparison group: a treated unit without an
+    ## outcome before its first treatment has no effects whatever the rank, so
+    ## its later untreated periods do not limit the ranks that are tried.
+    in.cv <- rep(TRUE, N)
+    if (method == "gsynth" || identical(time.component.from, "nevertreated")) {
+        in.cv <- colSums(D == 1) == 0 |
+            colSums(II == 1 & apply(D == 1, 2, cumsum) == 0) > 0
+    }
+    T0.min <- min(II.colsums[II.colsums > 0 & in.cv])
+    n.II <- sum(II[, in.cv])
 
     D.c <- apply(D, 2, function(vec) {
         cumsum(vec)
@@ -135,9 +144,9 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
     }
 
     ## ------------- restrictions on candidate hyper parameters ---------- ##
-    obs.con <- (sum(II) - r.end * (N + TT) + r.end^2 - p) <= 0
+    obs.con <- (n.II - r.end * (sum(in.cv) + TT) + r.end^2 - p) <= 0
     if (obs.con) {
-        while ((sum(II) - r.end * (N + TT) + r.end^2 - p) <= 0) {
+        while ((n.II - r.end * (sum(in.cv) + TT) + r.end^2 - p) <= 0) {
             r.end <- r.end - 1
         }
     }

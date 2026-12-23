@@ -1896,12 +1896,15 @@ estimand <- function(fit,
 }
 
 ## The error for the event times `et` whose interval cannot be trusted. R cuts
-## an error message at 1,000 characters, so the details stop after three rows.
+## an error message at 1,000 characters, so the details stop after three rows
+## and the first line after 30 event times.
 .aptt_stop <- function(et, den, z, jackknife, test, direction) {
     k <- seq_len(min(3L, length(et)))
+    n.more <- length(et) - 30L
     stop("The APTT ", if (jackknife) "jackknife" else "bootstrap",
          " is unreliable at event time", if (length(et) > 1L) "s", " ",
-         paste(et, collapse = ", "), ".\n  The APTT divides the average effect ",
+         paste(utils::head(et, 30L), collapse = ", "),
+         if (n.more > 0L) paste0(" and ", n.more, " more"), ".\n  The APTT divides the average effect ",
          "by the average untreated outcome,\n  which is too close to zero there ",
          "(less than ", .aptt_min_z, " of its standard errors):\n",
          ## rounded down: 4.96 is not 5.0
@@ -1913,8 +1916,9 @@ estimand <- function(fit,
          "\n       has no denominator\n    2. estimand(fit, \"aptt\", ",
          "\"event.time\"", .po_same_cells(test, direction),
          ", vartype = \"none\")\n       gives the point estimates alone\n",
-         "    3. Refit fect on an outcome whose untreated average is away from ",
-         "zero,\n       if such a scale makes sense",
+         "    3. Refit fect on another scale of the outcome, if one has a natural ",
+         "zero far\n       from the untreated average. Adding a constant only ",
+         "changes what the APTT means",
          call. = FALSE)
 }
 
