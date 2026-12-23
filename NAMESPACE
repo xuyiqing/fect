@@ -7,6 +7,7 @@ importFrom("stats", "na.omit", "quantile", "sd", "var", "cov", "pchisq", "lm",
 importFrom("foreach","foreach","%dopar%","%do%")
 importFrom("parallel", "stopCluster")
 importFrom("doRNG","registerDoRNG")
+importFrom("rngtools","RNGseq")
 importFrom("utils", "setTxtProgressBar", "txtProgressBar", "tail")
 importFrom("ggplot2", "ggplot_build", "geom_boxplot", "geom_density", "geom_tile",
            "geom_point", "labs", "theme_bw", "scale_fill_manual",

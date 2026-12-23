@@ -36,6 +36,14 @@ The estimates of `fect()` do not change. The intervals of the covariate plot do,
 - **`return.data = TRUE`** also returns the smooth curve with its band, and the standard error, the number of draws and the type of interval.
 - **For the moderator of a `moderator =` fit, the plot stops** and names `fect_moderate()`, which reports effects by that moderator.
 
+## Fixed: a parallel worker that stops during the bootstrap
+
+Results of runs that lose no worker do not change.
+
+- **The seed now holds.** fect repeats the lost draws, but the repeats ignored `seed`, so the standard errors changed. Each repeated draw now uses its own random numbers, and the result is the same as when no worker is lost.
+- **`loo = TRUE` no longer fails after a lost worker.** The stopped workers stayed in use, so every later leave-one-out refit failed over as well, or R crashed. fect now starts new workers.
+- **Lost draws are repeated in parallel.** The parallel repeat always failed, and the draws were computed one after another.
+
 ## Manual
 
 - The imputation estimator chapter has a new section, "How effects vary". It covers effects over time and across a covariate, and says what each assumes.

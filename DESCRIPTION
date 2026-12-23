@@ -33,6 +33,7 @@ Imports:
     grid, 
     fixest (>= 0.14.0), 
     doRNG,
+    rngtools,
     future, 
     parallel,
     parallelly,
