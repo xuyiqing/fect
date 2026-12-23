@@ -3153,8 +3153,10 @@ fect.default <- function(
                 extra = if (method == "cfe") X.extra.FE[, keep, , drop = FALSE]
             )
         }
-        if (any(out)) {
-            .no_support_message(out, D, .time_label(time.uni), from.never, groups,
+        ## a period without any untreated outcome left stops the call below
+        tell <- out & rowSums(II[, keep, drop = FALSE]) > 0
+        if (any(tell)) {
+            .no_support_message(tell, D, .time_label(time.uni), from.never, groups,
                                 "Without the window of the test, ")
         }
         out
@@ -3443,18 +3445,13 @@ fect.default <- function(
     }
 
     ## 8. Finally, check enough observations
-    if (min(apply(II, 1, sum)) == 0) {
-        if (placeboTest == 1) {
-            stop(
-                "Some periods do not have any observations. Please set a smaller range for placebo period."
-            )
-        } else if (carryoverTest == 1) {
-            stop(
-                "Some periods do not have any observations. Please set a smaller range for carryover period."
-            )
-        } else {
-            stop("Some periods do not have any observations.")
-        }
+    empty <- which(rowSums(II) == 0)
+    if (length(empty) > 0) {
+        window <- if (placeboTest == 1) "placebo" else if (carryoverTest == 1) "carryover"
+        stop("No untreated outcome is left in period", if (length(empty) > 1) "s", " ",
+             paste(utils::head(.time_label(time.uni)[empty], 10), collapse = ", "),
+             if (!is.null(window)) paste0(" without the window of the ", window,
+                 " test. Choose a smaller \"", window, ".period\""), ".", call. = FALSE)
     }
 
     if (time.component.from != "nevertreated" && min(apply(II, 2, sum)) == 0) {
