@@ -128,6 +128,7 @@ plot.fect <- function(
     ## byte-identical reproduction of figures rendered with fect <= 2.3.0;
     ## remove once you have re-rendered with the modern defaults.
     y.axis = "outcome", ## "outcome" (default) or "t": a conformal fit with the studentized score, estimate and sets divided by the treated unit's pre-treatment residual
+    hte.band = c("bootstrap", "cell"), ## covariate plot: interval from the stored replicates, or from the plotted cells taken as independent
     ...) {
 
   ## a second fit is not drawn here (plot(fc, jp) is for conformal_sc fits)
@@ -4297,6 +4298,7 @@ plot.fect <- function(
   }
 
   if (type == "heterogeneous") {
+    hte.band <- match.arg(hte.band)
     Xs <- x[names(x) == "X"][[2]]
 
     covariate_is_custom <- is.matrix(covariate) || is.data.frame(covariate) ||
@@ -4310,6 +4312,11 @@ plot.fect <- function(
       stop("Please provide a covariate to plot heterogeneous effects.\n")
     }
 
+    if (!covariate_is_custom && !is.null(covariate_name) &&
+        !is.null(x$moderator) && identical(covariate_name, x$moderator$name)) {
+      stop("\"", covariate_name, "\" is the moderator of this fit. Use fect_moderate() ",
+           "for its effects by moderator, and plot() on that result.\n")
+    }
     if (!covariate_is_custom && !is.null(covariate_name) && (!covariate_name %in% x$X)) {
       stop("Please provide a valid covariate to plot heterogeneous effects.\n")
     }
@@ -4332,10 +4339,16 @@ plot.fect <- function(
       ylab <- NULL
     }
 
+    ## the cells of the units in `id` (every unit by default), on the full
+    ## panel: x$eff, x$T.on and the covariate are read on it below, while `D`
+    ## holds only the chosen units' columns
     D.missing <- x$D.dat
-    D.missing[which(D == 0)] <- NA
+    D.missing[which(D.missing == 0)] <- NA
+    id.cell <- rep(seq_len(N) %in% id.pos, each = TT)
     D.missing.vec <- as.vector(D.missing)
+    D.missing.vec[!id.cell] <- NA
     t.on.vec <- as.vector(x$T.on)
+    t.on.vec[!id.cell] <- NA
 
     if (isTRUE(pretreatment)) {
       if (!is.numeric(num.pretreatment) || length(num.pretreatment) != 1 || is.na(num.pretreatment)) {
@@ -4353,6 +4366,9 @@ plot.fect <- function(
       }
     } else {
       keep.pos <- which(!is.na(D.missing.vec))
+      if (length(keep.pos) == 0) {
+        stop("The units in `id` have no treated observations.\n")
+      }
     }
 
     if (covariate_is_custom) {
@@ -4373,6 +4389,7 @@ plot.fect <- function(
     } else {
       X.vec <- as.vector(x[names(x) == "X"][2]$X[, , which(x$X == covariate_name)])
     }
+    X.cell <- X.vec ## every cell of the panel, for the replicates' cells
     X.vec <- X.vec[keep.pos]
     j <- order(X.vec)
     X.vec <- X.vec[j]
@@ -4453,7 +4470,20 @@ plot.fect <- function(
     }
 
     # print(eff.vec)  # debug
-    
+
+    ## Intervals from the fit's replicates, on the default path only: the
+    ## other paths, and a conformal fit, keep the interval from the cells
+    band.boot <- hte.band == "bootstrap" && !isTRUE(pretreatment) &&
+      cm == FALSE && use_loess && !identical(x[["vartype"]], "conformal")
+    if (band.boot && is.null(x[["eff.boot"]])) {
+      band.boot <- FALSE
+      message("The interval is descriptive: it treats the plotted cells as independent. ",
+              "For an interval from the bootstrap, refit with ",
+              if (is.null(x[["vartype"]])) "se = TRUE and " else "",
+              "keep.sims = TRUE. hte.band = \"cell\" draws this one without a message.")
+    }
+    band.cells <- matrix(seq_len(TT * N) %in% keep.pos, TT, N)
+
     if (length(unique(X.vec)) <= 4) {
       p <- ggplot()
       ## xlab and ylab
@@ -4495,6 +4525,13 @@ plot.fect <- function(
         upper = level_upper,
         count = as.numeric(level_ns)
       )
+      if (band.boot) {
+        bb <- .hte_boot_interval(x, band.cells, X.cell, x_levels_sorted,
+                                 data_disc$mean, smooth = FALSE)
+        level_se <- bb$se
+        data_disc$lower <- bb$lower
+        data_disc$upper <- bb$upper
+      }
 
       ## core geoms (even spacing because x is factor)
       p <- p + geom_hline(yintercept = 0, colour = lcolor[1], linewidth = lwidth[1], linetype = ltype[1])
@@ -4502,7 +4539,7 @@ plot.fect <- function(
       # nicer CI + mean: thick error bars + solid point
       p <- p + geom_linerange(
         aes(x = x, ymin = .data$lower, ymax = .data$upper),
-        data = data_disc, color = heterogeneous.color, linewidth = 0.9
+        data = data_disc, color = heterogeneous.color, linewidth = 0.9, na.rm = band.boot
       )
       p <- p + geom_point(
         aes(x = x, y = mean), data = data_disc,
@@ -4573,9 +4610,20 @@ plot.fect <- function(
         lo_fit <- stats::loess(eff.vec ~ X.vec, data = df_hte)
         plx <- stats::predict(lo_fit, newdata = df_hte$X.vec, se = TRUE)
         se <- stats::qt(0.975, plx$df) * plx$se.fit
+        y_se <- as.numeric(plx$se.fit)
         df_hte$y_hat <- as.numeric(plx$fit)
         df_hte$y_hat_lower <- df_hte$y_hat - se
         df_hte$y_hat_upper <- df_hte$y_hat + se
+        if (band.boot) {
+          at <- unique(df_hte$X.vec)
+          row <- match(df_hte$X.vec, at)
+          bb <- .hte_boot_interval(x, band.cells, X.cell, at,
+                                   df_hte$y_hat[match(at, df_hte$X.vec)],
+                                   smooth = TRUE)[row, ]
+          y_se <- bb$se
+          df_hte$y_hat_lower <- bb$lower
+          df_hte$y_hat_upper <- bb$upper
+        }
       }
 
       # Keep X.vec aligned for the histogram/count overlay below
@@ -4598,7 +4646,7 @@ plot.fect <- function(
       p <- p + geom_hline(yintercept = 0, colour = lcolor[1], linewidth = lwidth[1], linetype = ltype[1])
       p <- p + geom_hline(yintercept = att.avg.use, color = heterogeneous.lcolor, linewidth = 0.8, linetype = "dashed")
       if (use_loess) {
-        p <- p + geom_ribbon(aes(x = X.vec, ymin = y_hat_lower, ymax = y_hat_upper), color = heterogeneous.cicolor, fill = heterogeneous.cicolor, alpha = 0.5, linewidth = 0)
+        p <- p + geom_ribbon(aes(x = X.vec, ymin = y_hat_lower, ymax = y_hat_upper), color = heterogeneous.cicolor, fill = heterogeneous.cicolor, alpha = 0.5, linewidth = 0, na.rm = band.boot)
         p <- p + geom_line(aes(x = X.vec, y = y_hat), color = heterogeneous.color, linewidth = 1.1)
       } else if (isTRUE(show.points)) {
         p <- p + geom_point(aes(y = .data$eff.vec), color = heterogeneous.color, alpha = 0.7, size = 1.2)
@@ -4685,6 +4733,9 @@ plot.fect <- function(
       plot_data <- list()
       if (exists("data_disc", inherits = FALSE)) {
         tmp <- as.data.frame(data_disc)
+        tmp$se <- as.numeric(level_se)
+        tmp$n_draws <- if (band.boot) bb$n_draws else NA_integer_
+        tmp$interval <- if (band.boot) "bootstrap" else "cell"
         tmp$plot_type <- "heterogeneous"
         plot_data$discrete <- tmp
       }
@@ -4693,8 +4744,12 @@ plot.fect <- function(
         tmp$plot_type <- "heterogeneous"
         plot_data$count_bars <- tmp
       }
-      if (exists("X.vec", inherits = FALSE) && exists("y_hat", inherits = FALSE)) {
-        tmp <- data.frame(x = X.vec, fit = y_hat, lower = y_hat_lower, upper = y_hat_upper)
+      if (exists("y_se", inherits = FALSE)) {
+        tmp <- data.frame(x = df_hte$X.vec, fit = df_hte$y_hat,
+                          lower = df_hte$y_hat_lower, upper = df_hte$y_hat_upper,
+                          se = y_se,
+                          n_draws = if (band.boot) bb$n_draws else NA_integer_,
+                          interval = if (band.boot) "bootstrap" else "cell")
         tmp$plot_type <- "heterogeneous"
         plot_data$smooth <- tmp
       }
@@ -5544,4 +5599,54 @@ plot.fect <- function(
   # - return.test=TRUE: list(p=..., test.out=...)
   # - return.data=TRUE: list(p=..., data=..., [test.out])
   return(finalize_plot_return(p, data = NULL, test.out = test.out))
+}
+
+
+## Internal: pointwise 95% intervals for the covariate plot from the fit's
+## stored replicates (fit$eff.boot).
+##
+## `cells` is the TT x N mask of the plotted cells, `m` the covariate in every
+## cell of the panel, `at` the covariate values where the plot has an estimate
+## and `est` those estimates. In each replicate the plot's own summary (the
+## loess curve, or the mean at each level) is computed again from that
+## replicate's cells, a unit drawn twice counting twice, and read at `at`.
+## The interval is `est` plus and minus 1.96 standard errors: the standard
+## deviation over the replicates, or the jackknife formula of jackknifed().
+## A curve is not extended beyond a replicate's own covariate range, so
+## `n_draws` can be smaller near the ends; a point found in fewer than half of
+## the replicates has no interval.
+.hte_boot_interval <- function(fit, cells, m, at, est, smooth) {
+  B <- dim(fit$eff.boot)[3]
+  n <- s1 <- s2 <- numeric(length(at))
+  for (b in seq_len(B)) {
+    rc <- .po_replicate_cells(fit, cells, b)
+    xb <- m[rc$orig]
+    ok <- is.finite(xb) & is.finite(rc$eff)
+    xb <- xb[ok]
+    yb <- rc$eff[ok]
+    v <- if (smooth) {
+      ## statistics = "none" skips the standard errors; the curve is the same
+      tryCatch(suppressWarnings(as.numeric(stats::predict(
+        stats::loess(yb ~ xb, control = stats::loess.control(statistics = "none")),
+        newdata = data.frame(xb = at)
+      ))), error = function(e) rep(NA_real_, length(at)))
+    } else {
+      as.numeric(tapply(yb, factor(match(xb, at), levels = seq_along(at)), mean))
+    }
+    ## deviations from the estimate, so that the sums stay accurate
+    d <- v - est
+    ok <- is.finite(d)
+    n[ok] <- n[ok] + 1
+    s1[ok] <- s1[ok] + d[ok]
+    s2[ok] <- s2[ok] + d[ok]^2
+  }
+  se <- rep(NA_real_, length(at))
+  k <- n >= 2
+  se[k] <- sqrt(pmax(s2[k] - s1[k]^2 / n[k], 0) / (n[k] - 1))
+  if (identical(fit$vartype, "jackknife")) {
+    se <- (B - 1) * se / sqrt(n)
+  }
+  half <- stats::qnorm(0.975) * ifelse(n < B / 2, NA_real_, se)
+  data.frame(se = se, lower = est - half, upper = est + half,
+             n_draws = as.integer(n))
 }

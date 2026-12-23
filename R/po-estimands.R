@@ -579,9 +579,10 @@ imputed_outcomes <- function(fit,
 #' @param by Grouping axis. \code{"event.time"} (default; one row per
 #'   event time) or \code{"overall"} (one row) for \code{"att"} and
 #'   \code{"att.cumu"}; \code{"aptt"} and \code{"log.att"} take only
-#'   \code{"event.time"}. \code{"cohort"} and \code{"calendar.time"} are
-#'   not available in this release: they, and any other value, stop with a
-#'   message that names the values that work.
+#'   \code{"event.time"}. \code{"att"} also takes \code{"calendar.time"}
+#'   (one row per period) and \code{"cohort"} (one row per first treated
+#'   period); see the section on these two tables. Any other value stops
+#'   with a message that names the values that work.
 #' @param test Selects which subset of cells to aggregate over (v2.4.3+).
 #'   \code{"none"} (default) uses standard treated post-treatment
 #'   cells. \code{"placebo"} restricts to pre-treatment cells in
@@ -596,8 +597,9 @@ imputed_outcomes <- function(fit,
 #' @param cells Optional filter on which treated cells to include.
 #'   Accepts \code{NULL} (default; all treated cells), a logical vector,
 #'   or a one-sided formula. See \code{\link{imputed_outcomes}}. It is
-#'   used by \code{type = "att"} with \code{by = "overall"}; other calls
-#'   stop when it is given. For \code{"att.cumu"}, which sums the
+#'   used by \code{type = "att"} with \code{by = "overall"},
+#'   \code{"calendar.time"} or \code{"cohort"}; other calls stop when it
+#'   is given. For \code{"att.cumu"}, which sums the
 #'   per-period ATTs over a range of event times, choose the range with
 #'   \code{window}.
 #' @param weights Must be \code{NULL} (the default). \code{estimand()}
@@ -609,7 +611,8 @@ imputed_outcomes <- function(fit,
 #'   treated cell's effect (\code{eff}) and weight (\code{W.agg}).
 #' @param window Optional event-time window \code{c(L, R)}; convenience
 #'   sugar for \code{cells = ~ event.time >= L & event.time <= R}. It
-#'   works only with \code{by = "overall"}; the event-time series stop
+#'   works with \code{by = "overall"} and, for \code{"att"},
+#'   \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
 #'   when it is given. For \code{"att"} it keeps the treated cells in the
 #'   window; for \code{"att.cumu"} it sets the range of event times whose
 #'   per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
@@ -657,6 +660,37 @@ imputed_outcomes <- function(fit,
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
 #'   \code{vartype}. Always tidy regardless of \code{type} or \code{by}.
+#'   With \code{by = "calendar.time"} or \code{"cohort"} three columns
+#'   follow: \code{n_est} (cells with an estimate), \code{weight} (their
+#'   total weight; equal to \code{n_est} for a fit without weights) and
+#'   \code{n_draws} (bootstrap or jackknife draws that contain the row;
+#'   \code{NA} with \code{vartype = "none"}).
+#'
+#' @section ATT by calendar time and by cohort:
+#'   The rows split the treated cells that \code{by = "overall"} averages,
+#'   with the same weights, so the average of the rows' estimates weighted
+#'   by \code{weight} is the overall ATT. A cohort is a unit's first
+#'   treated period in the panel, whatever \code{cells} or \code{window}
+#'   keep; units that are never treated form no row. All rows come from one
+#'   fit with one set of period effects, so reading a row as the effect in
+#'   that period or cohort assumes shared trends: without treatment, every
+#'   cohort would have followed the same trend. For a fit without weights in which every treated cell has an
+#'   event time, the calendar rows equal \code{fit$est.eff.calendar}, and
+#'   the cohort rows equal \code{fit$est.group.att} of a fit whose
+#'   \code{group} is the first treated period.
+#'
+#'   A small cohort is missing from many bootstrap draws. Its standard
+#'   error uses the draws that contain it (\code{n_draws}), and a row found
+#'   in fewer than half of the draws has no interval. The bootstrap and the
+#'   jackknife keep each unit's own outcomes fixed, so for a row that rests
+#'   on one or two units the interval is usually too narrow. A cohort of one unit is
+#'   in about 63\% of the bootstrap draws, a cohort of two in about 86\%.
+#'
+#'   Treated cells without an event time (a unit treated from its first
+#'   period, until it leaves treatment) are not in these tables, as they are
+#'   not in \code{by = "overall"}; \code{fit$est.eff.calendar} includes them.
+#'   The tables do not take \code{direction = "off"}, a \code{test}, a fit
+#'   made with \code{balance.period} or a conformal fit.
 #'
 #' @section Numerical equality with existing slots:
 #'   \code{estimand(fit, "att", "event.time")} returns
@@ -703,6 +737,10 @@ estimand <- function(fit,
     type      <- match.arg(type)
     test      <- match.arg(test)
     vartype   <- match.arg(vartype)
+    if (type == "att" && is.character(by) && length(by) == 1L &&
+        by %in% c("cohort", "calendar.time")) {
+        .estimand_axis_check(fit, by, test, match.arg(direction))
+    }
     if (vartype != "none") .fect_stop_if_conformal(fit, "estimand()")
 
     ## test = "placebo" / "carryover": auto-set direction to the semantic
@@ -827,17 +865,41 @@ estimand <- function(fit,
 
 
 ## Internal: the `by` values estimand() computes in this release, per type,
-## and the stop for any other value (a column name, "cohort",
-## "calendar.time", or "overall" for "aptt" and "log.att").
+## and the stop for any other value (a column name; "cohort" and
+## "calendar.time" for every type but "att"; "overall" for "aptt" and
+## "log.att").
 .estimand_by_stop <- function(type, by) {
-    ok <- if (type %in% c("att", "att.cumu")) {
-        c("event.time", "overall")
-    } else {
+    ok <- switch(type,
+        "att"      = c("event.time", "calendar.time", "cohort", "overall"),
+        "att.cumu" = c("event.time", "overall"),
         "event.time"
-    }
+    )
     stop("estimand(type = \"", type, "\") with by = \"", by, "\" is not ",
          "available in this release. Use by = ",
          paste0("\"", ok, "\"", collapse = " or "), ".", call. = FALSE)
+}
+
+
+## Internal: what the calendar-time and cohort tables do not take. The rows
+## split the cells of the overall ATT; a held-out window (test), the cells
+## after exit, the balanced sample and the conformal intervals each rest on
+## other cells or on draws the fit does not have.
+.estimand_axis_check <- function(fit, by, test, direction) {
+    what <- if (test != "none") {
+        paste0("test = \"", test, "\"")
+    } else if (direction != "on") {
+        "direction = \"off\""
+    } else if (is.list(fit) && !is.null(fit[["balance.att"]])) {
+        "a fit made with balance.period"
+    } else if (is.list(fit) && identical(fit[["vartype"]], "conformal")) {
+        "a conformal fit (vartype = \"conformal\")"
+    }
+    if (!is.null(what)) {
+        stop("estimand(type = \"att\", by = \"", by, "\") does not take ",
+             what, ": its rows split the treated cells of the overall ATT.",
+             call. = FALSE)
+    }
+    invisible(NULL)
 }
 
 
@@ -877,6 +939,11 @@ estimand <- function(fit,
         return(.estimand_att_overall(fit, cells, weights, direction,
                                      vartype, conf.level, ci.method,
                                      test))
+    }
+
+    if (by %in% c("calendar.time", "cohort")) {
+        return(.estimand_att_rows(fit, by, cells, direction, vartype,
+                                  conf.level, ci.method))
     }
 
     if (by == "event.time") {
@@ -1057,6 +1124,153 @@ estimand <- function(fit,
 }
 
 
+## The cells of `mask` (a TT x N logical matrix) that the `cells` filter
+## keeps; `mask` itself without a filter.
+.po_filter_mask <- function(fit, mask, cells, direction) {
+    if (is.null(cells)) return(mask)
+    po <- imputed_outcomes(fit, direction = direction)
+    po_filtered <- .apply_cells_filter(po, cells)
+    ## Reconstruct the cell-level mask from the filtered po (id, time).
+    keep_idx <- match(
+        paste(po_filtered$id, po_filtered$time, sep = "::"),
+        paste(fit$id[col(fit$D.dat)], fit$rawtime[row(fit$D.dat)],
+              sep = "::")
+    )
+    keep_mask <- matrix(FALSE, nrow = nrow(fit$D.dat), ncol = ncol(fit$D.dat))
+    keep_mask[keep_idx] <- TRUE
+    mask & keep_mask
+}
+
+
+## ATT by calendar period or by cohort (a unit's first treated period).
+## The rows split the cells that .estimand_att_overall() averages: same
+## mask, missing-value rule, weights, replicate mapping and interval code.
+## `key` gives each cell of the panel its row, as an index into fit$rawtime.
+.estimand_att_rows <- function(fit, by, cells, direction, vartype,
+                               conf.level, ci.method) {
+
+    cell_mask <- .po_filter_mask(fit, .test_cell_mask(fit, "none", direction)$mask,
+                                 cells, direction)
+    if (!any(cell_mask)) {
+        stop("No treated cells satisfy the requested filter.",
+             call. = FALSE)
+    }
+    if (vartype != "none" && is.null(fit$eff.boot)) {
+        stop("estimand(fit, \"att\", \"", by, "\") needs keep.sims = TRUE ",
+             "in fect() for its standard errors: it reads each ",
+             "replicate's cell effects. Refit with keep.sims = TRUE, or ",
+             "use vartype = \"none\" for the estimates alone.",
+             call. = FALSE)
+    }
+
+    D <- fit$D.dat
+    key <- if (by == "calendar.time") {
+        row(D)
+    } else {
+        ## before any filter: a filter on event time or period must not
+        ## move a unit to another cohort
+        first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
+        matrix(first[col(D)], nrow(D), ncol(D))
+    }
+    rows <- sort(unique(key[cell_mask]))
+    K    <- length(rows)
+    Wm   <- .po_agg_weights_or_null(fit)
+
+    ## mean of v (weights w, or NULL) in each row; k = the cells' rows
+    row_means <- function(v, w, k) {
+        ix <- split(seq_along(k), factor(k, levels = rows))
+        out <- vapply(ix, function(i) .po_wmean(v[i], if (is.null(w)) NULL else w[i]),
+                      numeric(1), USE.NAMES = FALSE)
+        out[is.nan(out)] <- NA_real_
+        out
+    }
+
+    eff  <- fit$eff[cell_mask]
+    w    <- if (is.null(Wm)) NULL else Wm[cell_mask]
+    kc   <- factor(key[cell_mask], levels = rows)
+    has  <- if (is.null(w)) !is.na(eff) else !is.na(eff) & !is.na(w)
+    estimate <- row_means(eff, w, key[cell_mask])
+    n_est    <- as.integer(tapply(has, kc, sum))
+    weight   <- as.numeric(tapply(ifelse(has, if (is.null(w)) 1 else w, 0), kc, sum))
+
+    se <- ci_lo <- ci_hi <- rep(NA_real_, K)
+    n_draws <- rep(NA_integer_, K)
+
+    if (vartype != "none") {
+        B <- dim(fit$eff.boot)[3]
+        is_jack <- isTRUE(fit$vartype == "jackknife")
+        ## K x B: each draw's row means over its own cells. A draw without a
+        ## cell of the row (none of its units was drawn) gives NA.
+        draws <- matrix(vapply(seq_len(B), function(b) {
+            if (is_jack) {
+                ## slice b is the fit without unit b (one slice per unit:
+                ## .validate_po_contract())
+                m <- cell_mask[, -b, drop = FALSE]
+                row_means(matrix(fit$eff.boot[, , b], nrow = nrow(D))[m],
+                          if (is.null(Wm)) NULL else Wm[, -b, drop = FALSE][m],
+                          key[, -b, drop = FALSE][m])
+            } else {
+                rc <- .po_replicate_cells(fit, cell_mask, b)
+                row_means(rc$eff, if (is.null(Wm)) NULL else Wm[rc$orig],
+                          key[rc$orig])
+            }
+        }, numeric(K)), nrow = K)
+
+        is_parametric <- isTRUE(fit$vartype == "parametric") ||
+                         isTRUE(vartype == "parametric")
+        n_draws <- as.integer(rowSums(is.finite(draws)))
+
+        for (k in seq_len(K)) {
+            if (is.na(estimate[k]) || n_draws[k] < 2L) next
+            d <- draws[k, is.finite(draws[k, ])]
+            se[k] <- if (is_jack) {
+                stats::sd(B * estimate[k] - (B - 1) * d) / sqrt(length(d))
+            } else {
+                stats::sd(d)
+            }
+            ## a row found in fewer than half of the draws has no interval
+            if (n_draws[k] < B / 2) next
+            if (is_jack) {
+                z  <- stats::qnorm(1 - (1 - conf.level) / 2)
+                ci <- list(ci.lo = estimate[k] - z * se[k],
+                           ci.hi = estimate[k] + z * se[k])
+            } else {
+                ## as for the overall ATT: parametric draws are centred at
+                ## zero effect, so the tail methods need them recentred
+                if (is_parametric) d <- d - mean(d) + estimate[k]
+                jack_v <- if (ci.method == "bca") {
+                    i <- key[cell_mask] == rows[k]
+                    .cell_jackknife("att", eff = eff[i],
+                                    w = if (is.null(w)) NULL else w[i])
+                } else NULL
+                ci <- .compute_ci(estimate[k], d, ci.method, conf.level,
+                                  jack = jack_v)
+            }
+            ci_lo[k] <- ci$ci.lo
+            ci_hi[k] <- ci$ci.hi
+        }
+    }
+
+    out <- data.frame(
+        axis     = fit$rawtime[rows],
+        estimate = estimate,
+        se       = se,
+        ci.lo    = ci_lo,
+        ci.hi    = ci_hi,
+        n_cells  = as.integer(tabulate(match(key[cell_mask], rows), nbins = K)),
+        vartype  = if (vartype == "none") "none"
+                   else if (is.null(fit$vartype)) "bootstrap"
+                   else fit$vartype,
+        n_est    = n_est,
+        weight   = weight,
+        n_draws  = n_draws,
+        stringsAsFactors = FALSE
+    )
+    names(out)[1] <- by
+    out
+}
+
+
 ## Compute overall ATT (single scalar) over treated cells, optionally
 ## filtered. Reads from fit$eff and fit$D.dat directly; bootstrap from
 ## fit$eff.boot if available, else delegates to the pre-aggregated
@@ -1078,22 +1292,7 @@ estimand <- function(fit,
 
     ## Apply cells filter at the event-time / id level, not via long-form
     ## conversion (faster). Build a per-cell mask matching shape(eff).
-    if (!is.null(cells)) {
-        po <- imputed_outcomes(fit, direction = direction)
-        po_filtered <- .apply_cells_filter(po, cells)
-        ## Reconstruct the cell-level mask from the filtered po (id, time).
-        keep_idx <- match(
-            paste(po_filtered$id, po_filtered$time, sep = "::"),
-            paste(fit$id[col(fit$D.dat)], fit$rawtime[row(fit$D.dat)],
-                  sep = "::")
-        )
-        keep_mask <- matrix(FALSE, nrow = nrow(fit$D.dat),
-                            ncol = ncol(fit$D.dat))
-        keep_mask[keep_idx] <- TRUE
-        cell_mask <- treated_mask & keep_mask
-    } else {
-        cell_mask <- treated_mask
-    }
+    cell_mask <- .po_filter_mask(fit, treated_mask, cells, direction)
 
     n_cells <- sum(cell_mask)
     if (n_cells == 0L) {
