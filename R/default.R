@@ -2784,6 +2784,7 @@ fect.default <- function(
         isTRUE(CV) || (method == "cfe" && isTRUE(dim(X.Z)[3] > 0))
     in.fit <- n.missing <= max.missing & colSums(II) >= min.T0
     no.support <- matrix(FALSE, TT, N)
+    groups <- method == "cfe" && isTRUE(dim(X.extra.FE)[3] > 0)
     if (any(in.fit)) {
         no.support[, in.fit] <- .fect_no_support(
             I[, in.fit, drop = FALSE], II[, in.fit, drop = FALSE],
@@ -2795,7 +2796,7 @@ fect.default <- function(
     if (any(no.support)) {
         ## a period without any untreated outcome is dropped below, and named there
         tell <- no.support & rowSums(II[, in.fit, drop = FALSE]) > 0
-        if (any(tell)) .no_support_message(tell, D, .time_label(time.uni), from.never)
+        if (any(tell)) .no_support_message(tell, D, .time_label(time.uni), from.never, groups)
         I[no.support] <- II[no.support] <- II.cm[no.support] <- Y[no.support] <- 0
     }
 
@@ -3153,8 +3154,8 @@ fect.default <- function(
             )
         }
         if (any(out)) {
-            .no_support_message(out, D, .time_label(time.uni), from.never,
-                                "With the window of the test left out, no")
+            .no_support_message(out, D, .time_label(time.uni), from.never, groups,
+                                "Without the window of the test, ")
         }
         out
     }
@@ -5055,18 +5056,19 @@ fect.default <- function(
 
 ## Internal: say which observations have no counterfactual (`cells`, TT x N) and
 ## are left out like missing outcomes
-.no_support_message <- function(cells, D, periods, never.treated, start = "No") {
+.no_support_message <- function(cells, D, periods, never.treated, groups, start = "") {
     at <- which(rowSums(cells) > 0)
     n <- sum(cells)
     n.tr <- sum(cells & !is.na(D) & D == 1)
     message(
-        "\n", start, if (never.treated) " never-treated unit" else " untreated unit",
-        " has an outcome in the same period (cfe: or the same group of an extra ",
-        "fixed effect) for ", n, " observation", if (n > 1) "s",
-        if (n.tr > 0) paste0(", ", n.tr, " of them treated"), ", in period",
-        if (length(at) > 1) "s", " ", paste(utils::head(periods[at], 10), collapse = ", "),
+        "\n", start, n, " observation", if (n > 1) "s have" else " has",
+        " no counterfactual", if (n.tr > 0) paste0(" (", n.tr, " of them treated)"),
+        ", in period", if (length(at) > 1) "s", " ",
+        paste(utils::head(periods[at], 10), collapse = ", "),
         if (length(at) > 10) paste(" and", length(at) - 10, "more"),
-        ". They have no counterfactual and are left out, as if their outcome ",
-        "were missing.\n"
+        ": no ", if (never.treated) "never-treated" else "untreated",
+        " unit", if (groups) " of the same group (level of an extra fixed effect or of the moderator)",
+        " has an outcome there. ", if (n > 1) "They are" else "It is",
+        " left out, as if the outcome were missing.\n"
     )
 }
