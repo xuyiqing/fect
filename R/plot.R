@@ -1883,7 +1883,14 @@ plot.fect <- function(
       if (!is.finite(time_step_abs) || time_step_abs <= 0) time_step_abs <- 1
       if (sameT0) {
         unique_t0_val_count <- unique(T0)[1]
-        all_time_abs <- if (is.null(x$periods.all)) plot_time_abs else x$periods.all
+        all_time_abs <- plot_time_abs
+        if (is.numeric(x$periods.all)) {
+          all_time_abs <- x$periods.all
+        } else if (!is.null(x$periods.all)) {
+          ## dates or labels: the axis counts the rows, so count the rows
+          ## before treatment
+          unique_t0_val_count <- sum(row_pos <= unique_t0_val_count)
+        }
         if (!is.na(unique_t0_val_count) && unique_t0_val_count >= 0 && (unique_t0_val_count + 1) <= length(all_time_abs)) {
           time_bf_abs_val <- all_time_abs[unique_t0_val_count + 1]
         } else if (!is.na(unique_t0_val_count) && unique_t0_val_count == length(all_time_abs)) {

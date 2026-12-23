@@ -697,6 +697,33 @@ test_that("a window past the event times of the fit is cut, with a message", {
   }
 })
 
+test_that("a window without an event time of the fit stops", {
+  stops <- function(f, w, range, ...) {
+    m <- paste("The window from", w[1], "to", w[2],
+               "holds no event time of the fit, which has", range)
+    info <- paste("window", w[1], "to", w[2])
+    for (weighted in c(FALSE, TRUE)) {
+      expect_error(.dp_quiet(att.cumu(f, period = w, weighted = weighted, ...)), m,
+                   fixed = TRUE, info = info)
+    }
+    if (!length(list(...))) {
+      expect_error(.dp_quiet(estimand(f, "att.cumu", "overall", window = w)), m,
+                   fixed = TRUE, info = info)
+    }
+  }
+  on <- .dp_panel(rep(list(6:10), 6), N = 24, TT = 10)
+  off <- .dp_panel(rep(list(3:5), 6), N = 24, TT = 10)
+  for (fit in list(.dp_fit, function(d) .dp_boot(d, nboots = 5))) {
+    f <- fit(on)
+    for (w in list(c(6, 9), c(6, 6), c(-9, -6), c(-5, -5))) stops(f, w, "-4 to 5.")
+    ## without the last period, event time 5 is gone too
+    f <- fit(.dp_lose(on, 10))
+    for (w in list(c(5, 5), c(5, 9), c(-9, -5))) stops(f, w, "-4 to 4.")
+    f <- fit(off)
+    for (w in list(c(6, 9), c(-9, -3))) stops(f, w, "-2 to 5.", type = "off")
+  }
+})
+
 test_that("cumulative effects agree with effect() and with the table by event time", {
   for (gap in c(3, 1)) {
     e <- .dp_expect(.dp_gap_at(gap))
@@ -743,15 +770,18 @@ test_that("cumulative effects after treatment ends", {
 
 ## -- 8. the counterfactual plot -------------------------------------------------
 
-## The two lines of the plot (observed and predicted) and the vertical line.
+## The two lines of the plot (observed and predicted), the vertical line and the band
+## in the color of the predicted line.
 .dp_drawn <- function(f, ...) {
   b <- ggplot2::ggplot_build(.dp_quiet(plot(f, type = "counterfactual", ...)))
   geom <- vapply(b$plot$layers, function(l) class(l$geom)[1], "")
   z <- b$data[[which(geom == "GeomLine")[1]]]
   y <- z[z$linetype == "solid", ]
   ct <- z[z$linetype != "solid", ]
-  list(x = y$x, y = y$y, gap = y$y - ct$y[match(y$x, ct$x)],
-       at = b$data[[which(geom == "GeomVline")[1]]]$xintercept)
+  band <- Filter(function(r) r$fill[1] == ct$colour[1], b$data[geom == "GeomRibbon"])
+  list(x = y$x, y = y$y, ct = ct$y[match(y$x, ct$x)], gap = y$y - ct$y[match(y$x, ct$x)],
+       at = b$data[[which(geom == "GeomVline")[1]]]$xintercept,
+       band = if (length(band)) band[[1]])
 }
 
 test_that("with several treatment dates the plot shows est.att at each event time", {
@@ -795,6 +825,61 @@ test_that("with one treatment date the vertical line is before the dropped first
     expect_true(a$at > .dp_years[start - 1] && a$at < .dp_years[start], info = info)
     ## as in the panel with that period
     expect_equal(a$at, .dp_drawn(.dp_fit(d))$at, info = info)
+  }
+})
+
+test_that("with a Date or factor index the plot counts the fitted periods", {
+  d <- .dp_panel(rep(list(6:12), 3), N = 20)
+  labels <- letters[c(3, 1, 9, 4, 12, 6, 2, 8, 10, 5, 7, 11)]
+  index <- list(Date = as.Date(paste0(d$time, "-03-01")),
+                factor = factor(labels[d$t], levels = labels))
+  ## no period dropped; before, right before, at and after the start; several
+  for (gone in list(NULL, 3, 1, 5, 6, 9, c(3, 6), 5:6, c(2, 9))) {
+    kept <- setdiff(1:12, gone)
+    e <- .dp_expect(.dp_lose(d, gone))
+    g <- .dp_gap(e)
+    for (type in names(index)) {
+      z <- .dp_lose(d, gone)
+      z$time <- index[[type]]
+      f <- .dp_fit(z)
+      for (units in list(1:3, 2)) {
+        info <- paste(type, "gone", paste(gone, collapse = ", "), "units", length(units))
+        a <- if (length(units) > 1) .dp_drawn(f) else .dp_drawn(f, id = d$id[d$i == units][1])
+        own <- e$i %in% units & e$kept
+        expect_equal(as.numeric(a$x), as.numeric(seq_along(kept)), info = info)
+        expect_equal(a$y, .dp_by(e$Y, e$t, own)$att, tolerance = 1e-6, info = info)
+        expect_equal(a$gap, .dp_by(g, e$t, own)$att, tolerance = 1e-6, info = info)
+        ## half a step before the first treated period that is left
+        expect_equal(as.numeric(a$at), match(TRUE, kept >= 6) - 0.5, info = info)
+      }
+    }
+  }
+})
+
+test_that("with one treatment date the bands are drawn at their own periods", {
+  for (treated in c(1, 3)) {
+    d <- .dp_panel(rep(list(6:12), treated), N = 20)
+    for (years in c(FALSE, TRUE)) {
+      if (!years) d$time <- d$t else d$time <- .dp_years[d$t]
+      for (gone in list(3, 6, c(2, 9))) {
+        info <- paste(treated, "treated, years", years, "gone", paste(gone, collapse = ", "))
+        e <- .dp_expect(.dp_lose(d, gone))
+        f <- .dp_boot(e, nboots = 30)
+        periods <- sort(unique(e$time[e$kept]))
+        own <- e$i <= treated & e$kept
+        seen <- .dp_by(e$Y, e$time, own)$att
+        predicted <- .dp_by(e$Y - .dp_gap(e), e$time, own)$att
+        expect_equal(as.numeric(f$Y.avg$period), periods, info = info)
+        ## these are averages over the draws: near the values of the same period
+        expect_lt(max(abs(f$Y.avg$treated - seen)), 0.2)
+        expect_lt(max(abs(f$Y.avg$counterfactual - predicted)), 0.2)
+        a <- .dp_drawn(f)
+        expect_equal(as.numeric(a$x), periods, info = info)
+        expect_equal(a$ct, predicted, tolerance = 1e-6, info = info)
+        expect_equal(as.numeric(a$band$x), periods, info = info)
+        expect_true(all(a$band$ymin < predicted & predicted < a$band$ymax), info = info)
+      }
+    }
   }
 })
 

@@ -4650,6 +4650,12 @@ fect.default <- function(
     ## the periods of the data, when the fit dropped some of them
     if (!is.null(period.pos)) {
         output$periods.all <- .time_label(time.all)
+        ## by calendar time, the averages of the counterfactual plot are
+        ## numbered by row, which is no longer the period
+        if (identical(attr(output$Y.avg, "period_type"), "calendar_time") &&
+            is.numeric(tname) && nrow(output$Y.avg) == length(tname)) {
+            output$Y.avg$period <- tname
+        }
     }
 
     if (isTRUE(dloo)) {
