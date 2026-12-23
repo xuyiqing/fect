@@ -38,7 +38,7 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
   - That refit now has no effects in the period. It gives no value for an average that includes such effects, such as the overall ATT, and the standard error uses the other refits. The estimates do not change.
   - `fect()` prints a message that names these periods. The jackknife cannot show the error of a unit it cannot replace, so the standard error of an effect in such a period is too small, and that of an average that includes such effects is unreliable. Tests that use these effects, such as the F test of pre-treatment effects, reject too often.
   - With `binary = TRUE` the whole refit is left out, as before.
-- **Bootstrap standard errors of `"cfe"` fits with `W`, `W.est` or `W.agg`.** A draw without any observation at some event time was dropped as failed, whatever else it could estimate. It now counts for everything else, as with the other methods. In a simulated panel of 20 units with three treatment dates, 61 of 100 draws had been dropped; the standard error of the overall ATT was 0.086 and is now 0.107. `carryover.rm` with `W.agg` no longer stops for `"cfe"`.
+- **Bootstrap standard errors of `"cfe"` fits with `W`, `W.est` or `W.agg`.** A draw without any observation at some event time was dropped as failed, whatever else it could estimate. It now counts for everything else, as with the other methods. In a simulated panel of 20 units with three treatment dates, 33 of 100 draws had been dropped; the standard error of the overall ATT was 0.164 and is now 0.184. `carryover.rm` with `W.agg` no longer stops for `"cfe"`.
 
 ### Fixed: estimands, `fect_iden()` and the moderator tools
 
