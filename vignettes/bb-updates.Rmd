@@ -4,7 +4,7 @@
 
 [Development version, not yet on CRAN.]{.text-muted}
 
-The estimates of `fect()` do not change. The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
+The estimates of `fect()` do not change, except in two kinds of panels with missing outcomes (see "Fixed: `fect()` in panels with missing outcomes"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ### New
 
@@ -15,6 +15,15 @@ The estimates of `fect()` do not change. The intervals of the covariate plot do,
 - **`unsupported = "drop"` in `fect_moderate()` and `fect_pb()`.** With a continuous moderator, how a period's effect changes with the moderator can be estimated only if the period's untreated cells have at least two different moderator values. In periods that fail this, the default, `"reference"`, keeps the treated cells and uses the first period's value for the missing part, as before. `"drop"` leaves these cells out of the estimate, of the refits that hold out pre-treatment periods, and of every draw. See [Section @sec-ddd-estimation].
   - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
 - **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
+
+### Fixed: `fect()` in panels with missing outcomes
+
+- **Event times after a dropped period.** `fect()` drops a period in which no untreated unit has an outcome, and says so. It then numbered the later periods as if the dropped one had never existed, so the effect four periods into treatment was reported at event time 3. The same happened with a period in which no unit has an outcome at all. Event times now count every period in the data.
+  - This moves `est.att` and everything else reported by event time: the event-study plot, `est.att.off`, the placebo and carryover tests, `loo` and `dloo`, `balance.period`, `effect()`, and the conformal intervals by event time. A unit whose treatment starts in a dropped period now has that period as its cohort in `estimand()` and `imputed_outcomes()`.
+  - The overall ATT, the effects by calendar period and the effect of each cell do not change. With one treatment date, the dropped period leaves a gap in the event times. The cumulative ATT by event time is then `NA` from the gap on.
+  - `fit$periods.all`, new, lists every period in the data when `fect()` dropped some of them.
+- **`carryover.rm` in panels with a missing outcome or an absent row gave wrong estimates.** One missing outcome was enough: the treatment and the outcomes of the units after it were moved by a row, to other periods and units. In a simulated panel with a true effect of 2, one missing outcome among 720 gave 1.63 instead of 2.01. Refit such panels. Panels without missing rows or outcomes, and fits without `carryover.rm`, are not affected.
+- **`fect_sens()` says which event time has no estimate** when there is a gap, instead of stopping with an error about matrix sizes.
 
 ### Fixed: estimands, `fect_iden()` and the moderator tools
 

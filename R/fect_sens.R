@@ -85,7 +85,14 @@ fect_sens <- function(
 
   # Numeric indices corresponding to those event-time strings
   idx <- match(all.periods.char, rownames(fect.out$est.att))
-  idx <- idx[!is.na(idx)] # remove anything not found
+  ## The restrictions compare neighboring periods, so none may be missing
+  ## (for example a period that fect() dropped).
+  if (anyNA(idx)) {
+    stop("fect_sens() needs an estimate at every event time it uses; est.att ",
+         "has none at ", paste(all.periods.char[is.na(idx)], collapse = ", "),
+         ". Choose \"post.periods\" (or, in fect(), \"placebo.period\") ",
+         "without a gap, for example post.periods = 1:2.", call. = FALSE)
+  }
 
   # Extract DTE estimates (beta.hat) and var-cov (vcov.hat)
   beta.hat <- fect.out$est.att[idx, 1]

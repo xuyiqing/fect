@@ -477,6 +477,7 @@ fect_boot <- function(
   conformal.time = NULL,   # vartype = "conformal": the user's time labels (messages only)
   conformal.block = FALSE,
   conformal.relabel = 0,
+  period.pos = NULL,       # positions of the rows among all periods in the data (NULL: every period is kept)
   conformal.full = FALSE,
   time.component.from = "notyettreated",
   loading.bound = "none",
@@ -953,7 +954,8 @@ fect_boot <- function(
                               force = force, alpha = alpha,
                               norm.para = norm.para, diag = conformal.diag,
                               score = conformal.score,
-                              time.lab = conformal.time)
+                              time.lab = conformal.time,
+                              period.pos = period.pos)
       return(c(out, cf))
     }
     cf <- conformal_jplus(
@@ -962,7 +964,7 @@ fect_boot <- function(
       max.iteration = max.iteration, alpha = alpha, norm.para = norm.para,
       parallel = do_parallel_boot, keep.sims = keep.sims,
       diag = conformal.diag, block = conformal.block,
-      relabel = conformal.relabel
+      relabel = conformal.relabel, period.pos = period.pos
     )
     return(c(out, cf))
   }
@@ -2154,6 +2156,7 @@ fect_boot <- function(
               G = if (dloo.ng > 0) boot.group else NULL,
               controls = dloo.controls, correct = dloo.adjust,
               pre.term = dloo.pre.term,
+              period.pos = period.pos, T.on = T.on[, boot.id, drop = FALSE],
               Y = if (dloo.cov) Y.input[, boot.id, drop = FALSE] else NULL,
               X = if (dloo.cov) X.boot else NULL,
               scale = if (is.null(norm.para)) 1 else norm.para[1],

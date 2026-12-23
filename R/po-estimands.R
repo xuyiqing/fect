@@ -471,9 +471,14 @@ imputed_outcomes <- function(fit,
     ## ("off") for each unit. NA for units that are never treated /
     ## never exit.
     cohort_per_unit <- if (direction == "on") {
-        apply(D == 1 & !is.na(D), 2, function(d) {
-            pos <- which(d)
-            if (length(pos) == 0) NA_real_ else fit$rawtime[min(pos)]
+        cohorts <- .po_cohorts(fit)
+        cohorts$labels[cohorts$start]
+    } else if (!is.null(fit$periods.all)) {
+        ## the exit may be in a period the fit dropped
+        pos <- match(fit$rawtime, fit$periods.all)
+        apply(Tev, 2, function(s) {
+            k <- which(s >= 1)
+            if (length(k) == 0) NA_real_ else fit$periods.all[pos[k[1]] - s[k[1]] + 1]
         })
     } else {
         apply(Tev == 1 & !is.na(Tev), 2, function(d) {
@@ -1247,6 +1252,22 @@ estimand <- function(fit,
 }
 
 
+## Each unit's first treated period, as a position in `labels` (NA for units
+## that are never treated). In a fit that dropped periods, treatment may start
+## in one of them: the event time of the first treated cell says how long ago.
+.po_cohorts <- function(fit) {
+    D <- fit$D.dat
+    first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
+    if (is.null(fit$periods.all)) {
+        return(list(start = first, labels = fit$rawtime))
+    }
+    s <- fit$T.on[cbind(first, seq_along(first))]
+    list(start  = match(fit$rawtime, fit$periods.all)[first] -
+             ifelse(is.na(s), 1, s) + 1,
+         labels = fit$periods.all)
+}
+
+
 ## ATT by calendar period or by cohort (a unit's first treated period).
 ## The rows split the cells that .estimand_att_overall() averages: same
 ## mask, missing-value rule, weights, replicate mapping and interval code.
@@ -1269,13 +1290,15 @@ estimand <- function(fit,
     }
 
     D <- fit$D.dat
+    labels <- fit$rawtime
     key <- if (by == "calendar.time") {
         row(D)
     } else {
         ## before any filter: a filter on event time or period must not
         ## move a unit to another cohort
-        first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
-        matrix(first[col(D)], nrow(D), ncol(D))
+        cohorts <- .po_cohorts(fit)
+        labels  <- cohorts$labels
+        matrix(cohorts$start[col(D)], nrow(D), ncol(D))
     }
     rows <- sort(unique(key[cell_mask]))
     K    <- length(rows)
@@ -1358,7 +1381,7 @@ estimand <- function(fit,
     }
 
     out <- data.frame(
-        axis     = fit$rawtime[rows],
+        axis     = labels[rows],
         estimate = estimate,
         se       = se,
         ci.lo    = ci_lo,

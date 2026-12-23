@@ -354,10 +354,13 @@
 
 ## Event time of each date for one unit: 1 at its first treated date, NA
 ## where the unit is unobserved or never treated.
-.conformal_t_on <- function(d, i.obs) {
+## `pos`: the rows' positions among all periods in the data; `start`: the
+## position at which treatment starts.
+.conformal_t_on <- function(d, i.obs, pos = seq_along(d),
+                            start = pos[min(which(d == 1))]) {
   TT <- length(d)
   if (!any(d == 1)) return(rep(NA_real_, TT))
-  out <- seq_len(TT) - min(which(d == 1)) + 1
+  out <- pos - start + 1
   out[i.obs == 0] <- NA
   out
 }
@@ -671,17 +674,22 @@
 }
 
 .conformal_diag <- function(Y, X, D, I, T.on, m, eng0, tun, alpha, scale,
-                            blocks = NULL, parallel = FALSE) {
+                            blocks = NULL, parallel = FALSE,
+                            period.pos = NULL) {
   TT <- nrow(Y)
   tt <- seq_len(TT)
   tr <- eng0$tr
   co <- eng0$co
   A <- vapply(tr, function(i) min(which(D[, i] == 1)), numeric(1))
+  ## positions of the rows, and of each unit's start, among all periods in
+  ## the data (the rows themselves when the fit dropped none)
+  pos.all <- if (is.null(period.pos)) tt else period.pos
+  A.pos <- if (is.null(period.pos)) A else pos.all[A] - T.on[cbind(A, tr)] + 1
   unit.rows <- list()
   att.rows <- list()
   n.fail <- 0L
   for (e in (1 - m):0) {
-    s <- A + e - 1
+    s <- match(A.pos + e - 1, pos.all, nomatch = 0L)  # 0: before the panel, or dropped
     ok <- vapply(seq_along(tr), function(ii) {
       s[ii] >= 2 && I[s[ii], tr[ii]] == 1 && any(I[seq_len(s[ii] - 1), tr[ii]] == 1)
     }, logical(1))
@@ -693,7 +701,7 @@
     pos <- length(co) + seq_len(sum(ok))
     for (k in seq_along(pos)) {
       De[, pos[k]] <- as.numeric(tt >= s[ok][k])
-      Te[, pos[k]] <- .conformal_t_on(De[, pos[k]], Ie[, pos[k]])
+      Te[, pos[k]] <- .conformal_t_on(De[, pos[k]], Ie[, pos[k]], pos.all)
     }
     IIe <- Ie * (1 - De)
     Xe <- if (is.null(X)) NULL else X[, cols, , drop = FALSE]
@@ -767,19 +775,23 @@
 ## other K units. With random assignment it is Fisher's randomization test. A
 ## draw whose fit fails counts as at least as extreme as the observed value.
 .conformal_relabel <- function(Y, X, D, I, tun, B, scale, time.post,
-                               parallel = FALSE) {
+                               parallel = FALSE, T.on = NULL,
+                               period.pos = NULL) {
   TT <- nrow(Y)
   N <- ncol(Y)
   tt <- seq_len(TT)
   tr <- which(colSums(D * I) > 0)
   K <- length(tr)
   A <- vapply(tr, function(i) min(which(D[, i] == 1)), numeric(1))
+  pos.all <- if (is.null(period.pos)) tt else period.pos
+  A.pos <- if (is.null(period.pos)) A else pos.all[A] - T.on[cbind(A, tr)] + 1
   stat <- function(units) {
     Db <- matrix(0, TT, N)
     Tb <- matrix(NA_real_, TT, N)
     for (k in seq_len(K)) {
       Db[, units[k]] <- as.numeric(tt >= A[k])
-      Tb[, units[k]] <- .conformal_t_on(Db[, units[k]], I[, units[k]])
+      Tb[, units[k]] <- .conformal_t_on(Db[, units[k]], I[, units[k]],
+                                        pos.all, A.pos[k])
     }
     pan <- .conformal_panel(seq_len(N), list(), Y, X, Db, I, I * (1 - Db),
                             Tb)
@@ -872,7 +884,8 @@
 conformal_jplus <- function(Y, X, D, I, II, T.on, out, method, force, tol,
                             max.iteration, alpha, norm.para = NULL,
                             parallel = FALSE, keep.sims = FALSE,
-                            diag = 0, block = FALSE, relabel = 0) {
+                            diag = 0, block = FALSE, relabel = 0,
+                            period.pos = NULL) {
   TT <- nrow(Y)
   D[is.na(D)] <- 0
   scale <- if (is.null(norm.para)) 1 else norm.para[1]
@@ -962,7 +975,8 @@ conformal_jplus <- function(Y, X, D, I, II, T.on, out, method, force, tol,
   diag.out <- NULL
   if (diag > 0) {
     diag.out <- .conformal_diag(Y, X, D, I, T.on, diag, eng, tun, alpha,
-                                scale, blocks = blocks, parallel = parallel)
+                                scale, blocks = blocks, parallel = parallel,
+                                period.pos = period.pos)
     da <- diag.out$att
     if (!is.null(da)) {
       rr <- match(da$event.time, out$time)
@@ -997,7 +1011,8 @@ conformal_jplus <- function(Y, X, D, I, II, T.on, out, method, force, tol,
   if (relabel > 0) {
     time.post <- sort(unique(et.cell))
     relabel.out <- .conformal_relabel(Y, X, D, I, tun, relabel, scale,
-                                      time.post, parallel)
+                                      time.post, parallel, T.on = T.on,
+                                      period.pos = period.pos)
   }
 
   N.used <- unit.df$N

@@ -726,7 +726,7 @@
 .fc_panel <- function(Y, D, fun, procedure, gamma, diag = 0L, grid = NULL,
                       units = colnames(Y), times = rownames(Y),
                       known.affine = FALSE, score = "absolute",
-                      time.names = NULL) {
+                      time.names = NULL, T.on = NULL) {
   stud <- identical(score, "studentized")
   if (length(time.names) != nrow(Y)) time.names <- times
   ds <- .fc_design(D)
@@ -737,6 +737,11 @@
          call. = FALSE)
   }
   TT <- nrow(Y)
+  ## event time of row s of unit i, treated from row `on`: from `T.on` when
+  ## given (fits that dropped a period), else counted over the rows
+  event.time <- function(s, i, on) {
+    if (is.null(T.on)) s - on + 1L else as.integer(T.on[s, i])
+  }
   tab <- list()
   dtab <- list()
   stab <- list()
@@ -774,7 +779,7 @@
       }
       comps[[length(comps) + 1L]] <- r$components[[1L]]
       tab[[length(tab) + 1L]] <- data.frame(
-        unit = units[i], time = times[post[s]], event.time = post[s] - on + 1L,
+        unit = units[i], time = times[post[s]], event.time = event.time(post[s], i, on),
         Y = Y[post[s], i], eff = r$eff, CI.lower = r$CI.lower,
         CI.upper = r$CI.upper, p.value = r$p.value, N = r$N,
         level = r$level, disconnected = r$disconnected,
@@ -830,7 +835,7 @@
           dcomps[[length(dcomps) + 1L]] <- r$components[[1L]]
           dtab[[length(dtab) + 1L]] <- data.frame(
             unit = units[i], time = times[ds.rows[s]],
-            event.time = ds.rows[s] - on + 1L, Y = Y[ds.rows[s], i],
+            event.time = event.time(ds.rows[s], i, on), Y = Y[ds.rows[s], i],
             eff = r$eff, CI.lower = r$CI.lower, CI.upper = r$CI.upper,
             p.value = r$p.value, N = r$N, level = r$level,
             disconnected = r$disconnected, method = r$method,
@@ -1556,7 +1561,8 @@ plot.conformal_sc <- function(x, y = NULL, y.axis = c("outcome", "t"),
 ## around the rule's estimate (column eff; fect's estimate is in eff.fit).
 conformal_full_fe <- function(Y, D, I, T.on, out, force, alpha,
                               norm.para = NULL, diag = 0,
-                              score = "absolute", time.lab = NULL) {
+                              score = "absolute", time.lab = NULL,
+                              period.pos = NULL) {
   scale <- if (is.null(norm.para)) 1 else norm.para[1]
   TT <- nrow(Y)
   N <- ncol(Y)
@@ -1577,11 +1583,13 @@ conformal_full_fe <- function(Y, D, I, T.on, out, force, alpha,
   res <- .fc_panel(Yr, Dm, rule, "full", alpha, diag = diag,
                    units = seq_len(N), times = seq_len(TT),
                    time.names = time.lab,
-                   known.affine = TRUE, score = score)
+                   known.affine = TRUE, score = score,
+                   T.on = if (is.null(period.pos)) NULL else T.on)
   res90 <- .fc_panel(Yr, Dm, rule, "full", 2 * alpha, diag = diag,
                      units = seq_len(N), times = seq_len(TT),
                      time.names = time.lab,
-                     known.affine = TRUE, score = score)
+                     known.affine = TRUE, score = score,
+                     T.on = if (is.null(period.pos)) NULL else T.on)
   u <- res$unit
   if (length(res$skipped)) {
     message("vartype = \"conformal\": treated unit(s) without a ",
