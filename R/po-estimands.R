@@ -1730,6 +1730,14 @@ estimand <- function(fit,
 }
 
 
+## the arguments besides type and by that a suggested call must repeat to read
+## the same cells
+.po_same_cells <- function(test, direction) {
+    if (test != "none") paste0(", test = \"", test, "\"")
+    else if (direction == "off") ", direction = \"off\""
+    else ""
+}
+
 ## Compute per-event-time APTT with bootstrap CI.
 .compute_aptt_event_time <- function(fit, conf.level, ci.method, vartype,
                                       direction, test = "none") {
@@ -1835,11 +1843,13 @@ estimand <- function(fit,
                 ## denominator at all; it is a missing draw (NA), not a bad one.
                 n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
                 if (n_bad_reps > 0L) {
+                    same <- .po_same_cells(test, direction)
                     pct_bad <- 100 * n_bad_reps / nboots
                     stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\")\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\", vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
+                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\"%s)\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
                         as.character(et), den, n_bad_reps,
-                        nboots, pct_bad
+                        nboots, pct_bad,
+                        same, same
                     ), call. = FALSE)
                 }
 
@@ -2078,12 +2088,14 @@ estimand <- function(fit,
                 worst_idx  <- which.max(drop_frac)
                 worst_frac <- drop_frac[worst_idx]
                 if (length(worst_frac) && worst_frac > 0.05) {
+                    same <- .po_same_cells(test, direction)
                     worst_Y0 <- Y0_t[ok][worst_idx]
                     stop(sprintf(
-                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\")\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\", vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
+                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: estimand(fit, \"att\", \"event.time\"%s)\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
                         as.character(et), worst_Y0,
                         n_reps_per_cell[worst_idx], n_total_reps[worst_idx],
-                        100 * worst_frac
+                        100 * worst_frac,
+                        same, same
                     ), call. = FALSE)
                 }
 

@@ -23,8 +23,8 @@ fect_carryover(
 \item{x}{a \code{fect} object fitted with \code{moderator}.}
 
 \item{L}{the number of untreated periods after a spell to hold out. Periods
-are counted from the end of the spell, as in \code{x$T.off}: one without an
-outcome counts, but has nothing to hold out.}
+are counted from the end of the spell: one without an outcome counts, but
+has nothing to hold out.}
 
 \item{levels}{for a moderator with more than two levels, the reference
 and target levels of the contrast (default: the first two).}

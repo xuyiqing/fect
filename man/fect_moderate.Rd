@@ -43,7 +43,7 @@ the moderator-curve plot.}
 index columns and a column of event times in the paper's convention
 (\eqn{s = 1} first treated period, \eqn{s = -1} last untreated period
 before it), to replace the ones fect computes from the treatment. Those
-count every period with a known treatment, with or without an outcome.
+count every period in the data, with or without outcomes.
 Cells with a missing value keep fect's event time if treated and get
 none if untreated.}
 
