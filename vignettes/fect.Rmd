@@ -403,6 +403,38 @@ For finer control --- separating the weight that enters the outcome-model fit (`
 
 The fit object exposes the full imputed counterfactual surface, so users can compute estimands beyond the default level-scale ATT directly from the fit. **fect** v2.4.0 ships a typed dispatcher `estimand()` for the common cases — APTT [@chen2024logs], log-scale ATT, cumulative ATT, window-restricted ATT — plus a low-level accessor `imputed_outcomes()` for custom estimands the dispatcher does not ship. See [Chapter @sec-estimands] for the full chapter with worked examples and the migration table from `effect()` / `att.cumu()`.
 
+## How effects vary {#sec-fect-hte}
+
+The ATT is an average. After any fit, **fect** can also describe how the estimated effects vary. This section keeps `out.fect` and its model, which has one set of period effects shared by all units.
+
+### Over time
+
+The gap plot shows effects by time since treatment, and `type = "calendar"` shows them by calendar period. The points are the average effects among the units treated in each period. The blue curve is a loess fit through them, and the red dashed line is the overall ATT. The intervals around the points and the curve come from the bootstrap, because `out.fect` was fitted with `se = TRUE`; the numbers are in `out.fect$est.eff.calendar`.
+
+```{r fect_calendar, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.fect, type = "calendar", xlim = c(1, 35))
+```
+
+In these data, effects grow with time under treatment, and later periods contain more units that have been treated for longer, so the average rises over calendar time. Effects by adoption cohort appear above, under "Average cohort treatment effect". All these plots average the same estimated effects in different ways, so they need no new model.
+
+### Across a covariate
+
+`type = "hte"` plots the estimated effects against a covariate in the fit. The treatment should not affect this covariate. The blue curve is again a loess fit, the red dashed line is the overall ATT, and the histogram shows the covariate's distribution.
+
+```{r fect_hte, warning = FALSE, fig.width = 6, fig.height = 4.5}
+plot(out.fect, type = "hte", covariate = "X1")
+```
+
+In `sim_base`, the true effect does not depend on `X1`, and the curve is nearly flat. For a covariate with only a few values, the plot shows one estimate per value. To get each group's ATT with bootstrap intervals, use `group` in `fect()`, as in the cohort example.
+
+Unlike the calendar plot, this plot does not use the bootstrap for its band. The band comes from the loess fit alone and treats observations as independent, so it can be too narrow; read it as descriptive.
+
+::: {.callout-important appearance="simple"}
+**The covariate plot assumes shared trends.** Because all units share one set of period effects, reading the plot as the effect at each covariate value requires that units at every value would have followed the same trend without treatment. This is stronger than what the overall ATT needs: trend differences that cancel in the average do not cancel group by group. If untreated outcomes grow faster in one group than in another, the plot can show different effects where there are none.
+
+If groups may follow different trends, or if the difference between groups is itself the claim, use [Chapter @sec-ddd]. There each group gets its own period effects, so units are compared only within their group, and the chapter provides checks for the comparison between groups.
+:::
+
 ## Higher-level FE: `group.fe` for sub-group treatment
 
 When units are nested inside groups and treatment varies at the group level --- counties in states with a state policy, students in schools with a school-wide intervention --- the unit FE $\alpha_i$ is often too granular and absorbs the very dynamics the user wants to study. The natural alternative is to absorb FE at the group level instead, while keeping the individual rows for any individual-level covariates and residual degrees of freedom.

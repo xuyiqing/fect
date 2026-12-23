@@ -19,6 +19,8 @@ Researchers often interact a treatment with a third variable, a moderator $M$, i
 
 Following @ZQX2026 \[<a href="https://arxiv.org/abs/2612.34049" target="_blank">Paper</a>\], each of these four claims targets its own estimand and requires its own identifying assumptions, even when researchers estimate the same regression. Start by choosing the estimand, then state the identifying assumptions, pick an estimator that is valid under them, and check what the data can test.
 
+To describe how effects vary over time or across a covariate, start with [Section @sec-fect-hte]. The covariate plot there assumes that all moderator groups share one untreated trend. This chapter relaxes that assumption by giving each group its own period effects, and it covers claims about the difference between groups.
+
 [Section @sec-ddd-estimands] defines the four estimands with a causal diagram and maps each to its identifying assumptions. [Section @sec-ddd-estimation] estimates all four with `fect` on a simulated panel (`sim_mod`) with known truth. [Section @sec-ddd-diagnostics] introduces the diagnostics, [Section @sec-ddd-lawall] applies the workflow to the field experiment of @lawall2025, where the moderator was randomized, and [Section @sec-ddd-summary] summarizes the functions.
 
 The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/ddd.R).
