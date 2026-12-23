@@ -1961,12 +1961,18 @@ estimand <- function(fit,
     n.units <- tabulate(match(first[units], dates), K)
     best <- NULL
     for (m in seq_len(K - 1L)) {
-        if (choose(K, m) > 2000) break
+        if (choose(K, m) > 2000) {
+            best <- .aptt_drop_by_step(K, min_z)
+            break
+        }
         sets <- utils::combn(K, m, simplify = FALSE)
-        works <- vapply(sets, function(s) isTRUE(min_z(s) >= .aptt_min_z), NA)
-        if (any(works)) {
-            kept <- vapply(sets[works], function(s) sum(n.units[-s]), 0)
-            best <- sets[works][[which.max(kept)]]
+        z <- vapply(sets, min_z, 0)
+        works <- which(z >= .aptt_min_z)
+        if (length(works) > 0L) {
+            ## not a set that is just above the limit: the new fit has other draws
+            clear <- works[z[works] >= .aptt_min_z + 1]
+            kept <- vapply(sets[clear], function(s) sum(n.units[-s]), 0)
+            best <- sets[[if (length(clear)) clear[which.max(kept)] else works[which.max(z[works])]]]
             break
         }
     }
@@ -1976,6 +1982,34 @@ estimand <- function(fit,
     list(first = dates[best], drop = drop, keep = length(units) - length(drop),
          level = sum(den[best, ]) / sum(wt[best, ]),
          et = ets[colSums(wt[k, , drop = FALSE]) > 0])
+}
+
+## With too many sets of dates to try them all: take out one date at a time, the
+## one that helps most, then put back each date that is not needed. `min_z` is the
+## smallest distance from zero without the dates given to it, of K dates.
+.aptt_drop_by_step <- function(K, min_z) {
+    out <- integer(0)
+    works <- function(s) isTRUE(min_z(s) >= .aptt_min_z)
+    while (length(out) < K - 1L && !works(out)) {
+        left <- setdiff(seq_len(K), out)
+        z <- vapply(left, function(k) min_z(c(out, k)), 0)
+        if (all(is.na(z))) return(NULL)
+        out <- c(out, left[which.max(z)])
+    }
+    if (!works(out)) return(NULL)
+    for (k in out) if (length(out) > 1L && works(setdiff(out, k))) out <- setdiff(out, k)
+    sort(out)
+}
+
+## Unit ids and a column name as R code
+.as_code <- function(x) {
+    if (!is.numeric(x)) return(encodeString(as.character(x), quote = "\""))
+    short <- vapply(x, function(v) format(v, digits = 15L), "")
+    ifelse(as.numeric(short) == x, short, vapply(x, function(v) sprintf("%.17g", v), ""))
+}
+.column_code <- function(name) {
+    paste0("data$", if (make.names(name) == name) name else
+        encodeString(name, quote = "`"))
 }
 
 ## The error for the event times `et` whose interval cannot be trusted, with
@@ -1993,8 +2027,8 @@ estimand <- function(fit,
     msg <- paste0(
         "The APTT ", if (jackknife) "jackknife" else "bootstrap",
         " is unreliable at event time", s(et), " ", some(et, 20L), ".\n",
-        "  It divides the average effect by the average untreated outcome, which ",
-        "is less than\n  ", .aptt_min_z, " of its standard errors from zero there ",
+        "  The APTT divides the average effect by the average untreated outcome, ",
+        "which is less\n  than ", .aptt_min_z, " of its standard errors from zero there ",
         "(event time ", et[weakest], ": average ", signif(den[weakest], 3), ", ",
         ## rounded down: 4.96 is not 5.0
         formatC(floor(10 * z[weakest]) / 10, digits = 1, format = "f"),
@@ -2002,23 +2036,23 @@ estimand <- function(fit,
     )
     when <- ids <- NULL
     if (is.null(drop)) {
-        msg <- paste0(msg, "  Dropping the units first treated at some date does ",
-                      "not solve this.\n  What you can do:\n")
+        msg <- paste0(msg, "  No treatment dates were found whose units could be ",
+                      "dropped to solve this.\n  What you can do:\n")
     } else {
         when <- fit$rawtime[drop$first]
         ids  <- fit$id[drop$drop]
         n <- length(ids)
         name <- if (length(fit$index) >= 1L) fit$index[1] else "id"
-        shown <- if (is.numeric(ids)) ids else paste0("\"", ids, "\"")
-        code <- paste0("data[!data$", name, " %in% c(", paste(shown, collapse = ", "), "), ]")
+        column <- .column_code(name)
+        code <- paste0("data[!", column, " %in% c(", paste(.as_code(ids), collapse = ", "), "), ]")
         if (nchar(code) > 160L) {
-            code <- paste0("data[!data$", name, " %in% units, ], with units from\n",
+            code <- paste0("data[!", column, " %in% units, ], with units from\n",
                            "       units <- tryCatch(<this call>, error = ",
                            "function(e) e$units)")
         }
         msg <- paste0(
-            msg, "  The cause is the ", n, " unit", s(ids), " first treated in ",
-            some(when, 6L), " (average untreated outcome ", signif(drop$level, 3),
+            msg, "  The cause is the ", n, " unit", s(ids), " first treated in period",
+            s(when), " ", some(when, 6L), " (average untreated outcome ", signif(drop$level, 3),
             ").\n  What you can do:\n    - Drop ", if (n == 1L) "it" else "them",
             " and run fect() again:\n       ", code, "\n      The APTT is then about ",
             "the ", drop$keep, " treated unit", if (drop$keep != 1L) "s",
