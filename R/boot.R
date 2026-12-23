@@ -2240,7 +2240,32 @@ fect_boot <- function(
     ## quiet_nonpara=728MiB blowup reported on IFE + nboots=1000.
     quiet_nonpara <- trim_closure_env(quiet_nonpara)
 
+    ## One random-number stream per replicate, fixed before the loop. With a
+    ## seed, doRNG would draw these same streams itself; drawing them here lets
+    ## the retries below repeat a lost replicate with its own stream, so a lost
+    ## worker does not change the result.
+    seeded <- identical(foreach::getDoParName(), "doRNG")
+    streams <- if (seeded) RNGseq(nboots, simplify = FALSE) else NULL
+
+    ## Set when a retry has replaced the registered backend.
+    backend.lost <- FALSE
+
+    run_seq_retry <- function(idx) {
+      backend.lost <<- TRUE
+      foreach::registerDoSEQ()
+      if (seeded) registerDoRNG()
+      suppressWarnings(foreach(
+        j = idx,
+        .inorder = TRUE,
+        .errorhandling = "pass",
+        .options.RNG = streams[idx]
+      ) %dopar% {
+        quiet_nonpara(j)
+      })
+    }
+
     run_dopar_retry <- function(idx, workers) {
+      backend.lost <<- TRUE
       ## Build the PSOCK cluster via the package helper, which bakes
       ## .libPaths() into worker startup (rscript_libs) — eliminating
       ## the post-construction `clusterCall(.libPaths)` race that
@@ -2270,11 +2295,16 @@ fect_boot <- function(
         try(parallel::stopCluster(cl), silent = TRUE)
       }, add = TRUE)
       doParallel::registerDoParallel(cl)
+      if (seeded) registerDoRNG()
       suppressWarnings(foreach(
         j = idx,
         .inorder = TRUE,
+        .options.RNG = streams[idx],
         .errorhandling = "pass",
         .export = c(
+          ## Not found otherwise: foreach looks only in this function's frame,
+          ## and every replicate of the retry failed.
+          "quiet_nonpara",
           "fect_fe",
           "fect_mc",
           "fect_cfe",
@@ -2310,6 +2340,7 @@ fect_boot <- function(
             ".extract_and_apply_typeB_fe"
           ),
           .packages = c("fect", "mvtnorm", "fixest"),
+          .options.RNG = streams,
           .options.future = list(seed = TRUE)
         ) %dopar%
           {
@@ -2347,7 +2378,7 @@ fect_boot <- function(
                 "). Falling back to sequential bootstrap."
               )
             )
-            lapply(seq_len(nboots), quiet_nonpara)
+            run_seq_retry(seq_len(nboots))
           }
         )
       }
@@ -2413,10 +2444,23 @@ fect_boot <- function(
             " iteration(s) after parallel socket errors."
           )
         )
-        for (j in pending) {
-          boot.out[[j]] <- quiet_nonpara(j)
-        }
+        boot.out[pending] <- run_seq_retry(pending)
       }
+    }
+
+    ## The retries registered their own, now stopped, workers. Start fresh ones
+    ## for the next bootstrap: `loo = TRUE` calls this function once per
+    ## pre-treatment period, and every later call would fail over as well.
+    if (backend.lost) {
+      tryCatch(
+        suppressWarnings(suppressPackageStartupMessages({
+          future::plan(future::cluster,
+                       workers = .fect_make_future_cluster(cores))
+          doFuture::registerDoFuture()
+        })),
+        error = function(e) foreach::registerDoSEQ()
+      )
+      if (seeded) registerDoRNG()
     }
   } else {
     boot.out <- vector("list", nboots)
