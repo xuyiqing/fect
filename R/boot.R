@@ -5664,11 +5664,11 @@ fect_boot <- function(
     ## the periods with an effect that rests on one untreated unit (or
     ## cluster); fect.default() names them
     lone.period = which(rowSums(lone.all) > 0),
-    lone.cells = if (any(lone.fit)) lone.fit else NULL,
     dloo.lone = dloo.tested$lone,
     boot.niter = boot.niter, # K4: per kept draw; read by fect.default(), then removed
     para.sim.check = if (vartype == "parametric" && exists("para.sim.check", inherits = FALSE)) para.sim.check else NULL
   )
+  if (any(lone.fit)) result$lone.cells <- lone.fit
   if (keep.sims) {
     result = c(
       result,

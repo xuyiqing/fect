@@ -2793,7 +2793,9 @@ fect.default <- function(
         )
     }
     if (any(no.support)) {
-        .no_support_message(no.support, D, .time_label(time.uni), from.never)
+        ## a period without any untreated outcome is dropped below, and named there
+        tell <- no.support & rowSums(II[, in.fit, drop = FALSE]) > 0
+        if (any(tell)) .no_support_message(tell, D, .time_label(time.uni), from.never)
         I[no.support] <- II[no.support] <- II.cm[no.support] <- Y[no.support] <- 0
     }
 
