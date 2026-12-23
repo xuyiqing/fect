@@ -7,6 +7,17 @@
 ## progress visibility. Shared fixtures live in helper-score-unify.R.
 ## ---------------------------------------------------------------
 
+## A small panel on purpose. Each fect_mspe() call refits the model k = 20
+## times, about 490 refits in this file, and the tests below check
+## arithmetic, structure and error messages, not estimates. So this file
+## replaces the shared out_base (200 units, 35 periods) with the same model
+## fitted to the helper's 50-unit, 20-period panel; the file then takes a
+## couple of minutes instead of more than half an hour.
+out_base <- suppressMessages(fect(
+  Y ~ D, data = ntdata, index = c("id", "time"), method = "ife", r = 2,
+  CV = FALSE, se = FALSE, parallel = FALSE
+))
+
 ## =================================================================
 ## S3: fect_mspe criterion support (updated for Phase 2)
 ## =================================================================
