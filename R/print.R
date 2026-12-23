@@ -40,7 +40,7 @@ print.fect <- function(x,
         if (length(parts) == 0) "none" else paste(parts, collapse = " + ")
     }
     fe.line <- .fe_label(x$force,
-                         if (!is.null(x$call$index)) eval(x$call$index) else NULL,
+                         x$index,
                          x$group.fe)
     cat("\nEstimator:    ", x$method, "\n", sep = "")
     cat("Fixed effects: ", fe.line, "\n", sep = "")

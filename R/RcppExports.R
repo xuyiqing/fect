@@ -89,12 +89,8 @@ YY_adj <- function(YYYY, EEE, I, use_weight, W) {
     .Call(`_fect_YY_adj`, YYYY, EEE, I, use_weight, W)
 }
 
-Demean <- function(E, force, X_extra_FE, extra_FE_index_cache) {
-    .Call(`_fect_Demean`, E, force, X_extra_FE, extra_FE_index_cache)
-}
-
-fixed_effects_part <- function(E, force, X_extra_FE, extra_FE_index_cache) {
-    .Call(`_fect_fixed_effects_part`, E, force, X_extra_FE, extra_FE_index_cache)
+Demean <- function(E, force, X_extra_FE, extra_FE_index_cache, one_pass = TRUE) {
+    .Call(`_fect_Demean`, E, force, X_extra_FE, extra_FE_index_cache, one_pass)
 }
 
 Gamma <- function(E, Z, zzinv, gamma_t_group) {

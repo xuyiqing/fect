@@ -19,7 +19,9 @@ att.cumu <- function(x, ## a fect object
     end <- catt <- CI.lower <- CI.upper <- NULL
     no.window <- is.null(period)
     if (no.window) {
-        period <- c(1, max(x$time))
+        times <- if (type == "off") x$time.off else x$time
+        if (is.null(times)) stop("No switch-off effect.")
+        period <- c(1, max(times))
     }
 
     if (length(period) != 2) {

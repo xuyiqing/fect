@@ -449,6 +449,29 @@ trim_closure_env <- function(fun) {
   matrix(n, nrow(use), ncol(use))
 }
 
+## Internal: the observed cells without a counterfactual, because no untreated
+## outcome identifies the period effect (`period`) or an extra fixed effect of
+## cfe (`extra`) there. With never-treated units as the comparison group only
+## their outcomes count, except for an extra fixed effect whose groups contain no
+## never-treated unit: it is estimated from the pre-treatment outcomes.
+.fect_no_support <- function(I, II, D, never.treated, period, extra = NULL) {
+  TT <- nrow(II)
+  N  <- ncol(II)
+  has  <- !is.na(I) & I == 1
+  use  <- .fect_use_cells(II, D, never.treated)
+  none <- matrix(FALSE, TT, N)
+  if (period) none <- none | rowSums(use) == 0
+  if (length(dim(extra)) == 3L) {
+    for (k in seq_len(dim(extra)[3])) {
+      v <- matrix(match(extra[, , k], unique(c(extra[, , k])), incomparables = NA), TT, N)
+      own <- never.treated && !any(v[has & colSums(D != 0, na.rm = TRUE)[col(D)] > 0] %in% v[use])
+      from <- if (own) .fect_use_cells(II, D) else use
+      none <- none | (!is.na(v) & .fect_support(from, list(v)) == 0)
+    }
+  }
+  none & has
+}
+
 ## Internal: the cells whose effect rests on one untreated unit (or cluster).
 ## No draw and no refit shows the error of such a unit, so the effect has no
 ## standard error. A level in which no other unit has an outcome does not count:
@@ -469,12 +492,14 @@ trim_closure_env <- function(fun) {
 ## (.fect_lone_cells()): their error cannot be measured. In one replicate, those
 ## whose period effect it cannot estimate, because no unit it holds has an
 ## untreated outcome there; an average of the cells that are left would be over
-## other cells than in the fit.
+## other cells than in the fit. The first kind is a property of the fit: `boot` is
+## then marked with the cells of the fit itself (`of.fit`), because a draw without
+## the treated units of such a cell would still give the average of the others.
 .fect_mark_lost <- function(boot, lost, D, W, T.on, T.off, T.on.carry,
                             T.on.balance, group, time.on, time.off, carry.time,
                             balance.time, time.on.W, time.off.W, group.level,
                             group.time.on, group.time.off, placebo.period,
-                            carryover.period) {
+                            carryover.period, of.fit = FALSE) {
   ## the entries of `v` (one per value of `at`) that average a cell of `cells`
   mark <- function(v, at, times, cells = lost) {
     if (length(v) > 0L && length(v) == length(at) && !is.null(times)) {
@@ -492,10 +517,12 @@ trim_closure_env <- function(fun) {
   n.lost <- tabulate(match(T.on[lost], time.on), length(time.on))
   if (any(n.lost > 0L)) {
     n.kept <- ifelse(is.na(boot$count), 0, boot$count)
-    boot$count[n.lost > 0L] <- (n.kept + n.lost)[n.lost > 0L]
+    n.kept <- if (of.fit) pmax(n.kept, 1) else n.kept + n.lost
+    boot$count[n.lost > 0L] <- n.kept[n.lost > 0L]
   }
   boot$att.off <- mark(boot$att.off, time.off, T.off)
   boot$carry.att <- mark(boot$carry.att, carry.time, T.on.carry)
+  boot$carry.att.W <- mark(boot$carry.att.W, carry.time, T.on.carry)
   boot$balance.att <- mark(boot$balance.att, balance.time, T.on.balance)
   if (any(treated)) {
     boot$att.avg <- boot$att.avg.unit <- NA_real_
@@ -503,10 +530,9 @@ trim_closure_env <- function(fun) {
     ## the smoothed calendar effects use every period
     boot$eff.calendar.fit[] <- NA_real_
   }
-  if (!is.null(T.on.balance) && any(lost & !is.na(T.on.balance))) {
-    ## missing when a treated cell is lost; a lost cell before treatment is not
-    ## part of this average
-    boot$balance.avg.att <- mean(boot$eff[which(!is.na(T.on.balance) & D == 1)])
+  ## a lost cell before treatment is not part of this average
+  if (!is.null(T.on.balance) && any(treated & !is.na(T.on.balance))) {
+    boot$balance.avg.att <- NA_real_
   }
   if (!is.null(placebo.period)) {
     if (within(T.on, placebo.period)) boot$att.placebo <- NA_real_
@@ -1018,8 +1044,9 @@ fect_boot <- function(
     time.off <- out$time.off
   }
   carry.att <- carry.time <- NULL
+  carry.name <- if (!is.null(W) && W.in.agg) "carry.att.W" else "carry.att"
   if (!is.null(T.on.carry)) {
-    carry.att <- out$carry.att
+    carry.att <- out[[carry.name]]
     carry.time <- out$carry.time
   }
 
@@ -1306,6 +1333,38 @@ fect_boot <- function(
     seq_len(N)
   }
   lone.all <- .fect_lone_cells(I, use.cells, time.levels, lone.by)
+  lone.fit <- lone.all & !is.na(out$eff)
+  mark.lone <- function(boot) {
+    if (!any(lone.fit)) return(boot)
+    .fect_mark_lost(
+      boot, lone.fit, D = D, W = W, T.on = T.on, T.off = T.off,
+      T.on.carry = T.on.carry, T.on.balance = T.on.balance, group = group,
+      time.on = time.on, time.off = time.off, carry.time = carry.time,
+      balance.time = balance.time, time.on.W = time.on.W,
+      time.off.W = time.off.W, group.level = group.level,
+      group.time.on = group.time.on, group.time.off = group.time.off,
+      placebo.period = if (isTRUE(placeboTest == 1)) placebo.period else NULL,
+      carryover.period = if (isTRUE(carryoverTest == 1)) carryover.period else NULL,
+      of.fit = TRUE
+    )
+  }
+
+  ## the cohorts that the fit itself tests at each event time before treatment
+  dloo.tested <- NULL
+  if (dloo) {
+    dloo.cov <- p > 0 && identical(dloo.beta, "cohort")
+    dloo.tested <- .dloo_boot_draw(
+      eff = out$eff, D = D, I = I,
+      rawtime = dloo.rawtime.use, group.map = dloo.group.map,
+      G = if (dloo.ng > 0) group else NULL,
+      controls = dloo.controls, correct = dloo.adjust,
+      pre.term = dloo.pre.term,
+      period.pos = period.pos, T.on = T.on, by = lone.by,
+      Y = if (dloo.cov) Y else NULL,
+      X = if (dloo.cov) X else NULL,
+      scale = if (is.null(norm.para)) 1 else norm.para[1],
+      W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)$tested
+  }
 
   if (dis) {
     if (vartype == "jackknife") {
@@ -1868,7 +1927,6 @@ fect_boot <- function(
         if (any(lone.all[, id.boot])) {
           lost <- lone.all[, id.boot] & !is.na(out$eff[, id.boot])
           synth.out$eff[lost] <- NA_real_
-          synth.out$lost.cells <- lost
           synth.out <- .fect_mark_lost(
             synth.out, lost, D = D.boot, W = W.boot, T.on = T.on[, id.boot],
             T.off = T.off[, id.boot], T.on.carry = T.on.carry[, id.boot],
@@ -1881,7 +1939,7 @@ fect_boot <- function(
             carryover.period = if (isTRUE(carryoverTest == 1)) carryover.period else NULL
           )
         }
-        return(synth.out)
+        return(mark.lone(synth.out))
       }
     }
   } else {
@@ -2368,8 +2426,9 @@ fect_boot <- function(
             boot$I <- I[, boot.id]
             lost <- boot$I == 1 & !is.na(out$eff[, boot.id]) &
               (lone.all[, boot.id] | no.support | is.na(boot$eff))
+            ## where one untreated unit is left the refit has a counterfactual
+            boot$lost.cells <- lost & (no.support | is.na(boot$eff))
             boot$eff[lost] <- NA_real_
-            boot$lost.cells <- lost
             boot <- .fect_mark_lost(
               boot, lost, D = D.boot, W = W.boot, T.on = T.on[, boot.id],
               T.off = T.off.boot, T.on.carry = T.on.carry[, boot.id],
@@ -2395,7 +2454,7 @@ fect_boot <- function(
               rawtime = dloo.rawtime.use, group.map = dloo.group.map,
               G = if (dloo.ng > 0) boot.group else NULL,
               controls = dloo.controls, correct = dloo.adjust,
-              pre.term = dloo.pre.term,
+              pre.term = dloo.pre.term, need = dloo.tested,
               period.pos = period.pos, T.on = T.on[, boot.id, drop = FALSE],
               Y = if (dloo.cov) Y.input[, boot.id, drop = FALSE] else NULL,
               X = if (dloo.cov) X.boot else NULL,
@@ -2404,7 +2463,7 @@ fect_boot <- function(
             boot$dloo.pre <- dd$att
             if (dloo.ng > 0) boot$dloo.pre.group <- dd$group_att
           }
-          return(boot)
+          return(mark.lone(boot))
         }
       }
     }
@@ -2781,7 +2840,7 @@ fect_boot <- function(
             }
           }
           if (!is.null(T.on.carry)) {
-            carry.att.boot[, j] <- boot$carry.att
+            carry.att.boot[, j] <- boot[[if (all(is.na(boot$carry.att))) "carry.att" else carry.name]]
           }
           if (!is.null(balance.period)) {
             balance.att.boot[, j] <- boot$balance.att
@@ -3685,6 +3744,31 @@ fect_boot <- function(
       stop(
         "Internal error: Invalid 'vartype' for non-parametric CI calculation."
       )
+    }
+
+    ## Where one treated unit (or cluster) makes the average outcome, no draw
+    ## shows its error: no interval.
+    if (Ntr > 0 && num_periods_out > 0) {
+      seen <- I[, treated_units_idx_D0, drop = FALSE] == 1
+      by_tr <- lone.by[treated_units_idx_D0]
+      if (is_staggered) {
+        at_tr <- outer(row_pos, start_D0[treated_units_idx_D0], FUN = "-") + 1
+      } else {
+        at_tr <- matrix(periods, T_val, Ntr)
+        if (!is.na(common_G_D0)) {
+          seen <- seen & (row(seen) < common_G_D0 |
+            D0[, treated_units_idx_D0, drop = FALSE] == 1)
+        }
+      }
+      n_tr <- vapply(periods, function(e) {
+        length(unique(by_tr[col(seen)[which(seen & at_tr == e)]]))
+      }, numeric(1))
+      ci_tr95[n_tr <= 1, ] <- NA_real_
+      ci_tr90[n_tr <= 1, ] <- NA_real_
+      ## the same for a counterfactual that rests on one untreated unit
+      on_lone <- periods %in% at_tr[which(seen & lone.fit[, treated_units_idx_D0])]
+      ci_cf95[on_lone, ] <- NA_real_
+      ci_cf90[on_lone, ] <- NA_real_
     }
 
     # --- Assemble into out$Y.avg ---
@@ -5580,6 +5664,8 @@ fect_boot <- function(
     ## the periods with an effect that rests on one untreated unit (or
     ## cluster); fect.default() names them
     lone.period = which(rowSums(lone.all) > 0),
+    lone.cells = if (any(lone.fit)) lone.fit else NULL,
+    dloo.lone = dloo.tested$lone,
     boot.niter = boot.niter, # K4: per kept draw; read by fect.default(), then removed
     para.sim.check = if (vartype == "parametric" && exists("para.sim.check", inherits = FALSE)) para.sim.check else NULL
   )

@@ -12,7 +12,7 @@ esplot <- function(data,  # time, ATT, CI.lower, CI.upper, count, ...
                    est.lwidth = NULL,  # line thickness
                    est.pointsize = NULL,    # point size if show.points=TRUE
                    show.points = TRUE,   # show points at integer times
-                   fill.gap = TRUE,      # fill missing times with 0
+                   fill.gap = TRUE,      # draw 0 at missing times (by default: only a reference period)
                    start0 = FALSE,       # if TRUE => vertical dashed line at x=-0.5
                    only.pre = FALSE,
                    only.post = FALSE,
@@ -95,6 +95,11 @@ esplot <- function(data,  # time, ATT, CI.lower, CI.upper, count, ...
     x_chr <- if (is.factor(x)) as.character(x) else x
     all(grepl("^[-+]?[0-9]+$", x_chr))
   }
+  auto.fill <- missing(fill.gap)
+  ## a fit of fect, its est.att, or a table of estimand()
+  is.fect.table <- inherits(data, "fect") ||
+    (is.matrix(data) && all(c("ATT", "S.E.") %in% colnames(data))) ||
+    all(c("n_cells", "vartype") %in% names(data))
   # If input is a fect object, extract the event-study data
   if (inherits(data, "fect")) {
     if (is.null(data$est.att)) {
@@ -504,7 +509,11 @@ esplot <- function(data,  # time, ATT, CI.lower, CI.upper, count, ...
   ci_u_vec_for_fillgap <- CI.upper.val # These are from data[[CI.upper]]
   count_vec_for_fillgap<- current_count_vec
 
-  if (fill.gap && !connected) {
+  ## A regression leaves out its reference period, where the effect is 0 by
+  ## construction. By default only such a period is filled: before treatment, and
+  ## not in a table of fect, which has no reference period (an event time that is
+  ## not there has no estimate).
+  if (fill.gap && !connected && !(auto.fill && is.fect.table)) {
     idx_finite_time <- is.finite(time_vec_for_fillgap)
     min_time_fill <- min(time_vec_for_fillgap[idx_finite_time], na.rm = TRUE)
     max_time_fill <- max(time_vec_for_fillgap[idx_finite_time], na.rm = TRUE)
@@ -531,6 +540,7 @@ esplot <- function(data,  # time, ATT, CI.lower, CI.upper, count, ...
       if ( (max_time_fill - min_time_fill)/step_by + 1 > length(unique_times_present) ) {
         full_seq <- seq(min_time_fill, max_time_fill, by = step_by)
         time.add <- setdiff(full_seq, unique_times_present)
+        if (auto.fill) time.add <- time.add[if (start0) time.add < 0 else time.add <= 0]
         if (length(time.add) > 0) {
           att_vec_for_fillgap  <- c(att_vec_for_fillgap, rep(0, length(time.add)))
           ci_l_vec_for_fillgap <- c(ci_l_vec_for_fillgap, rep(0, length(time.add)))

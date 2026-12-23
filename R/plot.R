@@ -2021,7 +2021,9 @@ plot.fect <- function(
             tr_hi_col <- if (plot.ci == "95") "upper.tr" else "upper90.tr"
             cf_lo_col <- if (plot.ci == "95") "lower.ct" else "lower90.ct"
             cf_hi_col <- if (plot.ci == "95") "upper.ct" else "upper90.ct"
-            ci_data <- x$Y.avg[x$Y.avg$period %in% plot_time_abs[show_abs], ]
+            ## one row per period of the fit; the labels can differ (years)
+            ci_data <- x$Y.avg[show_abs, , drop = FALSE]
+            ci_data$period <- plot_time_abs[show_abs]
 
             if (nrow(ci_data) > 0) {
               p <- p +
@@ -2107,6 +2109,9 @@ plot.fect <- function(
             subset.eff.boot <- sapply(seq_len(dim(x$eff.boot)[3]), function(j) {
               rowMeans(x$eff.boot[, which(tr %in% subset.tr), j], na.rm = TRUE)
             })
+            if (!is.null(x$lone.cells)) {
+              subset.eff.boot[rowSums(x$lone.cells[, subset.tr, drop = FALSE]) > 0, ] <- NA_real_
+            }
             if (plot.ci == "95") {
               para.ci <- basic_ci_alpha(
                 rowMeans(subset.eff.boot),
@@ -2410,6 +2415,12 @@ plot.fect <- function(
               D_mat, tr_idx_logical
             )$Y_aug, na.rm = TRUE)
           })
+          if (!is.null(x$lone.cells)) {
+            lone.aug <- align_time_series(
+              x$lone.cells[, subset.tr, drop = FALSE] + 0, T0, D_mat, tr_idx_logical
+            )$Y_aug
+            subset.eff.boot[rowSums(lone.aug, na.rm = TRUE) > 0, ] <- NA_real_
+          }
           if (plot.ci == "95") {
             para.ci <- basic_ci_alpha(
               rowMeans(subset.eff.boot),

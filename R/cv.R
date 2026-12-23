@@ -227,7 +227,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 parallel = parallel, cores = cores,
                 do_parallel_cv = do_parallel_cv,
                 loading.bound = loading.bound, gamma.loading = gamma.loading,
-                gamma.loading.grid = gamma.loading.grid
+                gamma.loading.grid = gamma.loading.grid,
+                proportion = proportion
             )
             return(out)
         }
@@ -251,7 +252,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 parallel = parallel, cores = cores,
                 do_parallel_cv = do_parallel_cv,
                 loading.bound = loading.bound, gamma.loading = gamma.loading,
-                gamma.loading.grid = gamma.loading.grid
+                gamma.loading.grid = gamma.loading.grid,
+                proportion = proportion
             )
             return(out)
         }
@@ -277,7 +279,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 cv.prop = cv.prop, cv.donut = cv.donut, cv.buffer = cv.buffer,
                 min.T0 = min.T0, k = k, criterion = criterion, cv.rule = cv.rule,
                 parallel = parallel, cores = cores,
-                do_parallel_cv = do_parallel_cv
+                do_parallel_cv = do_parallel_cv,
+                proportion = proportion
             )
             return(out)
         }
@@ -1658,7 +1661,7 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
 
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         att.avg.balance <- sum(eff[complete.index2] * D[complete.index2]) / (sum(D[complete.index2]))
     }
 
@@ -2044,6 +2047,9 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
 
     if (!is.null(T.on.carry)) {
         out <- c(out, list(carry.att = carry.att, carry.time = carry.time))
+        if (!is.null(W)) {
+            out$carry.att.W <- .weighted_by_time(eff, T.on.carry, W, carry.time)
+        }
     }
 
     if (!is.null(balance.period)) {

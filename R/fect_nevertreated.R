@@ -59,6 +59,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         loading.bound = "none",
                         gamma.loading = NULL,
                         gamma.loading.grid = NULL,
+                        proportion = 0, ## event times with few treated units have no weight in CV
                         cv.rule = "min",
                         W.in.fit = TRUE,
                         fit.init = NULL ## warm-start aux surface (T x N_boot); v2.4.3+
@@ -113,9 +114,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     }
 
     I.tr <- as.matrix(I[, tr]) ## maybe only 1 treated unit
-    I.co <- I[, co]
+    I.co <- I[, co, drop = FALSE]
     II.tr <- as.matrix(II[, tr])
-    II.co <- II[, co]
+    II.co <- II[, co, drop = FALSE]
     Y.tr <- as.matrix(Y[, tr])
     Y.co <- as.matrix(Y[, co])
     YY.tr <- as.matrix(YY[, tr])
@@ -166,10 +167,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         if (n_extra > 0) {
             fe_type <- character(n_extra)
             for (k in 1:n_extra) {
-                ## the labels of the observed cells (NA at absent cells;
-                ## a unit may change groups) (#171)
-                co_levels <- unique(stats::na.omit(c(X.extra.FE.co[, , k])))
-                tr_levels <- unique(stats::na.omit(c(X.extra.FE.tr[, , k])))
+                ## the labels of the cells with an outcome (NA at absent
+                ## cells; a unit may change groups) (#171)
+                co_levels <- unique(stats::na.omit(X.extra.FE.co[, , k][II.co == 1]))
+                tr_levels <- unique(stats::na.omit(X.extra.FE.tr[, , k][I.tr == 1]))
                 overlap <- intersect(co_levels, tr_levels)
                 if (length(overlap) == 0) {
                     fe_type[k] <- "A"
@@ -259,10 +260,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         count.T.cv <- table(t.on.full)
         count.T.cv <- count.T.cv[which(as.numeric(names(count.T.cv)) <= 0)]
         if (length(count.T.cv) > 0) {
+            ## event times with few treated units do not count (see `proportion`)
+            few <- which(count.T.cv <= max(count.T.cv) * proportion)
             count.T.cv <- count.T.cv / mean(count.T.cv)
             nm <- names(count.T.cv)
             count.T.cv <- c(count.T.cv, median(count.T.cv))
             names(count.T.cv) <- c(nm, "Control")
+            count.T.cv[few] <- 0
         }
     }
 
@@ -807,6 +811,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 U.sav <- U.tr
 
                 resid_all <- c()
+                cells_all <- NULL  ## the held-out cells: row and treated unit
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
                     if (max(T0) == T0.min & pre.block) {
@@ -889,47 +894,30 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
+                    held <- if (sameT0 == FALSE | !pre.block) {
+                        which(pre[which(time == lv), ] == TRUE)
+                    } else {
+                        seq_len(Ntr)
+                    }
                     resid_all <- c(resid_all, e)
+                    cells_all <- rbind(cells_all, cbind(rep(which(time == lv), length(held)), held))
                 } ## end of leave-one-out
 
                 if (length(resid_all) == 0) {
                     scores <- c(MSPE = Inf, WMSPE = Inf, GMSPE = Inf, WGMSPE = Inf,
                                 MAD = Inf, Moment = Inf, GMoment = Inf, RMSE = Inf, Bias = Inf)
                 } else {
-                    ## Build time indices for LOO residuals
-                    time_idx_loo <- NULL
-                    obs_w_loo <- NULL
+                    ## each residual counts with its own event time and weight
+                    ## (treated units can start in different periods)
+                    time_idx_loo <- obs_w_loo <- NULL
+                    ok <- is.finite(resid_all)
+                    resid_all <- resid_all[ok]
+                    cells_all <- cells_all[ok, , drop = FALSE]
                     if (!is.null(count.T.cv)) {
-                        time_idx_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
-                            } else {
-                                n_resid_lv <- Ntr
-                            }
-                            if (n_resid_lv > 0) {
-                                t.on.tr <- T.on[, tr, drop = FALSE]
-                                t.on.lv <- unique(t.on.tr[lv, ])
-                                t.on.lv <- t.on.lv[!is.na(t.on.lv)]
-                                if (length(t.on.lv) > 0) {
-                                    time_idx_loo <- c(time_idx_loo, rep(as.character(t.on.lv[1]), n_resid_lv))
-                                } else {
-                                    time_idx_loo <- c(time_idx_loo, rep("Control", n_resid_lv))
-                                }
-                            }
-                        }
+                        time_idx_loo <- as.character(T.on[, tr, drop = FALSE][cells_all])
+                        time_idx_loo[!time_idx_loo %in% names(count.T.cv)] <- "Control"
                     }
-                    if (!is.null(W.tr)) {
-                        obs_w_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
-                            } else {
-                                w_lv <- W.tr[lv, ]
-                            }
-                            obs_w_loo <- c(obs_w_loo, w_lv)
-                        }
-                    }
+                    if (!is.null(W.tr)) obs_w_loo <- W.tr[cells_all]
                     scores <- .score_residuals(
                         resid_all,
                         obs_weights = obs_w_loo,
@@ -1452,9 +1440,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ====================================================================
 
     ## ---- Validate sufficient control units ----
-    if (Nco < 2) {
+    if (Nco < 1) {
         stop("Too few never-treated (control) units for CFE estimation. ",
-             "At least 2 control units are required, but only ", Nco, " found.")
+             "At least 1 control unit is required, but none was found.")
     }
 
     ## ---- Initial fit for co-only data ----
@@ -1936,6 +1924,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
                 ## Leave-one-out CV (same structure as IFE)
                 resid_all <- c()
+                cells_all <- NULL  ## the held-out cells: row and treated unit
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
                     if (max(T0) == T0.min & pre.block) {
@@ -2018,7 +2007,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
+                    held <- if (sameT0 == FALSE | !pre.block) {
+                        which(pre[which(time == lv), ] == TRUE)
+                    } else {
+                        seq_len(Ntr)
+                    }
                     resid_all <- c(resid_all, e)
+                    cells_all <- rbind(cells_all, cbind(rep(which(time == lv), length(held)), held))
                 } ## end of leave-one-out
 
                 if (length(resid_all) == 0) {
@@ -2026,39 +2021,17 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 MAD = Inf, Moment = Inf, GMoment = Inf, RMSE = Inf, Bias = Inf)
                 } else {
                     ## Build time indices for LOO residuals (CFE)
-                    time_idx_loo <- NULL
-                    obs_w_loo <- NULL
+                    ## each residual counts with its own event time and weight
+                    ## (treated units can start in different periods)
+                    time_idx_loo <- obs_w_loo <- NULL
+                    ok <- is.finite(resid_all)
+                    resid_all <- resid_all[ok]
+                    cells_all <- cells_all[ok, , drop = FALSE]
                     if (!is.null(count.T.cv)) {
-                        time_idx_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
-                            } else {
-                                n_resid_lv <- Ntr
-                            }
-                            if (n_resid_lv > 0) {
-                                t.on.tr <- T.on[, tr, drop = FALSE]
-                                t.on.lv <- unique(t.on.tr[lv, ])
-                                t.on.lv <- t.on.lv[!is.na(t.on.lv)]
-                                if (length(t.on.lv) > 0) {
-                                    time_idx_loo <- c(time_idx_loo, rep(as.character(t.on.lv[1]), n_resid_lv))
-                                } else {
-                                    time_idx_loo <- c(time_idx_loo, rep("Control", n_resid_lv))
-                                }
-                            }
-                        }
+                        time_idx_loo <- as.character(T.on[, tr, drop = FALSE][cells_all])
+                        time_idx_loo[!time_idx_loo %in% names(count.T.cv)] <- "Control"
                     }
-                    if (!is.null(W.tr)) {
-                        obs_w_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
-                            } else {
-                                w_lv <- W.tr[lv, ]
-                            }
-                            obs_w_loo <- c(obs_w_loo, w_lv)
-                        }
-                    }
+                    if (!is.null(W.tr)) obs_w_loo <- W.tr[cells_all]
                     scores <- .score_residuals(
                         resid_all,
                         obs_weights = obs_w_loo,
@@ -2790,7 +2763,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         att.avg.balance <- sum(eff[complete.index2] * D[complete.index2]) / (sum(D[complete.index2]))
     }
 
@@ -2988,7 +2961,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 balance.att.placebo <- balance.att[balance.placebo.pos]
             } else {
                 balance.placebo.pos <- which(balance.time >= placebo.period[1] & balance.time <= placebo.period[2])
-                balance.att.placebo <- sum(balance.att[balance.placebo.pos] * balance.count[balance.placebo.pos]) / sum(balance.count[balance.placebo.pos])
+                balance.att.placebo <- .range_average(balance.att[balance.placebo.pos], balance.count[balance.placebo.pos])
             }
         }
     }
@@ -3000,7 +2973,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             att.placebo <- att.on[placebo.pos]
         } else {
             placebo.pos <- which(time.on >= placebo.period[1] & time.on <= placebo.period[2])
-            att.placebo <- sum(att.on[placebo.pos] * count.on[placebo.pos]) / sum(count.on[placebo.pos])
+            att.placebo <- .range_average(att.on[placebo.pos], count.on[placebo.pos])
         }
 
         if (!is.null(W)) {
@@ -3009,7 +2982,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 att.placebo.W <- att.on.W[placebo.pos.W]
             } else {
                 placebo.pos.W <- which(time.on.W >= placebo.period[1] & time.on.W <= placebo.period[2])
-                att.placebo.W <- sum(att.on.sum.W[placebo.pos.W]) / sum(W.on.sum[placebo.pos.W])
+                att.placebo.W <- .range_ratio(att.on.sum.W[placebo.pos.W], W.on.sum[placebo.pos.W])
             }
         }
     }
@@ -3097,7 +3070,11 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             att.carryover <- att.off[carryover.pos]
         } else {
             carryover.pos <- which(time.off >= carryover.period[1] & time.off <= carryover.period[2])
-            att.carryover <- sum(att.off[carryover.pos] * count.off[carryover.pos]) / sum(count.off[carryover.pos])
+            att.carryover <- .range_average(att.off[carryover.pos], count.off[carryover.pos])
+        }
+        if (!is.null(W)) {
+            in.window <- which(time.off.W >= min(carryover.period) & time.off.W <= max(carryover.period))
+            att.carryover.W <- .range_ratio(att.off.sum.W[in.window], W.off.sum[in.window])
         }
     }
 
@@ -3212,7 +3189,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 } else {
                     placebo.pos.sub <- which(time.on.sub >= placebo.period[1] & time.on.sub <= placebo.period[2])
                     if (length(placebo.pos.sub) > 0) {
-                        att.placebo.sub <- sum(att.on.sub[placebo.pos.sub] * count.on.sub[placebo.pos.sub]) / sum(count.on.sub[placebo.pos.sub])
+                        att.placebo.sub <- .range_average(att.on.sub[placebo.pos.sub], count.on.sub[placebo.pos.sub])
                     } else {
                         att.placebo.sub <- NULL
                     }
@@ -3276,7 +3253,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     } else {
                         carryover.pos.sub <- which(time.off.sub >= carryover.period[1] & time.off.sub <= carryover.period[2])
                         if (length(carryover.pos.sub) > 0) {
-                            att.carryover.sub <- sum(att.off.sub[carryover.pos.sub] * count.off.sub[carryover.pos.sub]) / sum(count.off.sub[carryover.pos.sub])
+                            att.carryover.sub <- .range_average(att.off.sub[carryover.pos.sub], count.off.sub[carryover.pos.sub])
                         } else {
                             att.carryover.sub <- NULL
                         }
@@ -3445,6 +3422,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         }
         if (!is.null(placebo.period) && placeboTest == 1) {
             out <- c(out, list(att.placebo.W = att.placebo.W))
+        }
+        if (!is.null(carryover.period) && carryoverTest == 1 && hasRevs == 1) {
+            out <- c(out, list(att.carryover.W = att.carryover.W))
         }
     }
 
@@ -3667,25 +3647,39 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     fe_fit.co <- est.co$fit - fit_no_fe.co  ## TT x Nco: extra FE contribution
 
-    ## For each Type-B FE dimension, compute group means and apply to treated
-    typeB.fit.tr <- matrix(0, TT, Ntr)
-    ## per cell: a level's effect is the mean of the control cells with
-    ## that label, applied to every treated cell with that label (NA at
-    ## absent cells; #171)
-    for (k_b_idx in seq_along(typeB_idx)) {
-        k <- typeB_idx[k_b_idx]
-        labels.co <- matrix(X.extra.FE.co.B[, , k_b_idx], TT, Nco)
-        labels.tr <- matrix(X.extra.FE.tr[, , k], TT, Ntr)
-        levels.all <- sort(unique(stats::na.omit(c(labels.co))))
-
-        for (g in levels.all) {
-            co_mask <- !is.na(labels.co) & labels.co == g
-            tr_mask <- !is.na(labels.tr) & labels.tr == g
-            if (any(tr_mask) && any(co_mask)) {
-                fe_val <- mean(fe_fit.co[co_mask])
-                typeB.fit.tr[tr_mask] <- typeB.fit.tr[tr_mask] + fe_val
-            }
+    ## Split the contribution into one effect per level of each Type-B
+    ## dimension, and apply them to the treated cells with that label (NA at
+    ## absent cells; #171). With one dimension the effect is the mean of the
+    ## control cells with the label. With several, the contribution is the sum
+    ## of their effects, so the means are taken again on what is left until
+    ## nothing is.
+    K <- length(typeB_idx)
+    at.co <- at.tr <- effects <- vector("list", K)
+    for (k in seq_len(K)) {
+        labels.co <- c(X.extra.FE.co.B[, , k])
+        levels.k  <- sort(unique(stats::na.omit(labels.co)))
+        at.co[[k]] <- match(labels.co, levels.k)
+        at.tr[[k]] <- match(c(X.extra.FE.tr[, , typeB_idx[k]]), levels.k)
+        effects[[k]] <- numeric(length(levels.k))
+    }
+    left  <- c(fe_fit.co)
+    small <- 1e-10 * max(abs(left), 1e-300)
+    for (pass in seq_len(if (K == 1L) 1L else 10000L)) {
+        largest <- 0
+        for (k in seq_len(K)) {
+            ok <- !is.na(at.co[[k]])
+            m <- rowsum(left[ok], at.co[[k]][ok])[, 1] / tabulate(at.co[[k]][ok])
+            effects[[k]] <- effects[[k]] + m
+            left[ok] <- left[ok] - m[at.co[[k]][ok]]
+            largest <- max(largest, abs(m))
         }
+        if (largest <= small) break
+    }
+    typeB.fit.tr <- matrix(0, TT, Ntr)
+    for (k in seq_len(K)) {
+        add <- effects[[k]][at.tr[[k]]]
+        add[is.na(add)] <- 0
+        typeB.fit.tr <- typeB.fit.tr + add
     }
     return(typeB.fit.tr)
 }

@@ -605,6 +605,13 @@
 ##      period effect the refit cannot estimate)
 .mod_pass <- function(cl, opt) {
     type <- opt$type
+    if (!is.null(opt$lone)) {
+        ## see .mod_lone()
+        gaps.of <- .mod_gaps
+        .mod_gaps <- function(cl, fit, ...) {
+            opt$lone(cl, fit, gaps.of(cl, fit, ...))
+        }
+    }
     ## clc: the cells with the contrast groups (target/placebo if given)
     clc <- cl
     if (!is.null(cl$gc)) clc$g <- cl$gc
@@ -771,11 +778,52 @@
 ## The driver: point estimate and bootstrap draws for one option set
 ## ------------------------------------------------------------------ ##
 
+## The statistics (names of `pt`, the result of .mod_pass()) with a gap that rests
+## on one untreated unit (or cluster): the only one with an outcome in the period,
+## or in the period and moderator group. No draw and no refit shows that unit's
+## error. Its error is the same in all gaps of that period effect, so these are
+## the statistics that change when the period effect is shifted. `where` lists the
+## periods (and groups). Effects linear in the moderator need two units.
+.mod_lone <- function(mo, cells, opt, pt, cluster = NULL) {
+    if (opt$period.fx == "linear") return(NULL)
+    by <- if (!is.null(cluster)) .mod_unit_vec(mo, cluster, "cl") else mo$cluster
+    by <- if (is.null(by)) cells$u else match(by, unique(by))[cells$u]
+    lev <- if (opt$period.fx == "specific") (cells$g - 1L) * cells$TT + cells$t else cells$t
+    size <- 1 + max(abs(cells$y), na.rm = TRUE)
+    found <- NULL
+    opt$lone <- function(cl, fit, gaps) {
+        fit <- fit & !is.na(cl$y)
+        n <- tabulate(unique(cbind(lev[fit], by[fit]))[, 1], max(lev))
+        at <- !fit & n[lev] == 1
+        found <<- c(found, lev[at & is.finite(gaps)])
+        gaps + at * size * (1 + lev / max(lev))
+    }
+    shifted <- .mod_pass(cells, opt)[names(pt)]
+    found <- sort(unique(found))
+    nm <- names(pt)[which(abs(shifted - pt) > 1e-8 * size)]
+    if (!length(nm)) return(NULL)
+    list(names = nm, period = mo$time[(found - 1L) %% cells$TT + 1L],
+         group = if (opt$period.fx == "specific") mo$levels[(found - 1L) %/% cells$TT + 1L])
+}
+
+## say so; returns nothing
+.mod_lone_msg <- function(lone, name, cluster) {
+    where <- as.character(lone$period)
+    if (!is.null(lone$group)) where <- paste0(where, " (", name, " = ", lone$group, ")")
+    message("Only one untreated ", if (cluster) "cluster" else "unit",
+            " has an outcome in period", if (length(where) > 1L) "s", " ",
+            paste(utils::head(where, 10), collapse = ", "),
+            if (length(where) > 10L) ", ...",
+            ". The error of a gap that rests on it cannot be measured, so the ",
+            "estimates that use such a gap have no standard error or p-value. ",
+            "The estimates are still reported.")
+}
+
 .mod_run <- function(mo, opt, nboots, seed, cl, strata, boot.units, cores,
                      cells = NULL, vartype = "bootstrap") {
     cells <- if (is.null(cells)) mo$cells else cells
     pt <- .mod_pass(cells, opt)
-    draws <- NULL
+    draws <- n.failed <- NULL
     if (nboots > 0 || !is.null(boot.units)) {
         dr <- .mod_draws(mo, nboots, seed, cl, strata, boot.units, vartype)
         if (!length(dr)) return(list(pt = pt, draws = NULL))
@@ -788,8 +836,14 @@
         }, cores)
         draws <- do.call(rbind, res)
         colnames(draws) <- names(pt)
+        n.failed <- if ("post" %in% names(pt)) sum(is.na(draws[, "post"]))
+        lone <- .mod_lone(mo, cells, opt, pt, cl)
+        if (!is.null(lone)) {
+            .mod_lone_msg(lone, mo$name, !is.null(cl) || !is.null(mo$cluster))
+            draws[, lone$names] <- NA_real_
+        }
     }
-    list(pt = pt, draws = draws)
+    list(pt = pt, draws = draws, n.failed = n.failed)
 }
 
 .mod_levels <- function(mo, levels) {
@@ -1019,7 +1073,7 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
                 levels = mo$levels, contrast.levels = if (mo$type == "discrete") mo$levels[lv] else NULL,
                 moderator = mo$name, period.fx = mo$period.fx, nboots = if (is.null(dr)) 0L else nrow(dr),
                 vartype = vartype,
-                n.failed = if (is.null(dr)) 0L else sum(!stats::complete.cases(dr[, "post", drop = FALSE])),
+                n.failed = if (is.null(dr)) 0L else r$n.failed,
                 alpha = alpha, pt = pt, k = opt$ho$k, grid = grid,
                 hist = if (mo$type == "continuous") list(post = cells$m[tr],
                     heldout = if (isTRUE(heldout)) cells$m[cells$D == 0 & !is.na(cells$rel) &
@@ -1252,11 +1306,11 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
         p <- max(stats::pnorm((a0 + margin) / se, lower.tail = FALSE),
                  stats::pnorm((a0 - margin) / se))
         equiv <- list(estimate = a0, se = se, ci90 = a0 + c(-1, 1) * stats::qnorm(.95) * se,
-                      margin = margin, p = p, reject = isTRUE(p <= 0.05),
+                      margin = margin, p = p, reject = p <= 0.05,
                       post = unname(pt[post.nm]), post.se = .mod_jk_se(dr[, post.nm]))
     } else if (!is.null(dr)) {
         a <- dr[, "ho_avg"]; a <- a[is.finite(a)]
-        p <- max(mean(a <= -margin), mean(a >= margin))
+        p <- if (length(a)) max(mean(a <= -margin), mean(a >= margin)) else NA_real_
         ci90 <- unname(stats::quantile(a, c(.05, .95)))
         equiv <- list(estimate = unname(pt["ho_avg"]), se = stats::sd(a),
                       ci90 = ci90, margin = margin, p = p, reject = p <= 0.05,

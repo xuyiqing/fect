@@ -571,7 +571,7 @@ imputed_outcomes <- function(fit,
     ## the parametric bootstrap every treated unit appears once per replicate.
     ## Rows are in replicate-major order.
     rcs <- lapply(seq_len(nboots), function(b) {
-        .po_replicate_cells(fit, sel, b)
+        .po_replicate_cells(fit, sel, b, lone = FALSE)
     })
     n_per <- vapply(rcs, function(rc) length(rc$eff), integer(1))
     src   <- match(unlist(lapply(rcs, function(rc) rc$orig)), cell_lin)
@@ -2537,11 +2537,14 @@ estimand <- function(fit,
 ## fit$Y.dat, fit$D.dat, fit$W.agg, fit$T.on, ...; and whether the replicate
 ## lacks an effect that the fit has (it rests on one untreated unit, or the
 ## replicate has no untreated outcome in that period). An average that includes
-## a lost cell is missing, as in the fit's own tables. Fits without colnames.boot
+## a lost cell is missing, as in the fit's own tables. For the cells of the mask
+## whose effect rests on one untreated unit (fit$lone.cells) this holds in every
+## replicate: one that did not draw them gets an entry without a value (pos is NA),
+## unless `lone` is FALSE. Fits without colnames.boot
 ## (hand-built objects) use the identity mapping. The width seq_along(ids)
 ## skips the NA padding of cluster-bootstrap arrays (replicates of varying
 ## width). Not for jackknife fits, whose branches map columns themselves.
-.po_replicate_cells <- function(fit, cell_mask, b) {
+.po_replicate_cells <- function(fit, cell_mask, b, lone = TRUE) {
     TT  <- nrow(cell_mask)
     cbl <- fit$colnames.boot
     ids <- if (!is.null(cbl) && length(cbl) >= b && length(cbl[[b]]) > 0L) {
@@ -2556,8 +2559,15 @@ estimand <- function(fit,
     eb  <- matrix(fit$eff.boot[, seq_along(ids), b],
                   nrow = dim(fit$eff.boot)[1])         # never drops to a vector
     orig <- (ids[col] - 1L) * TT + row
-    list(eff = eb[pos], orig = orig, pos = pos,
-         lost = is.na(eb[pos]) & !is.na(fit$eff[orig]))
+    eff  <- eb[pos]
+    if (lone && !is.null(fit$lone.cells)) {
+        add  <- setdiff(which(cell_mask & fit$lone.cells), orig)
+        orig <- c(orig, add)
+        pos  <- c(pos, rep(NA_integer_, length(add)))
+        eff  <- c(eff, rep(NA_real_, length(add)))
+    }
+    list(eff = eff, orig = orig, pos = pos,
+         lost = is.na(eff) & !is.na(fit$eff[orig]))
 }
 
 

@@ -351,8 +351,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // Demean
-List Demean(arma::mat E, int force, arma::cube X_extra_FE, std::vector<std::vector<arma::uvec>> extra_FE_index_cache);
-RcppExport SEXP _fect_Demean(SEXP ESEXP, SEXP forceSEXP, SEXP X_extra_FESEXP, SEXP extra_FE_index_cacheSEXP) {
+List Demean(arma::mat E, int force, arma::cube X_extra_FE, std::vector<std::vector<arma::uvec>> extra_FE_index_cache, bool one_pass);
+RcppExport SEXP _fect_Demean(SEXP ESEXP, SEXP forceSEXP, SEXP X_extra_FESEXP, SEXP extra_FE_index_cacheSEXP, SEXP one_passSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -360,21 +360,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type force(forceSEXP);
     Rcpp::traits::input_parameter< arma::cube >::type X_extra_FE(X_extra_FESEXP);
     Rcpp::traits::input_parameter< std::vector<std::vector<arma::uvec>> >::type extra_FE_index_cache(extra_FE_index_cacheSEXP);
-    rcpp_result_gen = Rcpp::wrap(Demean(E, force, X_extra_FE, extra_FE_index_cache));
-    return rcpp_result_gen;
-END_RCPP
-}
-// fixed_effects_part
-List fixed_effects_part(arma::mat E, int force, arma::cube X_extra_FE, std::vector<std::vector<arma::uvec>> extra_FE_index_cache);
-RcppExport SEXP _fect_fixed_effects_part(SEXP ESEXP, SEXP forceSEXP, SEXP X_extra_FESEXP, SEXP extra_FE_index_cacheSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type E(ESEXP);
-    Rcpp::traits::input_parameter< int >::type force(forceSEXP);
-    Rcpp::traits::input_parameter< arma::cube >::type X_extra_FE(X_extra_FESEXP);
-    Rcpp::traits::input_parameter< std::vector<std::vector<arma::uvec>> >::type extra_FE_index_cache(extra_FE_index_cacheSEXP);
-    rcpp_result_gen = Rcpp::wrap(fixed_effects_part(E, force, X_extra_FE, extra_FE_index_cache));
+    Rcpp::traits::input_parameter< bool >::type one_pass(one_passSEXP);
+    rcpp_result_gen = Rcpp::wrap(Demean(E, force, X_extra_FE, extra_FE_index_cache, one_pass));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -784,8 +771,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_inter_fe_d_ub", (DL_FUNC) &_fect_inter_fe_d_ub, 10},
     {"_fect_complex_fe_ub", (DL_FUNC) &_fect_complex_fe_ub, 18},
     {"_fect_YY_adj", (DL_FUNC) &_fect_YY_adj, 5},
-    {"_fect_Demean", (DL_FUNC) &_fect_Demean, 4},
-    {"_fect_fixed_effects_part", (DL_FUNC) &_fect_fixed_effects_part, 4},
+    {"_fect_Demean", (DL_FUNC) &_fect_Demean, 5},
     {"_fect_Gamma", (DL_FUNC) &_fect_Gamma, 4},
     {"_fect_gamma_part", (DL_FUNC) &_fect_gamma_part, 4},
     {"_fect_Kappa", (DL_FUNC) &_fect_Kappa, 4},

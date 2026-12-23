@@ -31,7 +31,6 @@ List complex_fe_ub(
   arma::mat beta;
   arma::mat U;
   double mu = 0;
-  double mu_Y = 0;
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat fit(T, N, arma::fill::zeros);
@@ -79,17 +78,6 @@ List complex_fe_ub(
   int validX = 1;
   if (p1 == 0) {
     validX = 0;
-    if (force == 0 && r == 0) { // no covariate and force == 0 and r == 0
-      if (use_weight == 1) {
-        mu_Y = accu(YY % WI) / accu(WI);
-        mu = mu_Y;
-        YY = FE_adj(YY - mu_Y, I);
-      } else {
-        mu_Y = accu(YY) / obs;
-        mu = mu_Y;
-        YY = FE_adj(YY - mu_Y, I);
-      }
-    }
   }
   /* Main Algorithm */
 
@@ -191,9 +179,7 @@ List complex_fe_ub(
   output["mu"] = mu;
   output["fit"] = fit;
 
-  if (!(force == 0 && r == 0 && p1 == 0)) {
-    output["niter"] = niter;
-  }
+  output["niter"] = niter;
   if (force == 1 || force == 3) {
     output["alpha"] = alpha;
   }
