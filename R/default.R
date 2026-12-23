@@ -199,6 +199,38 @@ fect <- function(
     d
 }
 
+## fect(group = ): the period in which each treated unit is first treated and
+## its group in that period, from the long data `d`. Read before rows with
+## missing values are dropped, so that two adoption cohorts are not taken
+## for one when the first treated period of one of them drops out.
+.group_first_treated <- function(d, id, time, D, group) {
+    tr <- which(d[[D]] %in% 1 & !is.na(d[[time]]))
+    tr <- tr[order(d[[time]][tr])]
+    tr <- tr[!duplicated(d[[id]][tr])]
+    data.frame(id = d[[id]][tr], time = d[[time]][tr], group = d[[group]][tr])
+}
+
+## TRUE when units first treated in the same period are in different groups;
+## a unit whose group is missing there is left out
+.group_splits_cohort <- function(first) {
+    first <- first[!is.na(first$group), , drop = FALSE]
+    pairs <- !duplicated(first[, c("time", "group")])
+    any(duplicated(first$time[pairs]))
+}
+
+## TRUE for a fit that a function of the package makes for itself: the first
+## stage of a fit with a moderator, and refits that show their messages
+.fect_own_refit <- function() {
+    for (i in seq_len(sys.nframe())) {
+        f <- sys.function(i)
+        if (identical(f, .fect_moderator_fit) || identical(f, .loading_trim) ||
+            identical(f, r.cv.rolling)) {
+            return(TRUE)
+        }
+    }
+    FALSE
+}
+
 ## Z and the kappa labels belong to a unit, Q and the gamma labels to a
 ## period (#168). Read them from the long data, one value per unit or
 ## period, and stop when a variable varies within a unit or a period.
@@ -2120,6 +2152,10 @@ fect.default <- function(
         data <- data[, all.var]
     }
 
+    if (!is.null(group)) {
+        group.first <- .group_first_treated(data, id, time, D, group)
+    }
+
     ## Covariates must be numeric; logical columns are used as 0/1 (as they
     ## were before). Before 2.4.7 a factor stopped with R's "Calling var(x)
     ## on a factor x is defunct" and a character column with a false
@@ -3320,6 +3356,27 @@ fect.default <- function(
         rownames(rawgroup) <- rawgroup[, "newgroup"]
         names(g.level) <- rawgroup[as.character(g.level), "rawgroup"]
         g.level <- sort(g.level)
+
+        ## `group` averages the effects of one model. When it splits units
+        ## first treated in the same period (so it is not a cohort label),
+        ## say that the period effects are shared and name `moderator`. Quiet
+        ## when the model has no period effects, or has some that already
+        ## differ across units (Z, or an extra fixed effect that changes
+        ## within a unit).
+        unit.in <- id.series[rem.id[colSums(D == 1 & I == 1, na.rm = TRUE) > 0]]
+        if (.group_splits_cohort(group.first[group.first$id %in% unit.in, ]) &&
+            force %in% c(2, 3) && length(Z) == 0 &&
+            !any(apply(X.extra.FE, c(2, 3), function(v) {
+                length(unique(v[!is.na(v)])) > 1
+            })) &&
+            !.fect_own_refit()) {
+            message(
+                "`group =` averages effects estimated under one set of period ",
+                "effects shared by all groups. `moderator =` (with method = ",
+                "\"fe\") lets the period effects differ by group; see ",
+                "?fect_moderate."
+            )
+        }
     }
 
     ## -------------------------------##

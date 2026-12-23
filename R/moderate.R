@@ -589,7 +589,9 @@
 ##      kappa ("pooled" standardized contrast strata, cell vector name in
 ##      cl$extra or NULL), nc (logical: target-share weights),
 ##      ho (list(k, unit.k, singles) or NULL), ho.grid, gps (function of
-##      cl returning weights for treated and held-out cells, or NULL)
+##      cl returning weights for treated and held-out cells, or NULL),
+##      drop (logical: with effects linear in M, leave out the cells whose
+##      period effect the refit cannot estimate)
 .mod_pass <- function(cl, opt) {
     type <- opt$type
     ## clc: the cells with the contrast groups (target/placebo if given)
@@ -602,13 +604,18 @@
     wc <- if (!is.null(opt$gps)) opt$gps(cl) else NULL
     W <- function(idx) if (is.null(wc)) NULL else wc[idx]
     kap <- if (!is.null(opt$kappa)) cl$extra[[opt$kappa]] else paste(cl$t, cl$rel)
+    ## with `drop`, a refit can be left without two moderator values for a
+    ## slope: that statistic is NA and the refit's other ones stay
+    drop <- isTRUE(opt$drop)
+    few <- function(idx) drop && length(unique(cl$m[idx])) < 2L
     contrast <- function(g, idx) {
+        if (few(idx)) return(NA_real_)
         if (isTRUE(opt$nc)) {
             .mod_std(g, clc, idx, kap, opt$ref, opt$tgt, "target")
         } else q(g, idx, W(idx))
     }
     if (isTRUE(opt$post)) {
-        g <- .mod_gaps(cl, cl$D == 0, opt$period.fx, Xm)
+        g <- .mod_gaps(cl, cl$D == 0, opt$period.fx, Xm, drop)
         tr <- which(cl$D == 1 & is.finite(g))
         out["post"] <- contrast(g, tr)
         out["n_tr"] <- length(tr)
@@ -625,10 +632,12 @@
         } else {
             if (!is.null(opt$grid)) {
                 h <- .mod_bw(cl$m[tr])
-                cv <- if (is.null(wc)) .mod_loclin(cl$m[tr], g[tr], opt$grid, h) else
+                cv <- if (few(tr)) rep(NA_real_, length(opt$grid)) else
+                    if (is.null(wc)) .mod_loclin(cl$m[tr], g[tr], opt$grid, h) else
                     .mod_loclin_w(cl$m[tr], g[tr], opt$grid, h, wc[tr])
                 out[paste0("poc_", seq_along(cv))] <- cv
-                if (is.null(wc)) out["avgslope"] <- .mod_avgslope(cl$m[tr], g[tr], opt$window[1], opt$window[2])
+                if (is.null(wc)) out["avgslope"] <- if (few(tr)) NA_real_ else
+                    .mod_avgslope(cl$m[tr], g[tr], opt$window[1], opt$window[2])
             }
         }
         for (s in opt$post.times) {
@@ -648,7 +657,7 @@
         unt <- cl$D == 0
         ho <- unt & !is.na(cl$rel) & cl$rel >= -k & cl$rel <= -1
         if (isTRUE(opt$ho$unit.k)) ho <- .mod_unit_k(cl, ho)
-        g2 <- .mod_gaps(cl, unt & !ho, opt$period.fx, Xm)
+        g2 <- .mod_gaps(cl, unt & !ho, opt$period.fx, Xm, drop)
         hv <- ho & is.finite(g2)
         for (j in seq_len(k)) {
             ix <- which(hv & cl$rel == -j)
@@ -667,13 +676,14 @@
         if (type == "continuous" && !is.null(opt$ho.grid)) {
             ix <- which(hv)
             h <- .mod_bw(cl$m[ix])
-            cv <- if (is.null(wc)) .mod_loclin(cl$m[ix], g2[ix], opt$ho.grid, h) else
+            cv <- if (few(ix)) rep(NA_real_, length(opt$ho.grid)) else
+                if (is.null(wc)) .mod_loclin(cl$m[ix], g2[ix], opt$ho.grid, h) else
                 .mod_loclin_w(cl$m[ix], g2[ix], opt$ho.grid, h, wc[ix])
             out[paste0("hoc_", seq_along(cv))] <- cv
         }
         for (s in opt$ho$singles) {
             hs <- unt & !is.na(cl$rel) & cl$rel == -s
-            g3 <- .mod_gaps(cl, unt & !hs, opt$period.fx, Xm)
+            g3 <- .mod_gaps(cl, unt & !hs, opt$period.fx, Xm, drop)
             ix <- which(hs & is.finite(g3))
             out[paste0("loo_", s)] <- if (length(ix)) contrast(g3, ix) else NA_real_
         }
@@ -901,13 +911,26 @@
 #'   before it), to replace the ones fect computes from the treatment. Cells
 #'   with a missing value keep fect's event time if treated and get none if
 #'   untreated.
+#' @param unsupported for a continuous moderator, what to do with treated and
+#'   held-out cells in a period whose effect the first stage cannot estimate,
+#'   because its untreated cells in that period have fewer than two distinct
+#'   moderator values. \code{"reference"} (default) keeps these cells: the
+#'   part of the period effect that cannot be estimated is set to its value
+#'   in the reference period. \code{"drop"} leaves them out of the point
+#'   estimate, of every held-out refit and of every draw. With a discrete
+#'   moderator, or with \code{moderator.fe = "common"} in the fit, cells whose
+#'   period effect cannot be estimated are always left out, so the two values
+#'   give the same results.
 #' @return An object of class \code{fect_moderate}: \code{estimates} (a
 #'   data frame with \code{term}, \code{estimate}, \code{se},
 #'   \code{ci.lower}, \code{ci.upper}), \code{by.time} (estimates by event
 #'   time after treatment), \code{curve} (continuous moderator: the curve
 #'   with pointwise and simultaneous bands, by \code{panel}), \code{type},
-#'   \code{levels}, \code{nboots}, \code{pt} (all point estimates) and, with
-#'   \code{keep.draws = TRUE}, \code{draws}.
+#'   \code{levels}, \code{nboots}, \code{pt} (all point estimates),
+#'   \code{n.unsupported} and, with \code{keep.draws = TRUE}, \code{draws}.
+#'   \code{n.unsupported} counts the cells of the full sample in periods
+#'   whose effect the first stage cannot estimate: \code{treated} cells, and
+#'   \code{heldout} cells (0 when no periods are held out).
 #' @seealso \code{\link{fect_pb}}, \code{\link{fect_cm}}
 #' @examples
 #' \donttest{
@@ -922,16 +945,18 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
                           event.time = NULL, nboots = 200, vartype = c("bootstrap", "jackknife"),
                           cl = NULL, strata = NULL,
                           boot.units = NULL, seed = NULL, cores = 1,
-                          alpha = 0.05, keep.draws = TRUE) {
+                          alpha = 0.05, keep.draws = TRUE,
+                          unsupported = c("reference", "drop")) {
     mo <- .mod_check(x)
     vartype <- match.arg(vartype)
+    drop <- match.arg(unsupported) == "drop" && mo$period.fx == "linear"
     lv <- .mod_levels(mo, levels)
     cells <- .mod_set_rel(mo, mo$cells, event.time)
     tr <- cells$D == 1
     post.times <- sort(unique(cells$rel[tr & !is.na(cells$rel)]))
     opt <- list(type = mo$type, period.fx = mo$period.fx, Xmain = mo$Xmain,
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = cells$G, post = TRUE,
-                post.times = post.times)
+                post.times = post.times, drop = drop)
     if (mo$type == "continuous") {
         if (is.null(grid)) grid <- .mod_grid(cells$m[tr])
         opt$grid <- grid
@@ -941,7 +966,8 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
             opt$ho.grid <- grid
         }
     }
-    .mod_support_msg(cells, mo$period.fx, opt$ho$k)
+    n.uns <- .mod_support(cells, mo$period.fx, opt$ho)
+    .mod_support_msg(n.uns, mo$period.fx, drop)
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -986,7 +1012,7 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
                 hist = if (mo$type == "continuous") list(post = cells$m[tr],
                     heldout = if (isTRUE(heldout)) cells$m[cells$D == 0 & !is.na(cells$rel) &
                         cells$rel >= -opt$ho$k & cells$rel <= -1] else NULL) else NULL,
-                call = match.call())
+                n.unsupported = n.uns, call = match.call())
     if (isTRUE(keep.draws)) out$draws <- dr
     class(out) <- "fect_moderate"
     out
@@ -1015,6 +1041,18 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
     }
 }
 
+## one line with the number of cells whose period effect the first stage
+## cannot estimate, when there are any
+.mod_print_unsupported <- function(x) {
+    n <- x$n.unsupported
+    n <- n[n > 0]
+    if (!length(n)) return(invisible())
+    what <- c(treated = "treated", heldout = "held-out",
+              heldout.single = "held out one at a time", carryover = "held-out")
+    cat("Cells in periods whose effect cannot be estimated: ",
+        paste(n, what[names(n)], collapse = ", "), "\n", sep = "")
+}
+
 #' @export
 print.fect_moderate <- function(x, digits = 3, ...) {
     cat("Effect modification by", x$moderator,
@@ -1023,6 +1061,7 @@ print.fect_moderate <- function(x, digits = 3, ...) {
                                   linear = "linear in the moderator",
                                   common = "common"), "\n")
     .mod_print_vartype(x)
+    .mod_print_unsupported(x)
     e <- x$estimates
     e[, -1] <- round(e[, -1], digits)
     print(e, row.names = FALSE)
@@ -1099,7 +1138,12 @@ print.fect_moderate <- function(x, digits = 3, ...) {
 #'   \code{"held-out (single)"}, \code{"post-treatment"}), \code{estimate},
 #'   \code{se}, \code{ci.lower}, \code{ci.upper}), \code{wald},
 #'   \code{equiv}, \code{flat} and \code{curve} (continuous moderator),
-#'   \code{k}, \code{pt} and \code{draws}.
+#'   \code{k}, \code{pt}, \code{n.unsupported} and \code{draws}.
+#'   \code{n.unsupported} counts the cells of the full sample in periods
+#'   whose effect the first stage that imputes them cannot estimate:
+#'   \code{treated} cells, \code{heldout} cells (the \code{k} periods held
+#'   out together) and \code{heldout.single} cells (the total over the
+#'   periods held out one at a time).
 #' @seealso \code{\link{fect_moderate}}, \code{\link{plot.fect_pb}}
 #' @examples
 #' \donttest{
@@ -1116,9 +1160,11 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
                     post.time = NULL, margin = NULL, grid = NULL,
                     event.time = NULL, nboots = 200, vartype = c("bootstrap", "jackknife"),
                     cl = NULL, boot.strata = NULL, boot.units = NULL, seed = NULL,
-                    cores = 1, alpha = 0.05, keep.draws = TRUE) {
+                    cores = 1, alpha = 0.05, keep.draws = TRUE,
+                    unsupported = c("reference", "drop")) {
     mo <- .mod_check(x)
     vartype <- match.arg(vartype)
+    drop <- match.arg(unsupported) == "drop" && mo$period.fx == "linear"
     k.type <- match.arg(k.type)
     contrast <- match.arg(contrast)
     lv <- if (is.null(target)) .mod_levels(mo, levels) else c(ref = 1L, tgt = 2L)
@@ -1154,13 +1200,19 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = cells$G, post = TRUE,
                 post.times = post.times, nc = contrast == "nc",
                 kappa = if (!is.null(strata)) "kappa" else NULL,
-                ho = list(k = k, unit.k = k.type == "unit", singles = singles))
+                ho = list(k = k, unit.k = k.type == "unit", singles = singles),
+                drop = drop)
     if (mo$type == "continuous") {
         ho0 <- cells$D == 0 & !is.na(cells$rel) & cells$rel >= -k & cells$rel <= -1
         if (is.null(grid)) grid <- .mod_grid(cells$m[ho0])
         opt$ho.grid <- grid
     }
-    .mod_support_msg(cells, mo$period.fx, k)
+    n.uns <- c(.mod_support(cells, mo$period.fx, opt$ho),
+               heldout.single = .mod_support_single(cells, mo$period.fx, singles))
+    ## when the cells are kept, the message counts the same k periods for
+    ## every unit, also with k.type = "unit"
+    .mod_support_msg(if (drop) n.uns[c("treated", "heldout")] else
+        .mod_support(cells, mo$period.fx, list(k = k)), mo$period.fx, drop)
     r <- .mod_run(mo, opt, nboots, seed, cl, boot.strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -1212,7 +1264,7 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
                 contrast.levels = if (!is.null(target)) c("placebo", "target") else
                     if (mo$type == "discrete") mo$levels[lv] else NULL,
                 post.time = post.time, nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype,
-                alpha = alpha, pt = pt, grid = grid, call = match.call())
+                alpha = alpha, pt = pt, grid = grid, n.unsupported = n.uns, call = match.call())
     if (isTRUE(keep.draws)) out$draws <- dr
     class(out) <- "fect_pb"
     out
@@ -1227,6 +1279,7 @@ print.fect_pb <- function(x, digits = 3, ...) {
     cat("Last ", x$k, " pre-treatment periods held out together (k.type = \"",
         x$k.type, "\"); ", x$n.single, " earlier periods held out one at a time\n", sep = "")
     .mod_print_vartype(x)
+    .mod_print_unsupported(x)
     e <- x$estimates
     e[, 3:6] <- round(e[, 3:6], digits)
     print(e, row.names = FALSE)
@@ -1239,6 +1292,7 @@ print.fect_pb <- function(x, digits = 3, ...) {
         q <- x$equiv
         cat(sprintf("Equivalence test: average %.3f, 90%% interval [%.3f, %.3f], margin +/- %.3f, p = %.3f (%s)\n",
                     q$estimate, q$ci90[1], q$ci90[2], q$margin, q$p,
+                    if (is.na(q$reject)) "not available" else
                     if (q$reject) "rejects: the average lies within the margin" else
                         "does not reject"))
     }
@@ -1309,7 +1363,12 @@ print.fect_pb <- function(x, digits = 3, ...) {
 #' @return An object of class \code{fect_cm}: \code{estimates} (CM levels
 #'   and contrast, or slope and curve), \code{by.time}, \code{heldout} (the
 #'   weighted held-out differences with the Wald test), \code{balance},
-#'   \code{weights} (summary), \code{pt} and \code{draws}.
+#'   \code{weights} (summary), \code{pt}, \code{n.unsupported} and
+#'   \code{draws}. \code{n.unsupported} counts the \code{treated} and
+#'   \code{heldout} cells of the full sample in periods whose effect the
+#'   first stage cannot estimate. A message gives the count when it is
+#'   positive, and says whether the cells are kept (continuous moderator) or
+#'   left out.
 #' @seealso \code{\link{fect_moderate}}, \code{\link{fect_pb}}
 #' @examples
 #' \donttest{
@@ -1371,6 +1430,8 @@ fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL
         if (is.null(grid)) grid <- .mod_grid(cells$m[tr])
         opt$grid <- grid; opt$window <- range(grid); opt$ho.grid <- grid
     }
+    n.uns <- .mod_support(cells, mo$period.fx, opt$ho)
+    .mod_support_msg(n.uns, mo$period.fx)
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -1404,7 +1465,7 @@ fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL
                 moderator = mo$name, levels = mo$levels,
                 contrast.levels = if (type == "discrete") mo$levels[lv] else NULL,
                 k = k, grid = grid, nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype,
-                alpha = alpha, pt = pt, call = match.call(),
+                alpha = alpha, pt = pt, n.unsupported = n.uns, call = match.call(),
                 hist = if (type == "continuous") list(post = cells$m[tr],
                     heldout = cells$m[cells$D == 0 & !is.na(cells$rel) & cells$rel >= -k & cells$rel <= -1]) else NULL)
     if (isTRUE(keep.draws)) out$draws <- dr
@@ -1438,6 +1499,7 @@ print.fect_cm <- function(x, digits = 3, ...) {
     cat("Causal moderation by", x$moderator, "with inverse-GPS weights, GPS model",
         deparse(x$gps), "\n")
     .mod_print_vartype(x)
+    .mod_print_unsupported(x)
     e <- x$estimates; e[, -1] <- round(e[, -1], digits); print(e, row.names = FALSE)
     cat("\nWeighted held-out differences (last", x$k, "periods held out together):\n")
     h <- x$heldout; h[, 1:4] <- round(h[, 1:4], digits)
@@ -1465,7 +1527,9 @@ print.fect_cm <- function(x, digits = 3, ...) {
 #' @param L the number of untreated periods after a spell to hold out.
 #' @return An object of class \code{fect_carryover} with \code{estimates}, a
 #'   data frame of the group means and the difference by period after the
-#'   spell.
+#'   spell, and \code{n.unsupported}, the number of held-out cells
+#'   (\code{carryover}) in periods whose effect the first stage cannot
+#'   estimate. These cells are left out, with a message.
 #' @export
 fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
                            vartype = c("bootstrap", "jackknife"), cl = NULL,
@@ -1479,6 +1543,10 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     opt <- list(type = mo$type, period.fx = mo$period.fx, Xmain = mo$Xmain,
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = mo$cells$G, post = FALSE,
                 carry = L)
+    unt <- mo$cells$D == 0
+    co <- unt & as.vector(.mod_after_spell(mo$cells, L))
+    n.uns <- c(carryover = .mod_unsupported(mo$cells, unt & !co, co, mo$period.fx))
+    .mod_support_msg(n.uns, mo$period.fx)
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
@@ -1493,7 +1561,8 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     }))
     est <- est[, c("period.after", "term", "estimate", "se", "ci.lower", "ci.upper")]
     out <- list(estimates = est, moderator = mo$name, L = L, pt = pt, alpha = alpha,
-                nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype, call = match.call())
+                nboots = if (is.null(dr)) 0L else nrow(dr), vartype = vartype,
+                n.unsupported = n.uns, call = match.call())
     if (isTRUE(keep.draws)) out$draws <- dr
     class(out) <- "fect_carryover"
     out
@@ -1504,6 +1573,7 @@ print.fect_carryover <- function(x, digits = 3, ...) {
     cat("Carryover check by", x$moderator, ": first", x$L,
         "untreated period(s) after a spell held out\n")
     .mod_print_vartype(x)
+    .mod_print_unsupported(x)
     e <- x$estimates; e[, 3:6] <- round(e[, 3:6], digits); print(e, row.names = FALSE)
     invisible(x)
 }
@@ -1519,23 +1589,39 @@ print.fect_carryover <- function(x, digits = 3, ...) {
     cells
 }
 
-## a message when treated or held-out cells sit in periods whose period
-## effect the first stage cannot estimate (point estimate sample)
-.mod_support_msg <- function(cells, period.fx, k = NULL) {
+## the number of target cells whose period effect the first stage that
+## imputes them cannot estimate (point estimate sample): the treated cells
+## and the cells held out together, with `ho` as in .mod_pass()
+.mod_support <- function(cells, period.fx, ho = NULL) {
     unt <- cells$D == 0
-    n1 <- .mod_unsupported(cells, unt, cells$D == 1, period.fx)
-    n2 <- 0L
-    if (!is.null(k)) {
-        ho <- unt & !is.na(cells$rel) & cells$rel >= -k & cells$rel <= -1
-        n2 <- .mod_unsupported(cells, unt & !ho, ho, period.fx)
-    }
-    if (n1 + n2 > 0) {
-        message(n1, " treated and ", n2, " held-out cells lie in periods whose ",
+    n <- c(treated = .mod_unsupported(cells, unt, cells$D == 1, period.fx), heldout = 0L)
+    if (is.null(ho)) return(n)
+    held <- unt & !is.na(cells$rel) & cells$rel >= -ho$k & cells$rel <= -1
+    if (isTRUE(ho$unit.k)) held <- .mod_unit_k(cells, held)
+    n[["heldout"]] <- .mod_unsupported(cells, unt & !held, held, period.fx)
+    n
+}
+
+## the same for the periods held out one at a time, summed over them
+.mod_support_single <- function(cells, period.fx, singles) {
+    unt <- cells$D == 0
+    sum(vapply(singles, function(s) {
+        held <- unt & !is.na(cells$rel) & cells$rel == -s
+        .mod_unsupported(cells, unt & !held, held, period.fx)
+    }, integer(1)))
+}
+
+## a message with these counts when they are positive, and what is done with
+## the cells
+.mod_support_msg <- function(n, period.fx, drop = FALSE) {
+    if (sum(n) > 0) {
+        what <- c(treated = " treated", heldout = " held-out", carryover = " held-out")
+        message(paste0(n, what[names(n)], collapse = " and "), " cells lie in periods whose ",
                 "period effect the first stage cannot estimate (no untreated cells",
                 if (period.fx == "specific") " in the moderator group" else "",
                 if (period.fx == "linear") ", or one moderator value" else "",
-                "); ", if (period.fx == "linear") "their gaps use the reference period's effect." else
-                    "they are left out.")
+                "); ", if (period.fx == "linear" && !drop)
+                    "their gaps use the reference period's effect." else "they are left out.")
     }
-    invisible(n1 + n2)
+    invisible(sum(n))
 }
