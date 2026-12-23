@@ -412,26 +412,64 @@ trim_closure_env <- function(fun) {
   TRUE
 }
 
-## Internal: for each period, the column of the only unit whose untreated
-## outcome identifies the period effect; 0 where there are several such units,
-## or none, or no other unit has an outcome (nothing then depends on it).
-## `II` marks the untreated cells of the fit. The never-treated estimators
-## (`never.treated`) estimate the period effects from the units in which `D`
-## is always 0, so only those count.
-.fect_lone_unit <- function(I, II, D, never.treated = FALSE) {
+## Internal: the cells whose outcomes identify the period effects: the untreated
+## cells of the fit (`II`). The never-treated estimators (`never.treated`) use
+## only the units in which `D` is always 0.
+.fect_use_cells <- function(II, D, never.treated = FALSE) {
   use <- !is.na(II) & II == 1
   if (never.treated) use[, colSums(D != 0, na.rm = TRUE) > 0] <- FALSE
-  lone <- ifelse(rowSums(use) == 1, max.col(use, ties.method = "first"), 0L)
-  lone[rowSums(I == 1, na.rm = TRUE) < 2] <- 0L
-  as.integer(lone)
+  use
 }
 
-## Internal: a jackknife refit without the only untreated unit of a period has
-## no period effect there, so it has no effects for the cells of that period
-## (`lost`, a TT x units matrix). An average that includes one of them would be
-## over other cells than in the fit. The change in the mix, multiplied by
-## N - 1 in the jackknife formula, would dominate the standard error, so these
-## averages are missing in that refit. The refit's other averages stay.
+## Internal: the effects shared by several units that change over time, as a
+## list of TT x N matrices of levels: the period effect (`period`) and, for cfe,
+## each extra fixed effect that varies within a unit, such as region by period.
+.fect_time_levels <- function(TT, N, period = TRUE, extra = NULL) {
+  levels <- if (period) list(matrix(seq_len(TT), TT, N)) else list()
+  if (length(dim(extra)) == 3L) {
+    for (k in seq_len(dim(extra)[3])) {
+      v <- matrix(match(extra[, , k], unique(c(extra[, , k])), incomparables = NA), TT, N)
+      varies <- apply(v, 2, function(z) length(unique(z[!is.na(z)])) > 1L)
+      if (any(varies)) levels <- c(levels, list(v))
+    }
+  }
+  levels
+}
+
+## Internal: by how many units (or clusters, `by`) is each cell's level
+## identified? The smallest count over the effects in `levels`; Inf without any.
+.fect_support <- function(use, levels, by = seq_len(ncol(use))) {
+  n <- matrix(Inf, nrow(use), ncol(use))
+  for (v in levels) {
+    at <- which(use & !is.na(v))
+    pairs <- unique(cbind(v[at], by[col(use)[at]]))
+    counts <- tabulate(pairs[, 1], nbins = max(v, 0L, na.rm = TRUE))
+    n <- pmin(n, ifelse(is.na(v), Inf, counts[v]))
+  }
+  matrix(n, nrow(use), ncol(use))
+}
+
+## Internal: the cells whose effect rests on one untreated unit (or cluster).
+## No draw and no refit shows the error of such a unit, so the effect has no
+## standard error. A level in which no other unit has an outcome does not count:
+## no effect depends on it.
+.fect_lone_cells <- function(I, use, levels, by = seq_len(ncol(use))) {
+  has <- !is.na(I) & I == 1
+  lone <- matrix(FALSE, nrow(use), ncol(use))
+  for (v in levels) {
+    lone <- lone | (.fect_support(use, list(v), by) == 1 & !is.na(v) &
+                    .fect_support(has, list(v), by) > 1)
+  }
+  lone & has
+}
+
+## Internal: the averages of a replicate that include a cell of `lost` (a TT x
+## units matrix) are missing; its other averages stay. Two kinds of cells are
+## lost. In every replicate, those whose effect rests on one untreated unit
+## (.fect_lone_cells()): their error cannot be measured. In one replicate, those
+## whose period effect it cannot estimate, because no unit it holds has an
+## untreated outcome there; an average of the cells that are left would be over
+## other cells than in the fit.
 .fect_mark_lost <- function(boot, lost, D, W, T.on, T.off, T.on.carry,
                             T.on.balance, group, time.on, time.off, carry.time,
                             balance.time, time.on.W, time.off.W, group.level,
@@ -1245,6 +1283,30 @@ fect_boot <- function(
     }
   }
 
+  ## The effects that change over time and are shared by several units: which
+  ## cells do they reach, and by how many untreated units are they identified?
+  ## A model without anything to estimate period by period has no period effect:
+  ## neither period effects, nor factors, nor (cfe) coefficients that vary over
+  ## time. The parametric bootstrap of a binary outcome simulates the outcomes
+  ## of all units, so it measures every unit's error.
+  never.treated <- method == "gsynth" ||
+    (method == "cfe" && identical(time.component.from, "nevertreated"))
+  time.levels <- .fect_time_levels(
+    TT, N,
+    period = force %in% c(2, 3) || method == "mc" || isTRUE(out$r.cv[1] > 0) ||
+      (method == "cfe" && !is.null(X.Z) && isTRUE(dim(X.Z)[3] > 0)),
+    extra = if (method == "cfe") X.extra.FE else NULL
+  )
+  if (binary == TRUE && vartype == "parametric") time.levels <- list()
+  use.cells <- .fect_use_cells(II, D, never.treated)
+  fit.support <- .fect_support(use.cells, time.levels)
+  lone.by <- if (vartype == "bootstrap" && !is.null(cl)) {
+    match(c(apply(cl, 2, mean)), cl.unique)
+  } else {
+    seq_len(N)
+  }
+  lone.all <- .fect_lone_cells(I, use.cells, time.levels, lone.by)
+
   if (dis) {
     if (vartype == "jackknife") {
       message("Jackknife estimates ... ")
@@ -1388,11 +1450,23 @@ fect_boot <- function(
       )
     }
 
+    ## A period may rest on one never-treated unit. As the pseudo-treated unit it
+    ## would leave no control there.
+    lone.co <- which(colSums(lone.all & use.cells) > 0)
+
     fit.out[which(out$I == 0)] <- 0
 
     error.co <- out$res.full[, id.co]
     I.co <- out$I[, id.co]
-    valid.co <- valid_controls(out, method, time.component.from, force)
+    valid.co <- setdiff(valid_controls(out, method, time.component.from, force), lone.co)
+    if (length(lone.co) > 0L && length(valid.co) == 0L) {
+      stop(
+        "vartype = \"parametric\" cannot simulate errors: every never-treated ",
+        "unit is the only one with an outcome in some period. Use ",
+        "vartype = \"bootstrap\" or \"jackknife\".",
+        call. = FALSE
+      )
+    }
 
     draw.error <- function() {
       tick <- .fect_redraw_guard()
@@ -1788,34 +1862,30 @@ fect_boot <- function(
         return(boot0)
       } else {
         synth.out$boot.id <- id.boot
+        if (any(lone.all[, id.boot])) {
+          lost <- lone.all[, id.boot] & !is.na(out$eff[, id.boot])
+          synth.out$eff[lost] <- NA_real_
+          synth.out$lost.cells <- lost
+          synth.out <- .fect_mark_lost(
+            synth.out, lost, D = D.boot, W = W.boot, T.on = T.on[, id.boot],
+            T.off = T.off[, id.boot], T.on.carry = T.on.carry[, id.boot],
+            T.on.balance = T.on.balance[, id.boot], group = boot.group,
+            time.on = time.on, time.off = time.off, carry.time = carry.time,
+            balance.time = balance.time, time.on.W = time.on.W,
+            time.off.W = time.off.W, group.level = group.level,
+            group.time.on = group.time.on, group.time.off = group.time.off,
+            placebo.period = if (isTRUE(placeboTest == 1)) placebo.period else NULL,
+            carryover.period = if (isTRUE(carryoverTest == 1)) carryover.period else NULL
+          )
+        }
         return(synth.out)
       }
     }
   } else {
-    ## The jackknife leaves out each unit once. `lone.unit` tells which refits
-    ## lose the period effect of which periods. A model without anything to
-    ## estimate period by period needs none: neither period effects, nor
-    ## factors, nor (cfe) other fixed effects or coefficients that vary over time.
-    lone.unit <- integer(TT)
-    time.varying <- force %in% c(2, 3) || method == "mc" ||
-      isTRUE(out$r.cv[1] > 0) ||
-      (method == "cfe" && (
-        (!is.null(X.Z) && isTRUE(dim(X.Z)[3] > 0)) ||
-        (!is.null(X.extra.FE) && length(dim(X.extra.FE)) == 3L &&
-         any(apply(X.extra.FE, c(2, 3), function(v) length(unique(v[!is.na(v)])) > 1L)))
-      ))
-    if (vartype == "jackknife" && time.varying) {
-      lone.unit <- .fect_lone_unit(
-        I, II, D,
-        never.treated = method == "gsynth" ||
-          (method == "cfe" && identical(time.component.from, "nevertreated"))
-      )
-    }
     one.nonpara <- function(num = NULL) {
       ## Y.input is what gets passed to the per-method bootstrap refit.
       ## For case bootstrap and jackknife it is just the original Y.
       Y.input <- Y
-      lost.t <- integer(0)
       if (is.null(num)) {
         ## case bootstrap (resample units with replacement)
         if (is.null(cl)) {
@@ -1911,7 +1981,6 @@ fect_boot <- function(
         boot.group <- group[, -num]
         boot.id <- 1:N
         boot.id <- boot.id[-num]
-        lost.t <- which(lone.unit == num)
       }
 
       r.boot <- 0
@@ -1923,11 +1992,18 @@ fect_boot <- function(
       D.boot <- D[, boot.id]
       I.boot <- I[, boot.id]
       II.boot <- II[, boot.id]
-      ## The periods that rest on the unit left out: their effects cannot be
-      ## estimated without it, so the refit does not use them, as fect() drops
-      ## a period without untreated outcomes.
-      I.boot[lost.t, ] <- 0
-      II.boot[lost.t, ] <- 0
+      ## The period effects this replicate cannot estimate: no unit it holds has
+      ## an untreated outcome there. It does not use these cells, as fect()
+      ## drops a period without untreated outcomes.
+      no.support <- lone.all[, boot.id, drop = FALSE] & FALSE
+      if (length(time.levels) > 0L) {
+        no.support <- .fect_support(
+          use.cells[, boot.id, drop = FALSE],
+          lapply(time.levels, function(v) v[, boot.id, drop = FALSE])
+        ) == 0 & fit.support[, boot.id, drop = FALSE] > 0
+      }
+      I.boot[no.support] <- 0
+      II.boot[no.support] <- 0
       W.boot <- NULL
       if (!is.null(W)) {
         W.boot <- W[, boot.id]
@@ -1938,7 +2014,7 @@ fect_boot <- function(
         sum(c(D.boot) == 0) == 0 |
           sum(c(D.boot) == 1) == 0 |
           sum(c(I.boot) == 1) == 0 |
-          (binary == TRUE && length(lost.t) > 0L)
+          (binary == TRUE && any(no.support))
       ) {
         boot0 <- list(
           att.avg = NA,
@@ -2280,7 +2356,7 @@ fect_boot <- function(
           return(boot0)
         } else {
           boot$boot.id <- boot.id
-          if (length(lost.t) > 0L) {
+          if (any(no.support) || any(lone.all[, boot.id])) {
             ## the stored indicator keeps the lost cells: they have an outcome,
             ## but no effect in this refit. Besides the cells of the lost
             ## periods, these are the cells of a treated unit whose only
@@ -2288,7 +2364,8 @@ fect_boot <- function(
             ## A cell without an effect in the fit itself is in no average.
             boot$I <- I[, boot.id]
             lost <- boot$I == 1 & !is.na(out$eff[, boot.id]) &
-              (row(boot$I) %in% lost.t | is.na(boot$eff))
+              (lone.all[, boot.id] | no.support | is.na(boot$eff))
+            boot$eff[lost] <- NA_real_
             boot$lost.cells <- lost
             boot <- .fect_mark_lost(
               boot, lost, D = D.boot, W = W.boot, T.on = T.on[, boot.id],
@@ -5487,9 +5564,9 @@ fect_boot <- function(
     ## v2.4.8 (B1): replicates dropped as failed, and the Step-1 error pool
     ## check; read by fect.default() to build boot.diag
     n.boot.fail = n.fail,
-    ## jackknife: the periods that rest on one untreated unit; fect.default()
-    ## names them
-    lone.period = if (vartype == "jackknife") which(lone.unit > 0L) else NULL,
+    ## the periods with an effect that rests on one untreated unit (or
+    ## cluster); fect.default() names them
+    lone.period = which(rowSums(lone.all) > 0),
     boot.niter = boot.niter, # K4: per kept draw; read by fect.default(), then removed
     para.sim.check = if (vartype == "parametric" && exists("para.sim.check", inherits = FALSE)) para.sim.check else NULL
   )
