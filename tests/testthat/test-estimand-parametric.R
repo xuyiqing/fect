@@ -11,14 +11,17 @@
 ##   - vartype = "none" returns NA SE/CI under parametric
 ## -------------------------------------------------------------------
 
-## Helper: cache one parametric fit per session for the heavy tests.
+## Helper: cache one parametric fit per session for the heavy tests, and one
+## of the same data with the constant `add` added to the outcome.
 .make_parametric_fit <- local({
-  cached <- NULL
-  function() {
-    if (!is.null(cached)) return(cached)
+  cached <- list()
+  function(add = 0) {
+    key <- as.character(add)
+    if (!is.null(cached[[key]])) return(cached[[key]])
     skip_on_cran()
     e <- new.env()
     data(sim_linear, package = "fect", envir = e)
+    e$sim_linear$Y <- e$sim_linear$Y + add
     set.seed(42)
     ## suppressWarnings covers the "EM did not converge within
     ## max.iteration = 5000" warning. The fixture is intentionally small
@@ -31,7 +34,7 @@
            time.component.from = "nevertreated",
            parallel = FALSE)
     )
-    cached <<- fit
+    cached[[key]] <<- fit
     fit
   }
 })
@@ -94,7 +97,10 @@ test_that("att.cumu / aptt / att-overall work on parametric fits", {
   expect_true(r2$vartype == "parametric")
   expect_true(!is.na(r2$estimate))
 
-  suppressWarnings(r3 <- estimand(fit, "aptt", "event.time"))
+  ## aptt divides by the average untreated outcome, which is near zero here at
+  ## event time 5, and then stops. The same data plus 10 keep it away from zero.
+  fit10 <- .make_parametric_fit(add = 10)
+  suppressWarnings(r3 <- estimand(fit10, "aptt", "event.time"))
   expect_true(all(r3$vartype == "parametric"))
   expect_true(any(!is.na(r3$estimate)))
 })

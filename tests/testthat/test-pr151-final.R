@@ -138,8 +138,14 @@ test_that("W1: estimand() and effect() aggregate with the weights of a weighted 
     expect_equal(unname(ec[, "S.E."]), unname(ac[, "S.E."]), tolerance = 1e-8,
                  info = vt)
   }
-  ## APTT: weighted numerator and denominator (b1dded6: unweighted)
-  fb <- fits$bootstrap
+  ## APTT: weighted numerator and denominator (b1dded6: unweighted). It stops
+  ## when the average untreated outcome is near zero, as at event times 2, 5
+  ## and 8 here, so this part refits with 30 added to the outcome.
+  args <- list(Y ~ D, data = transform(sg, Y = Y + 30), index = c("id", "time"),
+               method = "gsynth", force = "two-way", r = 2, CV = FALSE,
+               se = TRUE, vartype = "bootstrap", keep.sims = TRUE,
+               parallel = FALSE, W = "w2", nboots = 20, seed = 1)
+  fb <- .pf_quiet(do.call(fect::fect, args))
   ap <- .pf_quiet(fect::estimand(fb, "aptt", "event.time", ci.method = "normal"))
   W  <- fb[["W.agg", exact = TRUE]]
   m1 <- !is.na(fb$D.dat) & fb$D.dat == 1 & !is.na(fb$T.on) & fb$T.on == 1
