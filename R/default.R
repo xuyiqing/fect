@@ -3195,8 +3195,9 @@ fect.default <- function(
     ## With never-treated units as the comparison group, a treated unit's own
     ## effect and loadings come from its outcomes before the first treatment.
     ## The units without any are left out of the averages; here nothing would be
-    ## left. A placebo test holds out some of these outcomes.
-    if ((force %in% c(1, 3) || min(r) > 0) &&
+    ## left. A placebo test holds out some of these outcomes. Without unit
+    ## effects, cross-validation falls back to a model without factors.
+    if ((force %in% c(1, 3) || (min(r) > 0 && !isTRUE(as.logical(CV)))) &&
         (method == "gsynth" || identical(time.component.from, "nevertreated"))) {
         seen <- colSums(D == 1 & I == 1) > 0
         before <- colSums(II == 1 & apply(D == 1, 2, cumsum) == 0) > 0
