@@ -121,7 +121,8 @@
 
     ## eff.boot shape depends on vartype.
     ##   bootstrap / wild / parametric: TT x N x B
-    ##   jackknife:                     TT x (N-1) x N
+    ##   jackknife:                     TT x (N-1) x N (fewer than N when
+    ##                                  leave-one-out refits failed)
     ##     The third dimension is the dropped-unit index; the second is N-1
     ##     because each leave-one-out fit runs on a panel with one unit
     ##     removed. The post-hoc estimand API uses eff.boot only through the
@@ -144,11 +145,16 @@
                     call. = FALSE
                 )
             }
-            if (dim(eb)[3] != N) {
+            ## one leave-one-out replicate per unit; fewer when refits
+            ## failed and were dropped, and colnames.boot then says which
+            ## units each kept replicate has
+            if (dim(eb)[3] != N && is.null(.jack_left_out(fit))) {
                 stop(
                     "Slot contract (jackknife): fit$eff.boot[3] = ",
                     dim(eb)[3], " must equal N = ", N,
-                    " (one leave-one-out replicate per unit).",
+                    " (one leave-one-out replicate per unit), or ",
+                    "fit$colnames.boot must give each replicate's units. ",
+                    "Refit with the current package version.",
                     call. = FALSE
                 )
             }
@@ -212,6 +218,24 @@
     }
 
     invisible(TRUE)
+}
+
+
+## Internal: the unit that each jackknife replicate (slice of fit$eff.boot)
+## leaves out, as a column of the panel. fect() drops replicates whose refit
+## failed, so with fewer than N of them slice j need not be unit j;
+## fit$colnames.boot has the units of each kept replicate. NULL when the
+## units cannot be told.
+.jack_left_out <- function(fit) {
+    N <- ncol(fit$Y.dat)
+    B <- dim(fit$eff.boot)[3]
+    if (is.null(B)) return(NULL)
+    if (B == N) return(seq_len(N))
+    cb <- fit$colnames.boot
+    if (!is.list(cb) || length(cb) != B) return(NULL)
+    out <- lapply(cb, function(u) setdiff(seq_len(N), as.integer(u)))
+    if (any(lengths(out) != 1L)) return(NULL)
+    unlist(out)
 }
 
 
@@ -335,7 +359,8 @@
 #'       (\code{direction = "off"}).}
 #'     \item{\code{treated}}{logical; always \code{TRUE} in the returned
 #'       rows (untreated cells are filtered out).}
-#'     \item{\code{Y_obs}}{observed outcome at this cell.}
+#'     \item{\code{Y_obs}}{observed outcome at this cell; \code{NA} if the
+#'       fit did not use the row, because its outcome or a covariate is missing.}
 #'     \item{\code{Y0_hat}}{imputed counterfactual outcome
 #'       (\code{Y_obs - eff}).}
 #'     \item{\code{eff}}{cell-level score: contribution to the ATT
@@ -403,6 +428,8 @@ imputed_outcomes <- function(fit,
     .validate_po_contract(fit, require_replicates = replicates)
 
     Y      <- fit$Y.dat
+    ## a missing outcome is stored as 0
+    Y[!.po_has_outcome(fit)] <- NA
     D      <- fit$D.dat
     eff    <- fit$eff
     eff_db <- if (is.null(fit$eff_debias)) {
@@ -660,6 +687,7 @@ imputed_outcomes <- function(fit,
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
 #'   \code{vartype}. Always tidy regardless of \code{type} or \code{by}.
+#'   \code{n_cells} counts the cells with an outcome that the fit used.
 #'   With \code{by = "calendar.time"} or \code{"cohort"} three columns
 #'   follow: \code{n_est} (cells with an estimate), \code{weight} (their
 #'   total weight; equal to \code{n_est} for a fit without weights) and
@@ -703,7 +731,10 @@ imputed_outcomes <- function(fit,
 #'   \code{fit$est.avg}, for bootstrap, parametric and jackknife fits,
 #'   weighted or not, whatever the order of the treated units in the panel:
 #'   every replicate is read through its own units
-#'   (\code{fit$colnames.boot}).
+#'   (\code{fit$colnames.boot}). The exception is a panel with treated cells
+#'   that have no event time (units treated from the first period on that
+#'   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
+#'   average those cells too, and \code{estimand()} leaves them out.
 #'
 #' @seealso \code{\link{imputed_outcomes}} for the underlying long-form
 #'   accessor; \code{\link{fect}} for the fitting interface.
@@ -1002,11 +1033,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         w_t   <- if (is.null(Wm)) NULL else Wm[cell_mask]
@@ -1074,6 +1106,7 @@ estimand <- function(fit,
     }
 
     nboots <- if (is.null(fit$eff.boot)) 0L else dim(fit$eff.boot)[3]
+    out <- .jack_left_out(fit)
     Wm <- .po_agg_weights_or_null(fit)
 
     estimate <- numeric(length(ets))
@@ -1081,11 +1114,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         estimate[k] <- .po_wmean(eff_t, if (is.null(Wm)) NULL else Wm[cell_mask])
@@ -1094,10 +1128,10 @@ estimand <- function(fit,
         if (nboots > 0L && vartype != "none") {
             theta_j <- numeric(nboots)
             for (j in seq_len(nboots)) {
-                cm_j <- cell_mask[, -j, drop = FALSE]
+                cm_j <- cell_mask[, -out[j], drop = FALSE]
                 eb_j <- fit$eff.boot[, , j]
                 theta_j[j] <- .po_wmean(eb_j[cm_j],
-                    if (is.null(Wm)) NULL else Wm[, -j, drop = FALSE][cm_j])
+                    if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
             }
             theta_valid <- theta_j[is.finite(theta_j)]
             N_eff <- length(theta_valid)
@@ -1199,16 +1233,17 @@ estimand <- function(fit,
     if (vartype != "none") {
         B <- dim(fit$eff.boot)[3]
         is_jack <- isTRUE(fit$vartype == "jackknife")
+        left_out <- if (is_jack) .jack_left_out(fit) else NULL
         ## K x B: each draw's row means over its own cells. A draw without a
         ## cell of the row (none of its units was drawn) gives NA.
         draws <- matrix(vapply(seq_len(B), function(b) {
             if (is_jack) {
-                ## slice b is the fit without unit b (one slice per unit:
-                ## .validate_po_contract())
-                m <- cell_mask[, -b, drop = FALSE]
+                ## slice b is the fit without unit u
+                u <- left_out[b]
+                m <- cell_mask[, -u, drop = FALSE]
                 row_means(matrix(fit$eff.boot[, , b], nrow = nrow(D))[m],
-                          if (is.null(Wm)) NULL else Wm[, -b, drop = FALSE][m],
-                          key[, -b, drop = FALSE][m])
+                          if (is.null(Wm)) NULL else Wm[, -u, drop = FALSE][m],
+                          key[, -u, drop = FALSE][m])
             } else {
                 rc <- .po_replicate_cells(fit, cell_mask, b)
                 row_means(rc$eff, if (is.null(Wm)) NULL else Wm[rc$orig],
@@ -1257,7 +1292,8 @@ estimand <- function(fit,
         se       = se,
         ci.lo    = ci_lo,
         ci.hi    = ci_hi,
-        n_cells  = as.integer(tabulate(match(key[cell_mask], rows), nbins = K)),
+        n_cells  = as.integer(tabulate(match(key[cell_mask & .po_has_outcome(fit)], rows),
+                                       nbins = K)),
         vartype  = if (vartype == "none") "none"
                    else if (is.null(fit$vartype)) "bootstrap"
                    else fit$vartype,
@@ -1294,11 +1330,11 @@ estimand <- function(fit,
     ## conversion (faster). Build a per-cell mask matching shape(eff).
     cell_mask <- .po_filter_mask(fit, treated_mask, cells, direction)
 
-    n_cells <- sum(cell_mask)
-    if (n_cells == 0L) {
+    if (!any(cell_mask)) {
         stop("No treated cells satisfy the requested filter.",
              call. = FALSE)
     }
+    n_cells <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Aggregation weights of a weighted fit (W or W.agg), else NULL
     Wm <- .po_agg_weights_or_null(fit)
@@ -1400,7 +1436,7 @@ estimand <- function(fit,
         return(data.frame(
             estimate = estimate, se = NA_real_,
             ci.lo = NA_real_, ci.hi = NA_real_,
-            n_cells = as.integer(sum(cell_mask)),
+            n_cells = as.integer(sum(cell_mask & .po_has_outcome(fit))),
             vartype = "none",
             stringsAsFactors = FALSE
         ))
@@ -1408,7 +1444,7 @@ estimand <- function(fit,
 
     estimate <- .po_wmean(fit$eff[cell_mask],
                           if (is.null(Wm)) NULL else Wm[cell_mask])
-    n_cells  <- sum(cell_mask)
+    n_cells  <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Determine whether the cell_mask is "all treated cells" (no filter
     ## beyond the standard treated-cell mask). In that case we can use the
@@ -1419,9 +1455,14 @@ estimand <- function(fit,
     ## (Before 2.4.7: att.avg.unit.boot, the average of the unit-level ATTs,
     ## a different estimand when units have different numbers of treated
     ## cells.)
-    all_treated_mask <- !is.na(fit$D.dat) & fit$D.dat == 1 &
-                        !is.na(fit$T.on)
+    ## Those fits also average treated cells without an event time (units
+    ## treated from the first period on that switch off later), which
+    ## `estimate` leaves out: with such cells att.avg.boot is not used.
+    treated <- !is.na(fit$D.dat) & fit$D.dat == 1
+    all_treated_mask <- treated & !is.na(fit$T.on)
+    no_event_time <- treated & is.na(fit$T.on) & !is.na(fit$eff)
     use_precomp <- identical(cell_mask, all_treated_mask) &&
+                   !any(no_event_time) &&
                    !is.null(fit$att.avg.boot)
 
     if (use_precomp) {
@@ -1445,30 +1486,22 @@ estimand <- function(fit,
         pseudo  <- N_jack * estimate - (N_jack - 1) * theta_j_valid
         se_val  <- sqrt(var(pseudo) / N_eff)
     } else {
-        ## Cells filter is active or att.avg.boot is unavailable.
-        ## Recompute per-replicate overall ATT from eff.boot.
+        ## The estimate does not average the cells of att.avg.boot (a cells
+        ## filter, or treated cells without an event time), or that slot is
+        ## missing. Recompute each replicate's overall ATT from eff.boot.
         ##
-        ## eff.boot[, , j] is TT x (N-1): the effect matrix for the panel
-        ## with unit j removed. The column ordering of eff.boot[,,j] matches
-        ## fit$id[-j] (all units except unit j, in original order).
-        ##
-        ## For each replicate j:
-        ##   1. Build the corresponding cell_mask_j (TT x (N-1)) by dropping
-        ##      column j from cell_mask.
-        ##   2. Compute theta_j = mean(eff.boot[,,j][cell_mask_j]).
-        ##
-        ## This is correct because cell_mask[t, j] is FALSE for unit j at any
-        ## time (unit j is only in the full panel, not in a leave-one-out fit
-        ## that excludes j). Dropping column j from cell_mask gives the mask
-        ## applicable to eff.boot[,,j].
+        ## eff.boot[, , j] is TT x (N-1): the effect matrix of the fit
+        ## without unit out[j], its columns the other units in their order
+        ## (fit$id[-out[j]]). Dropping that column from cell_mask (and from
+        ## the weights) gives the mask that applies to it.
         N_jack <- dim(fit$eff.boot)[3]
+        out <- .jack_left_out(fit)
         theta_j <- numeric(N_jack)
         for (j in seq_len(N_jack)) {
-            ## Drop column j from cell_mask (and from the weights).
-            cm_j <- cell_mask[, -j, drop = FALSE]
+            cm_j <- cell_mask[, -out[j], drop = FALSE]
             eb_j <- fit$eff.boot[, , j]  ## TT x (N-1)
             theta_j[j] <- .po_wmean(eb_j[cm_j],
-                if (is.null(Wm)) NULL else Wm[, -j, drop = FALSE][cm_j])
+                if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
         }
         theta_j_valid <- theta_j[is.finite(theta_j)]
         N_eff <- length(theta_j_valid)
@@ -1718,6 +1751,7 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
@@ -1725,7 +1759,11 @@ estimand <- function(fit,
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- treated_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
+        if (n_cells[k] == 0L) {
+            estimate[k] <- NA_real_
+            next
+        }
 
         ## Point estimate (weighted means for a weighted fit).
         eff_t <- fit$eff[cell_mask]
@@ -1743,10 +1781,11 @@ estimand <- function(fit,
                 ## For each replicate j (unit j dropped), extract the surviving cells
                 ## and compute per-replicate APTT.
                 keep_cols <- seq_len(ncol(fit$D.dat))
+                out <- .jack_left_out(fit)
                 theta_j <- numeric(nboots)
                 for (j in seq_len(nboots)) {
                     ## Build TT x (N-1) masks aligned with eff.boot[,,j].
-                    kcols <- keep_cols[-j]
+                    kcols <- keep_cols[-out[j]]
                     cm_j_full <- cell_mask[, kcols, drop = FALSE]
                     eb_j      <- fit$eff.boot[, , j]  ## TT x (N-1)
                     eff_j_v   <- eb_j[cm_j_full]
@@ -1779,7 +1818,7 @@ estimand <- function(fit,
                 den_b <- rep(NA_real_, nboots)
                 has_b <- logical(nboots)
                 for (b in seq_len(nboots)) {
-                    rc <- .po_replicate_cells(fit, cell_mask, b)
+                    rc <- .po_replicate_cells(fit, cell_mask & has_y, b)
                     if (length(rc$eff) == 0L) next  # no unit of this group drawn
                     has_b[b] <- TRUE
                     w_b <- if (is.null(Wm)) NULL else Wm[rc$orig]
@@ -1792,7 +1831,7 @@ estimand <- function(fit,
                 ## For APTT specifically: when E(Y0_b) crosses zero in any
                 ## replicate, the denominator blows up (or flips sign),
                 ## producing wildly unstable per-replicate APTT values.
-                ## A replicate that drew no unit of this group has no
+                ## A replicate that drew no unit of this group with an outcome has no
                 ## denominator at all; it is a missing draw (NA), not a bad one.
                 n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
                 if (n_bad_reps > 0L) {
@@ -1875,6 +1914,8 @@ estimand <- function(fit,
     ## so all Y0_hat > 0; refit; then re-call estimand).
     mask_info  <- .test_cell_mask(fit, test, direction)
     cells_mask <- mask_info$mask
+    ## a cell without an outcome (stored as 0) is in no average
+    cells_mask <- cells_mask & .po_has_outcome(fit)
     Y_chk  <- fit$Y.dat[cells_mask]
     Y0_chk <- Y_chk - fit$eff[cells_mask]
     n_bad_Y  <- sum(!is.na(Y_chk)  & Y_chk  <= 0)
@@ -1921,6 +1962,7 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
@@ -1954,9 +1996,10 @@ estimand <- function(fit,
                 ## For each replicate j (unit j dropped), extract the surviving cells
                 ## and compute per-replicate log-ATT using log(Y_j) - log(Y0_j).
                 keep_cols <- seq_len(ncol(fit$D.dat))
+                out <- .jack_left_out(fit)
                 theta_j <- numeric(nboots)
                 for (j in seq_len(nboots)) {
-                    kcols      <- keep_cols[-j]
+                    kcols      <- keep_cols[-out[j]]
                     cm_j_full  <- cell_mask[, kcols, drop = FALSE]
                     eb_j       <- fit$eff.boot[, , j]  ## TT x (N-1)
                     eff_j_v    <- eb_j[cm_j_full]
@@ -2143,6 +2186,13 @@ estimand <- function(fit,
         return(NA_real_)
     }
     sum(v[ok] * w[ok]) / sum(w[ok])
+}
+
+## TRUE at the cells of the panel (as fit$Y.dat) that the fit used: rows with
+## an outcome and all covariates. fit$Y.dat holds 0 at the others, and fit$eff
+## is NA there.
+.po_has_outcome <- function(fit) {
+    !is.na(fit$I.dat) & fit$I.dat == 1
 }
 
 ## Internal: the draws of bootstrap / parametric replicate b at the cells of

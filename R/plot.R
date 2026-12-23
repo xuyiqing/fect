@@ -3749,7 +3749,8 @@ plot.fect <- function(
 
       if (use_loess) {
         fit_group <- function(rel_vals_g, eff_g, N_g) {
-          if (length(eff_g) <= 1) {
+          # loess cannot predict from two periods: the line connects them
+          if (length(eff_g) <= 2) {
             return(list(fit = eff_g, se = rep(NA_real_, length(eff_g))))
           }
           loess_model <- suppressWarnings(try(loess(eff_g ~ rel_vals_g, weights = N_g), silent = TRUE))
@@ -3920,7 +3921,8 @@ plot.fect <- function(
       eff.calendar.fit <- NULL
       se.fit <- NULL
       if (use_loess) {
-        if (sum(!is.na(eff.calendar)) > 1) {
+        # loess cannot predict from two periods: the line connects them
+        if (sum(!is.na(eff.calendar)) > 2) {
           loess_model <- suppressWarnings(try(loess(eff.calendar ~ T.calendar, weights = N.calendar), silent = TRUE))
           if ("try-error" %in% class(loess_model)) {
             eff.calendar.fit <- eff.calendar
@@ -3996,6 +3998,17 @@ plot.fect <- function(
 
       if (sum(N.calendar, na.rm = TRUE) > 0) {
         calendar_att_avg <- sum(eff.calendar * N.calendar, na.rm = TRUE) / sum(N.calendar[!is.na(eff.calendar)], na.rm = TRUE)
+      }
+    }
+
+    # a fit whose treated cells lie in two periods stores an empty smooth line
+    # (loess cannot fit it): the line connects the two effects, without a band
+    if (use_loess && !isTRUE(relative.time) && is.null(covariate.value) &&
+          sum(!is.na(x$eff.calendar[, 1])) == 2) {
+      for (nm in c("eff.calendar.fit", "est.eff.calendar.fit")) {
+        if (is.matrix(x[[nm]]) && all(is.na(x[[nm]][, 1]))) {
+          x[[nm]][, 1] <- x$eff.calendar[, 1]
+        }
       }
     }
 
@@ -4284,10 +4297,12 @@ plot.fect <- function(
       df_point$time <- TTT
       df_point$plot_type <- "calendar"
       plot_data$point <- df_point
-      df_fit <- as.data.frame(d2)
-      df_fit$time <- TTT.2
-      df_fit$plot_type <- "calendar"
-      plot_data$fit <- df_fit
+      if (has_fit) {
+        df_fit <- as.data.frame(d2)
+        df_fit$time <- TTT.2
+        df_fit$plot_type <- "calendar"
+        plot_data$fit <- df_fit
+      }
       if (exists("data.toplot", inherits = FALSE) && is.data.frame(data.toplot) && nrow(data.toplot) > 0) {
         tmp <- as.data.frame(data.toplot)
         tmp$plot_type <- "calendar"
@@ -4356,6 +4371,13 @@ plot.fect <- function(
     D.missing.vec[!id.cell] <- NA
     t.on.vec <- as.vector(x$T.on)
     t.on.vec[!id.cell] <- NA
+    ## a row without an outcome has no effect, and its covariates are stored
+    ## as 0, which is not a value of the covariate
+    if (!is.null(x$I.dat)) {
+      no.outcome <- which(as.vector(x$I.dat) == 0)
+      D.missing.vec[no.outcome] <- NA
+      t.on.vec[no.outcome] <- NA
+    }
 
     if (isTRUE(pretreatment)) {
       if (!is.numeric(num.pretreatment) || length(num.pretreatment) != 1 || is.na(num.pretreatment)) {

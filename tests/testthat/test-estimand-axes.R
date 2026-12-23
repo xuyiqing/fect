@@ -225,7 +225,10 @@
   out <- data.frame(
     pos = pos,
     estimate = means(fit$eff[mask], key[mask], W[mask]),
-    n_cells = vapply(pos, function(p) sum(mask & key == p), integer(1)),
+    ## the cells with an outcome
+    n_cells = vapply(pos, function(p) {
+      sum(mask & key == p & fit$I.dat == 1)
+    }, integer(1)),
     n_est = vapply(pos, function(p) {
       sum(mask & key == p & !is.na(fit$eff))
     }, integer(1)),
@@ -716,7 +719,7 @@ test_that("a unit whose first treated row is missing belongs to its next period"
   expect_false(2004 %in% .ax_att(.ax_fit("boot"), "cohort")$cohort)
 })
 
-test_that("a row whose cells have no estimate is kept and empty", {
+test_that("a row whose cells have no outcome is kept and empty", {
   skip_on_cran()
   fit <- .ax_fit("missing")
   rows <- list(calendar.time = 2011, cohort = 2008)
@@ -724,7 +727,7 @@ test_that("a row whose cells have no estimate is kept and empty", {
     tab <- .ax_att(fit, by)
     empty <- tab[tab[[by]] == rows[[by]], ]
     expect_identical(nrow(empty), 1L, info = by)
-    expect_gt(empty$n_cells, 0)
+    expect_identical(empty$n_cells, 0L, info = by)
     expect_identical(empty$n_est, 0L, info = by)
     expect_equal(empty$weight, 0, info = by)
     expect_identical(empty$n_draws, 0L, info = by)
@@ -734,7 +737,11 @@ test_that("a row whose cells have no estimate is kept and empty", {
     ## other rows lose cells, not their estimate
     rest <- tab[tab[[by]] != rows[[by]], ]
     expect_true(all(is.finite(rest$estimate)), info = by)
-    expect_true(any(rest$n_est < rest$n_cells), info = by)
+    expect_identical(rest$n_est, rest$n_cells, info = by)
+    treated <- table(fit$rawtime[.ax_key(fit, by)[.ax_mask(fit)]])
+    treated <- as.integer(treated[as.character(rest[[by]])])
+    expect_true(all(rest$n_cells <= treated), info = by)
+    expect_true(any(rest$n_cells < treated), info = by)
   }
 })
 
@@ -797,15 +804,46 @@ test_that("jackknife fits take only the normal interval", {
   }
 })
 
-test_that("a jackknife fit with a draw removed stops, as for by = \"overall\"", {
+test_that("a jackknife fit with a draw removed needs the units of the draws that are left", {
   skip_on_cran()
   fit <- .ax_fit("jack")
   short <- .ax_keep_draws(fit, -20)
-  expect_identical(dim(short$eff.boot)[3], ncol(fit$D.dat) - 1L)
+  N <- ncol(fit$D.dat)
+  expect_identical(dim(short$eff.boot)[3], N - 1L)
+  ## colnames.boot has one entry per draw that is left: the estimate is that of
+  ## the full fit, and the standard error is the jackknife one over the N - 1
+  ## draws that are left (.ax_raw() reads each through its own units)
+  expect_identical(lapply(short$colnames.boot, as.integer),
+                   lapply(seq_len(N)[-20], function(j) seq_len(N)[-j]))
+  ## taking the first N - 1 draws for the fits without units 1 to N - 1
+  shifted <- short
+  shifted$colnames.boot <- fit$colnames.boot[-N]
   for (by in c("overall", .ax_axes)) {
-    for (v in c("bootstrap", "none")) {
-      expect_match(.ax_msg(fect::estimand(short, "att", by, vartype = v)),
-                   "Slot contract (jackknife)", fixed = TRUE)
+    full <- .ax_att(fit, by)
+    tab <- .ax_att(short, by)
+    raw <- .ax_raw(short, by)
+    expect_identical(tab[[by]], full[[by]], info = by)
+    .ax_expect_close(tab$estimate, full$estimate, info = by)
+    .ax_expect_close(tab$se, raw$se, info = by)
+    .ax_expect_close(tab$ci.lo, raw$norm.lo, info = by)
+    .ax_expect_close(tab$ci.hi, raw$norm.hi, info = by)
+    expect_true(all(is.finite(raw$se)), info = by)
+    expect_gt(max(abs(.ax_raw(shifted, by)$se - raw$se)), 1e-3)
+    tab <- .ax_att(short, by, vartype = "none")
+    .ax_expect_close(tab$estimate, full$estimate, info = by)
+    expect_true(all(is.na(tab$se)), info = by)
+  }
+  ## without colnames.boot, or with one entry too many, the units of the draws
+  ## are not known
+  absent <- mismatched <- short
+  absent$colnames.boot <- NULL
+  mismatched$colnames.boot <- fit$colnames.boot
+  for (z in list(absent, mismatched)) {
+    for (by in c("overall", .ax_axes)) {
+      for (v in c("bootstrap", "none")) {
+        expect_match(.ax_msg(fect::estimand(z, "att", by, vartype = v)),
+                     "Slot contract (jackknife)", fixed = TRUE)
+      }
     }
   }
 })

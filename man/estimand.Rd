@@ -145,6 +145,7 @@ estimand(
 \value{
   A data frame with columns \code{<by_key>}, \code{estimate}, \code{se},
   \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and \code{vartype}.
+  \code{n_cells} counts the cells with an outcome that the fit used.
   Always tidy regardless of \code{type} or \code{by}.
   With \code{by = "calendar.time"} or \code{"cohort"} three columns
   follow: \code{n_est} (cells with an estimate), \code{weight} (their
@@ -193,7 +194,10 @@ estimand(
   \code{fit$est.avg}, for bootstrap, parametric and jackknife fits,
   weighted or not, whatever the order of the treated units in the panel:
   every replicate is read through its own units
-  (\code{fit$colnames.boot}).
+  (\code{fit$colnames.boot}). The exception is a panel with treated cells
+  that have no event time (units treated from the first period on that
+  leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
+  average those cells too, and \code{estimand()} leaves them out.
 }
 
 \seealso{

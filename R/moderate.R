@@ -358,7 +358,7 @@
     rows <- unlist(unit.rows[units], use.names = FALSE)
     nu <- lengths(unit.rows[units])
     out <- cl
-    for (v in c("t", "y", "D", "g", "m", "rel", "gc")) {
+    for (v in c("t", "y", "D", "g", "m", "rel", "gc", "after")) {
         if (!is.null(cl[[v]])) out[[v]] <- cl[[v]][rows]
     }
     if (!is.null(cl$X)) out$X <- cl$X[rows, , drop = FALSE]
@@ -736,24 +736,24 @@
     ho
 }
 
-## untreated cells in the first `L` periods after a spell ends; sets the
-## distance in cl$after (used by the carryover check)
+## untreated cells in the first `L` periods after a spell ends, from cl$after
+## (.mod_after()), which is also the attribute "after" of the result
 .mod_after_spell <- function(cl, L) {
-    n <- length(cl$y)
-    o <- order(cl$u, cl$t)
-    u <- cl$u[o]; t <- cl$t[o]; D <- cl$D[o]
-    prevsame <- c(FALSE, u[-1] == u[-n])
-    prevD <- c(NA, D[-n])
-    stop.t <- ifelse(D == 0 & prevsame & !is.na(prevD) & prevD == 1, t, NA)
-    last.stop <- .mod_fill_forward(stop.t, u)
-    dist <- t - last.stop + 1L
-    ok <- D == 0 & !is.na(dist) & dist <= L
-    after <- rep(NA_integer_, n)
-    after[o][ok] <- dist[ok]
-    res <- rep(FALSE, n)
-    res[o][ok] <- TRUE
-    attr(res, "after") <- after
+    res <- cl$D == 0 & !is.na(cl$after) & cl$after >= 1L & cl$after <= L
+    attr(res, "after") <- cl$after
     res
+}
+
+## each cell's period since its unit's treatment ended (1: the first untreated
+## one), as fect() numbers them in T.off. A period without an outcome is
+## counted there, but it has no cell. NA in a panel in which no spell ends.
+.mod_after <- function(x) {
+    mo <- x$moderator
+    T.off <- x[["T.off", exact = TRUE]]
+    if (is.null(T.off)) return(rep(NA_integer_, length(mo$cells$u)))
+    at <- cbind(match(mo$time[mo$cells$t], x$rawtime),
+                match(mo$id[mo$cells$u], x$id))
+    as.integer(T.off[at])
 }
 
 ## ------------------------------------------------------------------ ##
@@ -1524,7 +1524,9 @@ print.fect_cm <- function(x, digits = 3, ...) {
 #' depart from the model for another reason.
 #'
 #' @inheritParams fect_moderate
-#' @param L the number of untreated periods after a spell to hold out.
+#' @param L the number of untreated periods after a spell to hold out. Periods
+#'   are counted from the end of the spell, as in \code{x$T.off}: one without an
+#'   outcome counts, but has nothing to hold out.
 #' @return An object of class \code{fect_carryover} with \code{estimates}, a
 #'   data frame of the group means and the difference by period after the
 #'   spell, and \code{n.unsupported}, the number of held-out cells
@@ -1540,6 +1542,7 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     if (mo$type != "discrete") stop("fect_carryover() needs a discrete moderator.", call. = FALSE)
     lv <- .mod_levels(mo, levels)
     L <- as.integer(L)
+    mo$cells$after <- .mod_after(x)
     opt <- list(type = mo$type, period.fx = mo$period.fx, Xmain = mo$Xmain,
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = mo$cells$G, post = FALSE,
                 carry = L)
@@ -1550,7 +1553,31 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
-        stop("No untreated periods follow a treatment spell.", call. = FALSE)
+        ## which group has held-out cells in which period after the spell
+        has <- vapply(lv, function(k) {
+            seq_len(L) %in% mo$cells$after[co & mo$cells$g == k]
+        }, logical(L))
+        has <- matrix(has, nrow = L)
+        none <- colSums(has) == 0
+        within <- paste("within L =", L, if (L == 1L) "period" else "periods")
+        if (any(none)) {
+            stop("No untreated periods with an outcome follow a treatment spell ", within,
+                 if (any(co)) paste0(" for ", mo$name, " = ",
+                                     paste(mo$levels[lv[none]], collapse = " or ")),
+                 ", so there is no difference to report.", call. = FALSE)
+        }
+        both <- which(rowSums(has) == 2)
+        if (length(both) == 0) {
+            stop("The two values of ", mo$name, " have untreated periods with an outcome ",
+                 within, " after a treatment spell, but not in the same period, so there ",
+                 "is no difference to report.", call. = FALSE)
+        }
+        lost <- vapply(lv, function(k) anyNA(pt[paste0("carrylev", k, "_", both)]), logical(1))
+        stop("The carryover difference cannot be estimated. Untreated periods do follow a ",
+             "treatment spell for both values of ", mo$name, ", but once they are held out, ",
+             "too few untreated cells are left to estimate the period or unit effects for ",
+             mo$name, " = ", paste(mo$levels[lv[lost]], collapse = " and "),
+             ".", call. = FALSE)
     }
     est <- do.call(rbind, lapply(seq_len(L), function(s) {
         nm <- c(paste0("carrylev", c(lv[["ref"]], lv[["tgt"]]), "_", s), paste0("carry_", s))
