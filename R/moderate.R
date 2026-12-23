@@ -232,7 +232,17 @@
         cells$g <- rep(1L, sum(keep))
         cells$G <- 1L
     }
-    cells$rel <- .mod_event_time(cells)
+    ## event times, and periods since a spell ended, count every period in the
+    ## data. A row without an outcome has no cell, but
+    ## the rows after it are still numbered from the start (or the end) of the
+    ## spell. fit$T.on differs where fect() drops a period: it skips the period
+    known <- as.character(uid) %in% as.character(ids) & !is.na(Dv)
+    path <- list(u = match(as.character(uid[known]), as.character(ids)),
+                 t = match(tid[known], sort(unique(tid))), D = as.integer(Dv[known]))
+    cells$rel <- .mod_event_time(path)[keep[known]]
+    path$D <- 1L - path$D
+    cells$after <- .mod_event_time(path)[keep[known]]
+    cells$after[cells$D == 1L] <- NA_integer_
     ## M is centred at its full-sample mean in every refit (bootstrap draws
     ## included), as in the paper's code
     cells$mcenter <- mean(cells$m)
@@ -744,9 +754,9 @@
     res
 }
 
-## each cell's period since its unit's treatment ended (1: the first untreated
-## one), as fect() numbers them in T.off. A period without an outcome is
-## counted there, but it has no cell. NA in a panel in which no spell ends.
+## for a fit saved before cells$after was stored: each cell's period since its
+## unit's treatment ended (1: the first untreated one), as fect() numbers them
+## in T.off. NA in a panel in which no spell ends.
 .mod_after <- function(x) {
     mo <- x$moderator
     T.off <- x[["T.off", exact = TRUE]]
@@ -908,9 +918,10 @@
 #' @param event.time optional event times, as a data frame with the two
 #'   index columns and a column of event times in the paper's convention
 #'   (\eqn{s = 1} first treated period, \eqn{s = -1} last untreated period
-#'   before it), to replace the ones fect computes from the treatment. Cells
-#'   with a missing value keep fect's event time if treated and get none if
-#'   untreated.
+#'   before it), to replace the ones fect computes from the treatment. Those
+#'   count every period in the data, with or without outcomes.
+#'   Cells with a missing value keep fect's event time if treated and get
+#'   none if untreated.
 #' @param unsupported for a continuous moderator, what to do with treated and
 #'   held-out cells in a period whose effect the first stage cannot estimate,
 #'   because its untreated cells in that period have fewer than two distinct
@@ -1525,8 +1536,8 @@ print.fect_cm <- function(x, digits = 3, ...) {
 #'
 #' @inheritParams fect_moderate
 #' @param L the number of untreated periods after a spell to hold out. Periods
-#'   are counted from the end of the spell, as in \code{x$T.off}: one without an
-#'   outcome counts, but has nothing to hold out.
+#'   are counted from the end of the spell: one without an outcome counts, but
+#'   has nothing to hold out.
 #' @return An object of class \code{fect_carryover} with \code{estimates}, a
 #'   data frame of the group means and the difference by period after the
 #'   spell, and \code{n.unsupported}, the number of held-out cells
@@ -1542,7 +1553,7 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     if (mo$type != "discrete") stop("fect_carryover() needs a discrete moderator.", call. = FALSE)
     lv <- .mod_levels(mo, levels)
     L <- as.integer(L)
-    mo$cells$after <- .mod_after(x)
+    if (is.null(mo$cells$after)) mo$cells$after <- .mod_after(x)
     opt <- list(type = mo$type, period.fx = mo$period.fx, Xmain = mo$Xmain,
                 ref = lv[["ref"]], tgt = lv[["tgt"]], G = mo$cells$G, post = FALSE,
                 carry = L)

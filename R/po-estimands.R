@@ -683,6 +683,17 @@ imputed_outcomes <- function(fit,
 #'   \code{by = "event.time"} and no test, only the default is available
 #'   (it returns \code{fit$est.att}); other values stop, so use
 #'   \code{by = "overall"}.
+#' @param onset Which treated cells the ATT averages, for \code{type = "att"} with
+#'   \code{by = "overall"}, \code{"calendar.time"} or \code{"cohort"}.
+#'   \code{"observed"} (the default) takes the cells of treatment spells whose
+#'   start is in the data. A unit that is already treated when first observed and
+#'   leaves treatment later has cells without an event time; they are left out,
+#'   with a message that counts them. \code{"any"} includes them, as
+#'   \code{fit$att.avg} and \code{fit$est.avg} do. All the untreated periods of
+#'   such a unit up to its next spell come after treatment, so its effects rest on
+#'   the assumption of no carryover. \code{"any"} stops with
+#'   \code{by = "event.time"}, \code{window}, a \code{test},
+#'   \code{direction = "off"} and the other types, which need event times.
 #'
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
@@ -715,8 +726,11 @@ imputed_outcomes <- function(fit,
 #'   in about 63\% of the bootstrap draws, a cohort of two in about 86\%.
 #'
 #'   Treated cells without an event time (a unit treated from its first
-#'   period, until it leaves treatment) are not in these tables, as they are
-#'   not in \code{by = "overall"}; \code{fit$est.eff.calendar} includes them.
+#'   period, until it leaves treatment) are in these tables only with
+#'   \code{onset = "any"}, as for \code{by = "overall"};
+#'   \code{fit$est.eff.calendar} includes them. In the cohort table they join
+#'   the row of the unit's first treated period, which then means treated in
+#'   that period or earlier.
 #'   The tables do not take \code{direction = "off"}, a \code{test}, a fit
 #'   made with \code{balance.period} or a conformal fit.
 #'
@@ -734,7 +748,12 @@ imputed_outcomes <- function(fit,
 #'   (\code{fit$colnames.boot}). The exception is a panel with treated cells
 #'   that have no event time (units treated from the first period on that
 #'   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
-#'   average those cells too, and \code{estimand()} leaves them out.
+#'   average those cells too, and \code{estimand()} does so with
+#'   \code{onset = "any"}.
+#'   With \code{time.component.from = "nevertreated"} and a treatment that
+#'   switches off, \code{fit$att.avg} counts every period after a unit's
+#'   first treated one as treated; \code{estimand()} averages treated cells
+#'   only, so the two differ.
 #'
 #' @seealso \code{\link{imputed_outcomes}} for the underlying long-form
 #'   accessor; \code{\link{fect}} for the fitting interface.
@@ -763,10 +782,12 @@ estimand <- function(fit,
                      direction   = c("on", "off"),
                      vartype     = c("bootstrap", "jackknife", "parametric", "none"),
                      conf.level  = 0.95,
-                     ci.method   = NULL) {
+                     ci.method   = NULL,
+                     onset       = c("observed", "any")) {
 
     type      <- match.arg(type)
     test      <- match.arg(test)
+    onset     <- match.arg(onset)
     vartype   <- match.arg(vartype)
     if (type == "att" && is.character(by) && length(by) == 1L &&
         by %in% c("cohort", "calendar.time")) {
@@ -825,6 +846,10 @@ estimand <- function(fit,
         }
     }
 
+    if (onset == "any") {
+        .estimand_onset_check(type, by, test, direction, window)
+    }
+
     if (!is.null(window)) {
         if (!is.null(cells)) {
             stop("Pass either `cells` or `window`, not both. ",
@@ -869,7 +894,7 @@ estimand <- function(fit,
 
     result <- if (type == "att") {
         .estimand_att(fit, by, cells, weights, direction,
-                      vartype, conf.level, ci.method, test)
+                      vartype, conf.level, ci.method, test, onset)
     } else if (type == "att.cumu") {
         .estimand_att_cumu(fit, by, cells, weights, direction,
                            vartype, conf.level, ci.method, window)
@@ -934,9 +959,55 @@ estimand <- function(fit,
 }
 
 
+## Internal: what onset = "any" does not take. The cells it adds, those of
+## units already treated when first observed, have no event time.
+.estimand_onset_check <- function(type, by, test, direction, window) {
+    what <- if (type != "att") {
+        paste0("type = \"", type, "\"")
+    } else if (by == "event.time") {
+        "by = \"event.time\""
+    } else if (test != "none") {
+        paste0("test = \"", test, "\"")
+    } else if (direction != "on") {
+        "direction = \"off\""
+    } else if (!is.null(window)) {
+        "`window`"
+    }
+    if (!is.null(what)) {
+        stop("onset = \"any\" does not work with ", what, ": the cells it adds ",
+             "have no event time. Use it with type = \"att\" and by = ",
+             "\"overall\", \"calendar.time\" or \"cohort\".", call. = FALSE)
+    }
+    invisible(NULL)
+}
+
+
+## Internal: the treated cells the ATT may average, before any filter. With
+## onset = "observed", those with an event time; with "any", all of them.
+## Under "observed", say how many cells that `cells` would keep are left out.
+.estimand_att_mask <- function(fit, cells, direction, onset) {
+    treated <- !is.na(fit$D.dat) & fit$D.dat == 1
+    if (onset == "any") return(treated)
+    if (direction == "on") {
+        out <- treated & is.na(fit$T.on) & .po_has_outcome(fit)
+        if (any(out)) out <- .po_filter_mask(fit, out, cells, direction)
+        if (any(out)) {
+            n <- c(sum(out), sum(colSums(out) > 0))
+            message(n[1], " treated cell", if (n[1] > 1) "s", " of ", n[2],
+                    " unit", if (n[2] > 1) "s", " already treated when first ",
+                    "observed ", if (n[1] > 1) "are" else "is",
+                    " left out. Set onset = \"any\" to include ",
+                    if (n[1] > 1) "them." else "it.")
+        }
+    }
+    .test_cell_mask(fit, "none", direction)$mask
+}
+
+
 ## Internal: type = "att" dispatcher.
 .estimand_att <- function(fit, by, cells, weights, direction,
-                          vartype, conf.level, ci.method, test = "none") {
+                          vartype, conf.level, ci.method, test = "none",
+                          onset = "observed") {
 
     ## Fast path: by = "event.time" + default args + direction = "on".
     ## Reads directly from fit$est.att for byte-equality with the existing
@@ -969,12 +1040,12 @@ estimand <- function(fit,
     if (by == "overall") {
         return(.estimand_att_overall(fit, cells, weights, direction,
                                      vartype, conf.level, ci.method,
-                                     test))
+                                     test, onset))
     }
 
     if (by %in% c("calendar.time", "cohort")) {
         return(.estimand_att_rows(fit, by, cells, direction, vartype,
-                                  conf.level, ci.method))
+                                  conf.level, ci.method, onset))
     }
 
     if (by == "event.time") {
@@ -1181,9 +1252,9 @@ estimand <- function(fit,
 ## mask, missing-value rule, weights, replicate mapping and interval code.
 ## `key` gives each cell of the panel its row, as an index into fit$rawtime.
 .estimand_att_rows <- function(fit, by, cells, direction, vartype,
-                               conf.level, ci.method) {
+                               conf.level, ci.method, onset = "observed") {
 
-    cell_mask <- .po_filter_mask(fit, .test_cell_mask(fit, "none", direction)$mask,
+    cell_mask <- .po_filter_mask(fit, .estimand_att_mask(fit, cells, direction, onset),
                                  cells, direction)
     if (!any(cell_mask)) {
         stop("No treated cells satisfy the requested filter.",
@@ -1313,7 +1384,7 @@ estimand <- function(fit,
 ## fit$att.avg.boot when no cells filter is active.
 .estimand_att_overall <- function(fit, cells, weights, direction,
                                   vartype, conf.level, ci.method,
-                                  test = "none") {
+                                  test = "none", onset = "observed") {
 
     if (test != "none" && !is.null(cells)) {
         stop("estimand(\"att\", \"overall\") with both test = \"", test,
@@ -1322,9 +1393,11 @@ estimand <- function(fit,
              call. = FALSE)
     }
 
-    mask_info <- .test_cell_mask(fit, test, direction)
-    treated_mask <- mask_info$mask
-    Tev          <- mask_info$Tev
+    treated_mask <- if (test == "none") {
+        .estimand_att_mask(fit, cells, direction, onset)
+    } else {
+        .test_cell_mask(fit, test, direction)$mask
+    }
 
     ## Apply cells filter at the event-time / id level, not via long-form
     ## conversion (faster). Build a per-cell mask matching shape(eff).
@@ -1457,7 +1530,8 @@ estimand <- function(fit,
     ## cells.)
     ## Those fits also average treated cells without an event time (units
     ## treated from the first period on that switch off later), which
-    ## `estimate` leaves out: with such cells att.avg.boot is not used.
+    ## `estimate` leaves out unless onset = "any": with such cells
+    ## att.avg.boot is not used.
     treated <- !is.na(fit$D.dat) & fit$D.dat == 1
     all_treated_mask <- treated & !is.na(fit$T.on)
     no_event_time <- treated & is.na(fit$T.on) & !is.na(fit$eff)
@@ -1730,6 +1804,22 @@ estimand <- function(fit,
 }
 
 
+## the arguments besides type and by that a suggested call must repeat to read
+## the same cells
+.po_same_cells <- function(test, direction) {
+    if (test != "none") paste0(", test = \"", test, "\"")
+    else if (direction == "off") ", direction = \"off\""
+    else ""
+}
+
+## the per-event-time ATT over the same cells, for a message: estimand() gives
+## it for direction = "on" only
+.po_same_att <- function(test, direction) {
+    if (test == "none" && direction == "off") return("fit$est.att.off")
+    paste0("estimand(fit, \"att\", \"event.time\"",
+           .po_same_cells(test, direction), ")")
+}
+
 ## Compute per-event-time APTT with bootstrap CI.
 .compute_aptt_event_time <- function(fit, conf.level, ci.method, vartype,
                                       direction, test = "none") {
@@ -1835,11 +1925,13 @@ estimand <- function(fit,
                 ## denominator at all; it is a missing draw (NA), not a bad one.
                 n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
                 if (n_bad_reps > 0L) {
+                    same <- .po_same_cells(test, direction)
                     pct_bad <- 100 * n_bad_reps / nboots
                     stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Filter out cells where E(Y0_hat) is small relative to E(Y):\n         estimand(fit, \"aptt\", \"event.time\",\n                  cells = ~ abs(Y0_hat) > <threshold>)\n    2. Transform the outcome to keep Y0_hat away from zero\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this denominator instability",
+                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Use a different estimand: %s\n       has no denominator\n    2. Get the point estimates alone:\n         estimand(fit, \"aptt\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on an outcome whose untreated average is away from\n       zero, if such a scale makes sense: a percentage effect depends\n       on where the outcome's zero is",
                         as.character(et), den, n_bad_reps,
-                        nboots, pct_bad
+                        nboots, pct_bad,
+                        .po_same_att(test, direction), same
                     ), call. = FALSE)
                 }
 
@@ -2078,12 +2170,14 @@ estimand <- function(fit,
                 worst_idx  <- which.max(drop_frac)
                 worst_frac <- drop_frac[worst_idx]
                 if (length(worst_frac) && worst_frac > 0.05) {
+                    same <- .po_same_cells(test, direction)
                     worst_Y0 <- Y0_t[ok][worst_idx]
                     stop(sprintf(
-                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Filter out unstable cells:\n         estimand(fit, \"log.att\", \"event.time\",\n                  cells = ~ Y0_hat > <threshold>)\n    2. Transform the outcome before fect: log(Y + c) for some c > 0\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this pathology",
+                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: %s\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
                         as.character(et), worst_Y0,
                         n_reps_per_cell[worst_idx], n_total_reps[worst_idx],
-                        100 * worst_frac
+                        100 * worst_frac,
+                        .po_same_att(test, direction), same
                     ), call. = FALSE)
                 }
 
