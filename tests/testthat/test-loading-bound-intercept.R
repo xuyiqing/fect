@@ -5,13 +5,16 @@
 ## solve ONE minimisation. So the unit's estimated loadings, weights,
 ## residuals and treatment effects cannot depend on the unit's outcome level.
 ## The intercept alone moves, by exactly the constant added to the outcome.
-## Without a unit effect (force = "none" or "time") nothing changes.
+## With force = "time" there is no intercept and nothing changes. With
+## force = "none" the constant and the factors of the controls are fitted
+## together by least squares (since 2.5.4), and the treated units' loadings
+## are fitted after that constant is taken out.
 ##
 ## Groups
 ##   T1  shift invariance (balanced / unbalanced-T0 / missing-cell panels)
 ##   T2  noiseless recovery of loading and intercept
 ##   T3  inactive constraint: bounded fit equals unbounded fit
-##   T4  no change for loading.bound = "none" and force "none"/"time"
+##   T4  pinned ATTs: loading.bound = "none", and force "none"/"time"
 ##   T5  the bound still binds (hull); the intercept is not bounded
 ##   T6  bootstrap replicates run and carry the invariance
 ##   T7  extreme gamma and short pretreatment windows: finite, in the hull,
@@ -326,37 +329,47 @@ test_that("T3: bounded fit equals unbounded fit when the constraint is inactive"
 })
 
 ## ---------------------------------------------------------------------------
-## T4. No change for the unaffected paths
+## T4. Pinned ATTs
 ## ---------------------------------------------------------------------------
 
-## Property: loading.bound = "none", and loading.bound = "simplex" with no
-## unit effect (force "none" or "time"), give the results of fect 2.4.7.
-## The constants below are att.avg (12 significant digits) from a fect 2.4.7
-## build (origin/dev 4282be1), taken 2026-10-16, on lbi_panel(<shape>) with
-## seed 11 (G1: Nco = 20, Ntr = 3, TT = 16), r = 2, CV = FALSE, set.seed(5)
-## before the fit. A full cross-build comparison of all slots (two R
-## processes, tolerance 1e-12) was run once when these values were taken.
+## The constants below are att.avg (12 significant digits) on
+## lbi_panel(<shape>) with seed 11 (G1: Nco = 20, Ntr = 3, TT = 16), r = 2,
+## CV = FALSE.
+##
+## force "time" and "unit": from a fect 2.4.7 build (origin/dev 4282be1), taken
+## 2026-10-16 with set.seed(5) before the fit. A full cross-build comparison of
+## all slots (two R processes, tolerance 1e-12) was run once when these values
+## were taken.
+##
+## force "none": computed without fect (2026-12-24), because fect 2.4.7 took the
+## overall mean out first and fitted the factors afterwards, which is not least
+## squares. (1) The constant c minimises the sum of squares that the best
+## two-factor fit (svd) of the controls' outcomes minus c leaves; that fit gives
+## the factors F and the controls' loadings L. Here c = -7.68, and the sum of
+## squares is 156.93, against 198.21 with the mean. (2) Each treated unit's
+## untreated outcomes minus c, y, give its loadings: least squares on F, or, for
+## the simplex, L'w with the weights w that minimise
+## gamma * |y - F L'w|^2 + sum(w log w), solved by Newton's method. The same
+## code with the mean as the constant gives the 2.4.7 values.
 ##
 ## Tolerances. Without a unit effect the simplex loadings come from L-BFGS-B,
 ## which stops on a relative decrease of the objective (factr), so att.avg is
-## known only to where it stops: 1e-6 to 1.3e-5 from the exact minimiser on
-## these six panels (measured 2026-11-24 against the Newton solver). Rounding
-## moves that stopping point: scaling Y by 1 + 1e-15 to 1e-12 noise moves
-## att.avg by up to about 6e-6 on one machine, depending on the draw, and
-## Ubuntu and Windows land 2.6e-6 and 1.2e-6 from the macOS pins. Two
-## L-BFGS-B answers can differ by about twice the solver's error, 2.6e-5;
-## tol_simplex = 5e-5 covers that, while changing gamma from 1 to 1.01 moves
-## att.avg by 1.3e-4 to 1.6e-4. The "none" pins are least-squares fits,
-## exact to rounding, and keep 1e-8.
-test_that("T4: att.avg matches the pinned fect 2.4.7 values", {
+## known only to where it stops. For force "time" that is 1e-6 to 1.3e-5 from
+## the exact minimiser. For force "none" it is 1.6e-6 to 3.4e-5, also when
+## rounding error of 1e-15 to 1e-12 is added to the outcomes; these three pins
+## are the exact minimisers. Ubuntu and Windows landed up to 2.6e-6 from the
+## macOS values of 2.4.7. tol_simplex = 5e-5 covers that, while changing gamma
+## from 1 to 1.01 moves att.avg by 1.3e-4 to 5.6e-4. The pins for
+## loading.bound = "none" are least-squares fits and keep 1e-8.
+test_that("T4: att.avg matches the pinned values", {
     tol         <- 1e-8
     tol_simplex <- 5e-5
     pins_simplex <- list(   # loading.bound = "simplex", gamma.loading = 1
-        list("balanced", "none", 0.597427322408),
+        list("balanced", "none", 0.837287166833),
         list("balanced", "time", 0.902076955838),
-        list("unbalT0",  "none", 0.638566730003),
+        list("unbalT0",  "none", 0.948262248795),
         list("unbalT0",  "time", 0.962237652246),
-        list("missing",  "none", 0.648439337953),
+        list("missing",  "none", 0.895195063240),
         list("missing",  "time", 0.923052304804))
     for (p in pins_simplex) {
         f <- lbi_fit(lbi_panel(p[[1]]), p[[2]], 1)
@@ -364,7 +377,7 @@ test_that("T4: att.avg matches the pinned fect 2.4.7 values", {
                      paste("simplex", p[[1]], "force", p[[2]]))
     }
     pins_none <- list(      # loading.bound = "none"
-        list("balanced", "none", 0.318041057125),
+        list("balanced", "none", 1.009027487075),
         list("balanced", "unit", 0.414067680502))
     for (p in pins_none) {
         f <- lbi_fit(lbi_panel(p[[1]]), p[[2]], NULL, bound = "none")

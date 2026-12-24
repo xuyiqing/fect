@@ -407,6 +407,9 @@ bool ConstantSearch::search(ConstantPoint& p, double& bend) const {
  * first tries angles over the whole circle. */
 double factor_constant(const arma::mat& E, int r, ConstantStart& start) {
   const double m = arma::accu(E) / E.n_elem;
+  if (start.mean_only) {
+    return m;
+  }
   const arma::mat E0 = E - m;
   ConstantSearch f;
   f.total = arma::accu(E0 % E0);

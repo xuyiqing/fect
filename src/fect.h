@@ -58,6 +58,7 @@ List ife(const arma::mat& E, int force, int mc, int r, int hard, double lambda);
 struct ConstantStart {
   double angle = arma::datum::nan; // the constant as an angle; NaN: not known
   double bend = 0;                 // how fast the slope changed near it; 0: not known
+  bool mean_only = false;          // no search: the constant is the mean of the matrix
 };
 List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lambda, ConstantStart& start);
 double factor_constant(const arma::mat& E, int r, ConstantStart& start);
