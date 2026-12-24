@@ -413,6 +413,7 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 cv.diff <- setdiff(cv.id.old, cv.id)
                 estCV <- c(estCV, list(setdiff(get.cv$est.id, cv.diff)))
             }
+            estCV[[i]] <- .fect_cv_known(estCV[[i]], cv.id, II)
 
             if (use_weight == 0) {
                 initialOutCv <- initialFit(

@@ -37,6 +37,8 @@ struct CovarMeans {
 };
 CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force, const arma::mat& beta0, arma::mat& Y0, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
 void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double& mu, arma::mat& alpha, arma::mat& xi, arma::mat& fit);
+List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level, int n);
+double fit_change(const arma::mat& now, const arma::mat& old, const arma::mat& W, int use_weight, double noise, double plus = 0);
 double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
 arma::mat panel_beta(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& FE);
 arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma::mat& w, const arma::mat& Y, const arma::mat& FE);

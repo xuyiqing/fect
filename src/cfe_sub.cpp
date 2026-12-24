@@ -470,21 +470,32 @@ static RestStep rest_step(const CfeBasis& basis, const arma::mat& V,
     add(V.col(j), j);
   }
   for (arma::uword k = 0; k < X_extra_FE.n_slices; k++) {
+    // The effects of a set can add up to a number for each unit when groups that
+    // share a unit have the same one: region-by-block effects contain one number
+    // for each region. So take the sets of units that shared groups connect.
     const arma::mat lab = by_unit ? arma::mat(X_extra_FE.slice(k)) : arma::mat(X_extra_FE.slice(k).t());
-    arma::vec own(n, arma::fill::value(-1.0));
-    bool same = true;
-    for (arma::uword i = 0; same && i < n; i++) {
-      const arma::vec l = lab.col(i);
-      const arma::vec given = l.elem(arma::find_finite(l));
-      if (given.n_elem > 0) {
-        own(i) = given(0);
-        same = arma::all(given == given(0));
+    const arma::vec given = lab.elem(arma::find_finite(lab));
+    const arma::vec uniq = arma::unique(given);
+    IntegerMatrix level(lab.n_rows, n);
+    LogicalMatrix use(lab.n_rows, n);
+    for (arma::uword i = 0; i < n; i++) {
+      for (arma::uword t = 0; t < lab.n_rows; t++) {
+        const bool has = std::isfinite(lab(t, i));
+        use(t, i) = has;
+        level(t, i) = has ? 1 + (std::lower_bound(uniq.begin(), uniq.end(), lab(t, i)) - uniq.begin()) : 0;
       }
     }
-    if (same) {
-      for (double g : arma::vec(arma::unique(own))) {
-        add(arma::conv_to<arma::vec>::from(own == g), -2);
+    const IntegerVector set = connected_levels(use, level, uniq.n_elem)["level"];
+    arma::vec own(n, arma::fill::zeros);
+    for (arma::uword i = 0; i < n; i++) {
+      for (arma::uword t = 0; own(i) == 0 && t < lab.n_rows; t++) {
+        if (use(t, i)) {
+          own(i) = set[level(t, i) - 1];
+        }
       }
+    }
+    for (double g : arma::vec(arma::unique(own))) {
+      add(arma::conv_to<arma::vec>::from(own == g), -2);
     }
   }
   arma::mat all(n, col.size());
@@ -628,13 +639,33 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       warm_init = fi;
     }
   }
-  fit = warm_init;
-  fit_old = fit;
-  for (int i = 0; i < p; i++) {
-    fit1 = fit1 + XX.slice(i) * beta0(i);
-  }
-
-  FE = fit - fit1 - fit2sum - fit3sum; // fit4 + fit5
+  auto start = [&]() {
+    fit = warm_init;
+    fit_old = fit;
+    fit1.zeros();
+    for (int i = 0; i < p; i++) {
+      fit1 = fit1 + XX.slice(i) * beta0(i);
+    }
+    fit2.zeros();
+    fit2sum.zeros();
+    fit3.zeros();
+    fit3sum.zeros();
+    fit4.zeros();
+    fit5.zeros();
+    fit1_old.ones();
+    fit2_old.ones();
+    fit3_old.ones();
+    fit4_old.ones();
+    fit5_old.ones();
+    result4 = List();
+    FE = fit - fit1; // fit4 + fit5
+    dif = dif1 = dif4 = dif5 = 1.0;
+    dif2_tol = dif3_tol = 0.0;
+    niter = 0;
+    overall_converged_count = 0;
+  };
+  const double noise = 1e-12 * arma::norm(Y, "fro");
+  start();
 
   int p_extra_FE = X_extra_FE.n_slices;
   std::vector<std::vector<arma::uvec>> extra_FE_index_cache;
@@ -798,19 +829,14 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     FE = fit4 + fit5;
     fit = fit1 + fit2sum + fit3sum + fit4 + fit5;
 
-    if (use_weight == 1) {
-      dif = arma::norm(W % (fit - fit_old), "fro") /
-            arma::norm(W % (fit_old), "fro");
-    } else {
-      dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
-    }
+    dif = fit_change(fit, fit_old, W, use_weight, noise);
 
     // the change of one part relative to its size; none when it is rounding error
     // of the whole fit, as for a part that is zero in the solution
-    const double noise = 1e-12 * arma::norm(fit_old, "fro");
-    auto change = [noise](const arma::mat& now, const arma::mat& old) {
+    const double part_noise = std::max(noise, 1e-12 * arma::norm(fit_old, "fro"));
+    auto change = [part_noise](const arma::mat& now, const arma::mat& old) {
       const double d = arma::norm(now - old, "fro");
-      return d > 0 && d <= noise ? 0.0 : d / arma::norm(old, "fro");
+      return d > 0 && d <= part_noise ? 0.0 : d / arma::norm(old, "fro");
     };
     dif1 = change(fit1, fit1_old);
 
@@ -835,6 +861,17 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
         overall_converged_count = 0;
     }
 
+    const bool done = overall_converged_count >= 3 ||
+        !((dif > tolerate) || (dif1 > tolerate) || dif2_tol || dif3_tol ||
+          (dif4 > tolerate) || (dif5 > tolerate));
+    if (done && use_weight == 1 && stop_burnin == 0 && r_burnin > r) {
+      // The first rounds of a weighted fit have more factors than the model. A fit
+      // that settles there is not the model's: start again with r factors, as
+      // fe_ad_inter_iter() does.
+      stop_burnin = 1;
+      start();
+      continue;
+    }
     if (overall_converged_count >= 3) {
         break;
     }

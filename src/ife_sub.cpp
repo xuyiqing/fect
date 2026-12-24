@@ -30,6 +30,7 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
   arma::mat e(T, N, arma::fill::zeros); // residual
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
 
   List Y_ad;
   List Y_fe_ad;
@@ -55,12 +56,7 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
     fit = as<arma::mat>(Y_fe_ad["FE_ad"]);
 
-    if (use_weight == 1) {
-      dif = arma::norm(W % (fit - fit_old), "fro") /
-            arma::norm(W % (fit_old), "fro");
-    } else {
-      dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
-    }
+    dif = fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
 
@@ -118,6 +114,7 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
   arma::mat U(T, N, arma::fill::zeros);
   arma::mat e(T, N, arma::fill::zeros); // residual
 
@@ -158,12 +155,7 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
     FE = as<arma::mat>(ife_inner["FE"]); // overall fe
     fit = covar_fit + FE;
 
-    if (use_weight == 1) {
-      dif = arma::norm(W % (fit - fit_old), "fro") /
-            arma::norm(W % (fit_old), "fro");
-    } else {
-      dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
-    }
+    dif = fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
     niter = niter + 1;
@@ -247,6 +239,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
   arma::mat L(N, r, arma::fill::zeros);
 
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
   List pf;
   List ife_inner;
 
@@ -288,13 +281,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
 
     // Component-wise convergence: max relative change across all components
     double dif_fit = 0.0;
-    if (use_weight == 1) {
-      dif_fit = arma::norm(W % (fit - fit_old), "fro") /
-                (arma::norm(W % (fit_old), "fro") + 1e-10);
-    } else {
-      dif_fit = arma::norm(fit - fit_old, "fro") /
-                (arma::norm(fit_old, "fro") + 1e-10);
-    }
+    dif_fit = fit_change(fit, fit_old, W, use_weight, noise, 1e-10);
     dif = dif_fit;
     // Check interactive FE convergence separately (may converge slower)
     if (r > 0 && mc == 0 && ife_inner.containsElementNamed("FE_inter_use")) {
@@ -403,6 +390,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
   arma::mat e(T, N, arma::fill::zeros); // residual
 
   List ife_inner;
@@ -489,13 +477,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
 
     // Component-wise convergence
     double dif_fit = 0.0;
-    if (use_weight == 1) {
-      dif_fit = arma::norm(W % (fit - fit_old), "fro") /
-                (arma::norm(W % (fit_old), "fro") + 1e-10);
-    } else {
-      dif_fit = arma::norm(fit - fit_old, "fro") /
-                (arma::norm(fit_old, "fro") + 1e-10);
-    }
+    dif_fit = fit_change(fit, fit_old, W, use_weight, noise, 1e-10);
     dif = dif_fit;
     // Check interactive FE convergence separately
     if (r > 0 && mc == 0 && ife_inner.containsElementNamed("FE_inter_use")) {

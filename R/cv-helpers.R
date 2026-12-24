@@ -642,3 +642,16 @@
         what, need, train_floor, r.max, capacity, max(capacity %/% 2L - 1L, 0L)))
     capacity
 }
+
+
+## The held-out cells `est` whose prediction the outcomes left in the fold determine.
+## `held` are all cells the fold leaves out. A period effect or a group's effect
+## without another outcome, or without one that is connected to the unit, stays at
+## its starting value, so the error there says nothing about the model.
+.fect_cv_known <- function(est, held, II, extra = NULL) {
+    left <- II
+    left[held] <- 0
+    D <- 0 * II
+    levels <- .fect_levels(II, left, D, FALSE, TRUE, extra)
+    est[.fect_all_identified(levels, TRUE, .fect_own_cells(left, D))[est]]
+}

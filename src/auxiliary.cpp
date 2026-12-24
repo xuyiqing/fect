@@ -513,12 +513,31 @@ double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I,
   const double m = arma::accu(YY % I) / arma::accu(I);
   YY -= m * I;
   Y0 -= m;
+  if (arma::abs(YY).max() <= 1e-13 * std::abs(m)) { // the same outcome in every cell
+    YY.zeros();
+    Y0.zeros();
+    fit_init = R_NilValue;
+    return m;
+  }
   if (fit_init.isNotNull()) {
     arma::mat fi = Rcpp::as<arma::mat>(fit_init);
     fi -= m;
     fit_init = Rcpp::Nullable<Rcpp::NumericMatrix>(Rcpp::wrap(fi));
   }
   return m;
+}
+
+/* The change of the fit in one round, relative to its size (plus `plus`). None when
+ * it is at most `noise`, the rounding error of the outcome: a fit that is zero up
+ * to rounding would never settle otherwise. */
+double fit_change(const arma::mat& now, const arma::mat& old, const arma::mat& W,
+                  int use_weight, double noise, double plus) {
+  const double d = use_weight == 1 ? arma::norm(W % (now - old), "fro")
+                                   : arma::norm(now - old, "fro");
+  if (d <= noise) {
+    return 0;
+  }
+  return d / ((use_weight == 1 ? arma::norm(W % old, "fro") : arma::norm(old, "fro")) + plus);
 }
 
 /* Obtain beta given interactive fe */
