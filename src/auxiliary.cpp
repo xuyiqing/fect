@@ -527,6 +527,43 @@ double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I,
   return m;
 }
 
+/* A model with factors, or with a low-rank part, absorbs the fit of the same model
+ * without them (`none`), so taking that fit out of the outcome first leaves the
+ * solution the same. The loops need it: large effects that the starting values do
+ * not contain are first taken for factors, and large effects of any kind hide the
+ * changes of the low-rank part from the stopping rule. take_out() does this for the
+ * outcome and the starting values, put_back() adds `none` to the result. */
+void take_out(const List& none, const arma::mat& I, arma::mat& YY, arma::mat& Y0,
+              Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init) {
+  const arma::mat fit = as<arma::mat>(none["fit"]);
+  YY -= fit % I;
+  Y0.zeros();
+  if (fit_init.isNotNull()) {
+    const arma::mat fi = Rcpp::as<arma::mat>(fit_init);
+    if (fi.n_rows == fit.n_rows && fi.n_cols == fit.n_cols) {
+      fit_init = Rcpp::Nullable<Rcpp::NumericMatrix>(Rcpp::wrap(arma::mat(fi - fit)));
+    }
+  }
+}
+
+void put_back(const List& none, List& model) {
+  model["mu"] = as<double>(model["mu"]) + as<double>(none["mu"]);
+  for (const char* part : {"beta", "fit", "alpha", "xi"}) {
+    if (model.containsElementNamed(part) && none.containsElementNamed(part)) {
+      model[part] = arma::mat(as<arma::mat>(model[part]) + as<arma::mat>(none[part]));
+    }
+  }
+  for (const char* part : {"gamma", "kappa"}) {
+    if (model.containsElementNamed(part)) {
+      List both = model[part], add = none[part];
+      for (int k = 0; k < both.size(); k++) {
+        both[k] = arma::mat(as<arma::mat>(both[k]) + as<arma::mat>(add[k]));
+      }
+      model[part] = both;
+    }
+  }
+}
+
 /* The change of the fit in one round, relative to its size (plus `plus`). None when
  * it is at most `noise`, the rounding error of the outcome: a fit that is zero up
  * to rounding would never settle otherwise. */
@@ -640,86 +677,105 @@ List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level,
 }
 
 /* Which cells of a linear model's design do the cells of `use` determine? The
- * model is a sum of terms: term k adds value[k](cell) times the coefficient of
- * the cell's level in level[k] (1, 2, ...; NA: nothing). A cell is determined when
- * its row of the design is a combination of the rows of `use`, that is, when it is
- * orthogonal to every vector of coefficients that changes nothing in `use`. Such
- * vectors are what is left of a random one after its projection on the rows of
- * `use` (by conjugate gradients on the least-squares problem). */
+ * model is a sum of terms: term k adds value[k](cell, ) times the coefficients of
+ * the cell's level in level[k] (1, 2, ...; NA: nothing); value[k] has a column for
+ * each coefficient of a level. A cell is determined when its row of the design is a
+ * combination of the rows of `use`, that is, when it is orthogonal to every vector
+ * of coefficients that changes nothing in `use`. Within a level of one term these
+ * are found by a singular value decomposition, which also gives the level's
+ * coefficients orthonormal columns. The others are what is left of a random vector
+ * after its projection on the rows of `use` (by conjugate gradients on the
+ * least-squares problem). */
 // [[Rcpp::export]]
 LogicalVector determined_cells(const LogicalVector& use, const List& level,
                                const List& value) {
   const int n = use.size(), K = level.size();
-  std::vector<std::vector<int>> at(K, std::vector<int>(n, -1));
-  std::vector<std::vector<double>> v(K, std::vector<double>(n, 0.0));
-  std::vector<double> size;
+  LogicalVector known(n, true);
+  // the rows of the design: cell i has the entries row[k](m, i) at from[k][i] + m
+  std::vector<std::vector<int>> from(K, std::vector<int>(n, -1));
+  std::vector<arma::mat> row(K);
+  int p = 0;
   for (int k = 0; k < K; k++) {
     const IntegerVector l = level[k];
-    const NumericVector x = value[k];
-    const int from = size.size();
+    const arma::mat x = arma::trans(as<arma::mat>(value[k]));
+    const int q = x.n_rows;
+    row[k].zeros(q, n);
     int top = 0;
     for (int i = 0; i < n; i++) if (l[i] != NA_INTEGER) top = std::max(top, l[i]);
-    size.resize(from + top, 0.0);
+    std::vector<std::vector<arma::uword>> all(top), left(top);
     for (int i = 0; i < n; i++) {
-      if (l[i] == NA_INTEGER || l[i] < 1 || !(x[i] != 0) || ISNAN(x[i])) continue;
-      at[k][i] = from + l[i] - 1;
-      v[k][i] = x[i];
-      if (use[i] == 1) size[at[k][i]] += x[i] * x[i];
+      if (l[i] == NA_INTEGER || l[i] < 1) continue;
+      all[l[i] - 1].push_back(i);
+      if (use[i] == 1) left[l[i] - 1].push_back(i);
     }
-  }
-  const int p = size.size();
-  LogicalVector known(n, true);
-  std::vector<int> rows;
-  for (int i = 0; i < n; i++) {
-    if (use[i] == 1) rows.push_back(i);
-    for (int k = 0; k < K; k++) {
-      if (at[k][i] < 0) continue;
-      if (size[at[k][i]] > 0) {
-        v[k][i] /= std::sqrt(size[at[k][i]]); // columns of length one
-      } else {
-        known[i] = false; // no cell of `use` has the level
+    for (int j = 0; j < top; j++) {
+      const arma::uvec cells(all[j]);
+      if (cells.is_empty()) continue;
+      const arma::mat here = x.cols(cells);
+      arma::vec s;
+      arma::mat U, V;
+      if (!left[j].empty()) arma::svd_econ(U, s, V, x.cols(arma::uvec(left[j])), "left");
+      const arma::uvec keep = s.is_empty() ? arma::uvec() : arma::uvec(arma::find(s > 1e-9 * s.max()));
+      arma::mat to(q, keep.n_elem, arma::fill::zeros);
+      for (arma::uword m = 0; m < keep.n_elem; m++) to.col(m) = U.col(keep(m)) / s(keep(m));
+      const arma::mat in = keep.is_empty() ? arma::mat(q, q, arma::fill::zeros)
+                                           : arma::mat(U.cols(keep) * U.cols(keep).t());
+      const arma::mat rest = here - in * here;
+      const arma::mat coord = to.t() * here;
+      for (arma::uword c = 0; c < cells.n_elem; c++) {
+        const int i = cells(c);
+        if (arma::norm(rest.col(c)) > 1e-7 * arma::norm(here.col(c))) known[i] = false;
+        from[k][i] = p;
+        for (arma::uword m = 0; m < keep.n_elem; m++) row[k](m, i) = coord(m, c);
       }
+      p += q;
     }
   }
   auto fitted = [&](const std::vector<double>& b, int i) {
     double s = 0;
-    for (int k = 0; k < K; k++) if (at[k][i] >= 0) s += v[k][i] * b[at[k][i]];
+    for (int k = 0; k < K; k++) {
+      if (from[k][i] < 0) continue;
+      const double* v = row[k].colptr(i);
+      for (arma::uword m = 0; m < row[k].n_rows; m++) s += v[m] * b[from[k][i] + m];
+    }
     return s;
   };
-  // a random vector, without touching the state of R's generator
-  std::mt19937 draw(1234567);
-  std::vector<double> null(p), g(p), d(p);
-  for (int j = 0; j < p; j++) {
-    null[j] = 2.0 * (draw() / 4294967295.0) - 1.0;
-    if (size[j] == 0) null[j] = 0;
-  }
-  const int m = rows.size();
-  std::vector<double> e(m), q(m);
-  for (int h = 0; h < m; h++) e[h] = fitted(null, rows[h]);
+  std::vector<int> rows;
+  for (int i = 0; i < n; i++) if (use[i] == 1) rows.push_back(i);
+  const int h = rows.size();
+  std::vector<double> null(p), g(p), d(p), e(h), a(h);
   auto gradient = [&]() {
     std::fill(g.begin(), g.end(), 0.0);
-    for (int h = 0; h < m; h++) {
-      const int i = rows[h];
-      for (int k = 0; k < K; k++) if (at[k][i] >= 0) g[at[k][i]] += v[k][i] * e[h];
+    for (int c = 0; c < h; c++) {
+      const int i = rows[c];
+      for (int k = 0; k < K; k++) {
+        if (from[k][i] < 0) continue;
+        const double* v = row[k].colptr(i);
+        for (arma::uword m = 0; m < row[k].n_rows; m++) g[from[k][i] + m] += v[m] * e[c];
+      }
     }
     double s = 0;
     for (double x : g) s += x * x;
     return s;
   };
+  // a random vector, without touching the state of R's generator
+  std::mt19937 draw(1234567);
+  for (int j = 0; j < p; j++) null[j] = 2.0 * (draw() / 4294967295.0) - 1.0;
+  for (int c = 0; c < h; c++) e[c] = fitted(null, rows[c]);
   double now = gradient();
   const double stop = 1e-28 * now;
   d = g;
   const int rounds = 20 * p + 100;
   for (int it = 0; it < rounds && now > stop; it++) {
-    double qq = 0;
-    for (int h = 0; h < m; h++) {
-      q[h] = fitted(d, rows[h]);
-      qq += q[h] * q[h];
+    double aa = 0;
+    for (int c = 0; c < h; c++) {
+      a[c] = fitted(d, rows[c]);
+      aa += a[c] * a[c];
     }
-    if (!(qq > 0)) break;
-    const double a = now / qq;
-    for (int j = 0; j < p; j++) null[j] -= a * d[j];
-    for (int h = 0; h < m; h++) e[h] -= a * q[h];
+    if (!(aa > 0)) break;
+    const double step = now / aa;
+    for (int j = 0; j < p; j++) null[j] -= step * d[j];
+    for (int c = 0; c < h; c++) e[c] -= step * a[c];
     const double next = gradient(), b = next / now;
     for (int j = 0; j < p; j++) d[j] = g[j] + b * d[j];
     now = next;
@@ -728,7 +784,9 @@ LogicalVector determined_cells(const LogicalVector& use, const List& level,
   for (int i = 0; i < n; i++) {
     if (!known[i]) continue;
     double length = 0;
-    for (int k = 0; k < K; k++) length += v[k][i] * v[k][i];
+    for (int k = 0; k < K; k++) {
+      if (from[k][i] >= 0) length += arma::dot(row[k].col(i), row[k].col(i));
+    }
     known[i] = std::abs(fitted(null, i)) <= 1e-6 * std::sqrt(length);
   }
   return known;

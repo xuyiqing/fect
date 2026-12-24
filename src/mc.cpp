@@ -94,8 +94,16 @@ List inter_fe_mc(
       // add fe ; inter fe ; iteration
 
       // soft impute as starting value
+      List none; // the model without the low-rank part (see take_out())
+      if (force > 0) {
+        none = fe_ad_iter(YY, Y0_use, I, W, force, std::min(tol, 1e-5), max_iter);
+        take_out(none, I, YY, Y0_use, fit_init);
+      }
       List fe_ad_inter =
           fe_ad_inter_iter(YY, Y0_use, I, W, force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+      if (force > 0) {
+        put_back(none, fe_ad_inter);
+      }
 
       // fit = as<arma::mat>(fe_ad_inter["fit"]) ;
       // hard impute
@@ -160,9 +168,13 @@ List inter_fe_mc(
     } else if (r > 0) {
       // add, covar, interactive, iteration
       // soft impute as starting value
+      const List none = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force,
+                                         std::min(tol, 1e-5), max_iter);
+      take_out(none, I, YY, Y0_use, fit_init);
       List fe_ad_inter_covar =
-          fe_ad_inter_covar_iter(XX, invXX, YY, Y0_use, I, W, beta0, force, 1, 1, 0,
-                                 lambda, tol, max_iter, fit_init);
+          fe_ad_inter_covar_iter(XX, invXX, YY, Y0_use, I, W, arma::mat(p1, 1, arma::fill::zeros),
+                                 force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+      put_back(none, fe_ad_inter_covar);
       beta = as<arma::mat>(fe_ad_inter_covar["beta"]);
       fit = as<arma::mat>(fe_ad_inter_covar["fit"]);
 

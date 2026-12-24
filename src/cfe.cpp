@@ -96,10 +96,26 @@ List complex_fe_ub(
   arma::mat Q = cfe_period_level(X_Q, "X_Q").t();           // p_q x T
   arma::mat gamma_labels = cfe_period_level(X_gamma, "X_gamma"); // T x p_gamma
 
+  List none; // the model without factors (see take_out())
+  arma::mat beta_start = beta0;
+  // (the folds of a cross-validation ask for a looser tolerance, which large
+  // effects make too loose for the scores)
+  const double tol_none = std::min(tol, 1e-5);
+  if (r > 0) {
+    none = cfe_iter(XX, invXX, X_extra_FE, Z, Q, gamma_labels, kappa_labels,
+                    Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta0, force, 0,
+                    tol_none, max_iter, R_NilValue);
+    take_out(none, I, YY, Y0_use, fit_init);
+    beta_start.zeros();
+  }
+
   List cfe =
       cfe_iter(XX, invXX, X_extra_FE, Z, Q, gamma_labels, kappa_labels,
-                Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta0, force, r, tol,
-                max_iter, fit_init);
+                Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta_start, force, r,
+                r > 0 ? tol : tol_none, max_iter, fit_init);
+  if (r > 0) {
+    put_back(none, cfe);
+  }
 
   mu = as<double>(cfe["mu"]);
   beta = as<arma::mat>(cfe["beta"]);

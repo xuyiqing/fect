@@ -661,31 +661,46 @@
     known <- .fect_all_identified(.fect_levels(II, left, 0 * II, FALSE, TRUE), TRUE,
                                   .fect_own_cells(left, 0 * II))
     number <- function(v) match(v, unique(v), incomparables = NA)
-    one <- rep(1, TT * N)
+    unit <- force %in% c(1, 3)
+    period <- force %in% c(2, 3)
+    ## `x`, a matrix with a column for each coefficient of a level; `constant`: the
+    ## model has a constant within each level, so the means of `x` do not matter. An
+    ## orthonormal basis, since a trend in calendar years and its square, or a
+    ## regressor with a large mean, cannot be told apart as they are.
     level <- value <- list()
+    add <- function(v, x, constant = FALSE) {
+        x <- as.matrix(x)
+        x[is.na(x)] <- 0
+        size <- sqrt(colSums(x^2))
+        if (constant) x <- sweep(x, 2, colMeans(x))
+        left.over <- sqrt(colSums(x^2))
+        x <- sweep(x, 2, left.over, "/")[, left.over > 1e-13 * size, drop = FALSE]
+        if (ncol(x) == 0) return(invisible())
+        x <- qr(x, tol = 1e-9)
+        x <- qr.Q(x)[, seq_len(x$rank), drop = FALSE]
+        v <- number(v)
+        same <- which(vapply(level, identical, logical(1), v))
+        if (length(same) > 0) {
+            value[[same[1]]] <<- cbind(value[[same[1]]], x)
+        } else {
+            level <<- c(level, list(v))
+            value <<- c(value, list(x))
+        }
+    }
+    one <- rep(1, TT * N)
     for (k in seq_len(if (length(dim(extra)) == 3L) dim(extra)[3] else 0L)) {
-        level <- c(level, list(number(c(extra[, , k]))))
-        value <- c(value, list(one))
+        add(c(extra[, , k]), one)
     }
-    add <- function(x, by, of) {
-        for (k in seq_along(of)) {
-            for (j in of[[k]]) {
-                level <<- c(level, list(number(c(by[, , k]))))
-                value <<- c(value, list(c(x[, , j])))
-            }
-        }
+    slices <- function(x, of) matrix(x[, , of], TT * N, length(of))
+    for (k in seq_along(Zgamma.id)) {
+        add(c(X.gamma[, , k]), slices(X.Z, Zgamma.id[[k]]), constant = period)
     }
-    add(X.Z, X.gamma, Zgamma.id)
-    add(X.Q, X.kappa, kappaQ.id)
+    for (k in seq_along(kappaQ.id)) {
+        add(c(X.kappa[, , k]), slices(X.Q, kappaQ.id[[k]]), constant = unit)
+    }
     if (length(level) > 0) {
-        if (force %in% c(1, 3)) {
-            level <- c(level, list(c(col(II))))
-            value <- c(value, list(one))
-        }
-        if (force %in% c(2, 3)) {
-            level <- c(level, list(c(row(II))))
-            value <- c(value, list(one))
-        }
+        if (unit) add(c(col(II)), one)
+        if (period) add(c(row(II)), one)
         known <- known & determined_cells(c(left == 1), level, value)
     }
     est[known[est]]

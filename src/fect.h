@@ -41,6 +41,8 @@ void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double
 List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level, int n);
 double fit_change(const arma::mat& now, const arma::mat& old, const arma::mat& W, int use_weight, double noise, double plus = 0);
 double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void take_out(const List& none, const arma::mat& I, arma::mat& YY, arma::mat& Y0, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void put_back(const List& none, List& model);
 arma::mat panel_beta(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& FE);
 arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma::mat& w, const arma::mat& Y, const arma::mat& FE);
 List Y_demean(const arma::mat& Y, int force);

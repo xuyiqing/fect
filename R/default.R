@@ -425,6 +425,7 @@ fect <- function(
     for (j in seq_len(p)) {
         Xm[, j] <- X[, , j][cells]
     }
+    Xm <- sweep(Xm, 2L, .fect_small_unit(Xm), "*")
     nrm <- function(v) sqrt(sum(v^2))
     reason <- rep(NA_character_, p)
     finite <- apply(Xm, 2L, function(v) all(is.finite(v)))

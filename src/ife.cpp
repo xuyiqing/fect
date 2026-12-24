@@ -83,7 +83,7 @@ List inter_fe(const arma::mat& Y, const arma::cube& X, int r, int force, const a
   int j = 0;
   for (int i = 0; i < p1; i++) {
     // j: the covariate's place in X
-    if (arma::accu(abs(XX.slice(i))) <= 1e-10 * arma::accu(abs(X.slice(j)))) {
+    if (arma::accu(abs(XX.slice(i))) <= 1e-13 * arma::accu(abs(X.slice(j)))) {
       XX.shed_slice(i);
       mu_X.shed_row(i);
       alpha_X.shed_col(i);

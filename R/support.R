@@ -126,6 +126,15 @@ align_beta0 <- function(beta_raw, p) {
     return(as.matrix(beta_full))
 }
 
+## Tolerances of feols(), demean() and the checks of the covariates are absolute
+## for values below 1, and normalize = TRUE divides the covariates by a large
+## sd(Y). One factor per column of x that brings such a column into a unit where
+## its largest value is between 1 and 2; a power of two, so no digit changes.
+.fect_small_unit <- function(x) {
+    top <- apply(abs(x), 2, max)
+    ifelse(is.finite(top) & top > 0 & top < 1, 2^ceiling(-log2(top)), 1)
+}
+
 initialFit <- function(data, ## long form data
                        force,
                        w = NULL,
@@ -138,11 +147,8 @@ initialFit <- function(data, ## long form data
     x <- x.sub <- NULL
     if (p > 0) {
         x <- as.matrix(data[, 4:(dim(data)[2])])
-        ## feols() drops a covariate whose values are all very small, as they are
-        ## after normalize = TRUE divided them by a large sd(Y): fit it in a larger
-        ## unit (a power of two, so no digit changes)
-        top <- apply(abs(x[oci, , drop = FALSE]), 2, max)
-        unit <- ifelse(is.finite(top) & top > 0 & top < 1, 2^ceiling(-log2(top)), 1)
+        ## feols() drops a covariate whose values are all very small
+        unit <- .fect_small_unit(x[oci, , drop = FALSE])
         x <- sweep(x, 2, unit, "*")
         x.sub <- as.matrix(x[oci, ])
     }
