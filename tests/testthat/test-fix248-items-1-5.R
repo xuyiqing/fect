@@ -106,10 +106,12 @@ test_that("R1: carryover.rm changes the estimates (ife, fe, cfe, mc)", {
   expect_close(fe2$att.avg, 8.137, tol = 1e-3)
   expect_close(fe0$att.avg, 7.811, tol = 1e-3)
 
-  cfe0 <- quiet_fit(method = "cfe", r = 1, CV = FALSE, se = FALSE)
-  cfe2 <- quiet_fit(method = "cfe", r = 1, CV = FALSE, se = FALSE, carryover.rm = 2)
-  expect_close(cfe2$att.avg, 3.938, tol = 1e-3)
-  expect_close(cfe0$att.avg, 3.392, tol = 1e-3)
+  cfe0 <- quiet_fit(method = "cfe", r = 1, CV = FALSE, se = FALSE,
+                    tol = 1e-10, max.iteration = 50000)
+  cfe2 <- quiet_fit(method = "cfe", r = 1, CV = FALSE, se = FALSE, carryover.rm = 2,
+                    tol = 1e-10, max.iteration = 50000)
+  expect_close(cfe2$att.avg, 3.9217, tol = 1e-3)
+  expect_close(cfe0$att.avg, 3.3870, tol = 1e-3)
 
   mc0 <- quiet_fit(method = "mc", lambda = 0.05, CV = FALSE, se = FALSE)
   mc2 <- quiet_fit(method = "mc", lambda = 0.05, CV = FALSE, se = FALSE, carryover.rm = 2)
