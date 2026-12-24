@@ -389,6 +389,8 @@ fect <- function(
 
 ## Tolerances of .fect_check_covariates()
 .FECT_COV_NOVAR_TOL <- 1e-12  # centred norm / max(1, norm): no variation
+## a covariate with a standard deviation below this is rounding error
+.FECT_COV_NOVAR_SD <- 1e-10
 .FECT_COV_ABSORB_TOL <- 1e-8  # norm after removing the FE / centred norm
 .FECT_COV_QR_TOL <- 1e-7      # qr() tolerance, as in lm()
 .FECT_COV_DEMEAN_TOL <- 1e-10 # fixest::demean() convergence
@@ -435,7 +437,8 @@ fect <- function(
     raw <- apply(Xm, 2L, nrm)
 
     ## (1) no variation on the estimation cells
-    novar <- finite & c0 <= .FECT_COV_NOVAR_TOL * pmax(1, raw)
+    novar <- finite & c0 <= pmax(.FECT_COV_NOVAR_TOL * pmax(1, raw),
+                                 .FECT_COV_NOVAR_SD * sqrt(length(cells)))
     reason[novar] <- "has no variation on the cells used to estimate the covariate coefficients"
 
     rest <- which(finite & !novar)

@@ -1,23 +1,25 @@
 ## ---------------------------------------------------------
 ## #173: with method = "cfe", a Q column whose mass lies almost
-## entirely in a unit's treated (imputed) periods leaves that unit's
-## loading (kappa) identified only from imputed cells. The EM then
-## contracts along that direction at the missing-information rate,
-## 1 - (share of the column observed), so on sim_trend with the
-## default B-spline basis (knots at the tertiles of the long time
-## vector, 17 and 34; the fifth basis function is supported on periods
-## 35-50 and treatment starts in 41) the rate is 0.9996: the loop stops
-## when the relative change per iteration, about (1 - rate) times the
-## distance to the fixed point, is below tol, so tol = 1e-5 needs about
-## 9,100 iterations and the answer is an extrapolation;
-## at tol = 1e-3 it stops after a few hundred, far from the fixed point.
+## entirely in a unit's treated periods leaves that unit's loading
+## (kappa) to a few observed values. On sim_trend with the default
+## B-spline basis (knots at the tertiles of the long time vector, 17 and
+## 34) the fifth basis function is supported on periods 35-50, and
+## treatment starts in 41: the counterfactual is an extrapolation.
 ##
-## The fix is a diagnostic before the first iteration: for each kappa
-## group, the largest eigenvalue of I - (Q'Q)^{-1} Q_obs' Q_obs, where
-## Q_obs' Q_obs is averaged over the group's units on their observed
-## untreated periods. Above 0.9 fect warns once, naming the column,
-## the rate and the iteration count, and the max.iteration warning
-## repeats the cause.
+## fect says so once, before the fit, and names the column. The
+## diagnostic is, for each kappa group, the largest eigenvalue of
+## I - (Q'Q)^{-1} Q_obs' Q_obs, where Q_obs' Q_obs is averaged over the
+## group's units on their observed untreated periods. fect warns above
+## 0.9; with unit effects, only for a column that has less than a tenth
+## of its squared mass in these periods.
+##
+## With unit effects, the trends and the unit effects are fitted together
+## to the untreated observations, so the fit takes about a dozen rounds
+## and equals the regression. Without unit effects (force = "none" or
+## "time") the loading is fit from imputed cells and the EM contracts at
+## the rate above, 0.9996 here: tol = 1e-5 needs about 9,100 iterations.
+## Only then does the warning also name the rate and the number of
+## iterations, and the max.iteration warning repeats the cause.
 ## ---------------------------------------------------------
 
 cfe_fit <- function(data, ...) {
@@ -135,32 +137,47 @@ test_that(".cfe_q_identification(): sim_trend with the default B-spline has rate
     ## the worst group is a treated unit (1-80 are treated in 41-50)
     expect_true(all(as.integer(d$units) %in% 1:80))
 
-    msg <- fect:::.cfe_q_identification_message(d, tol = 1e-5)
+    ## with unit effects the message speaks of the extrapolation only, at any tol
+    for (tol in c(1e-5, 1e-3)) {
+        msg <- fect:::.cfe_q_identification_message(d, tol = tol)
+        expect_match(msg, "time.bs5")
+        expect_match(msg, "extrapolation")
+        expect_match(msg, "Use fewer trend terms \\(Q.type\\), or leave out units with few untreated periods\\.$")
+        expect_false(grepl("0.9996|iteration", msg))
+    }
+
+    ## without unit effects it also gives the rate and the number of iterations
+    d0 <- fect:::.cfe_q_identification(a$X.Q, a$X.kappa, a$kappaQ.id, a$II,
+                                       force = 0)
+    expect_equal(d0$rate, 0.99959, tolerance = 1e-5)
+    expect_equal(d0$flagged, "time.bs5")
+    msg <- fect:::.cfe_q_identification_message(d0, tol = 1e-5)
     expect_match(msg, "time.bs5")
+    expect_match(msg, "extrapolation")
     expect_match(msg, "0.9996")
     expect_match(msg, "9,100 iterations")
     expect_match(msg, "Q.type = c\\(\"linear\", \"quadratic\"\\)")
     ## tol at or above 1 - rate: the loop stops at once
-    msg3 <- fect:::.cfe_q_identification_message(d, tol = 1e-3)
+    msg3 <- fect:::.cfe_q_identification_message(d0, tol = 1e-3)
     expect_match(msg3, "no iterations at all")
     expect_false(grepl("about [0-9,]+ iterations", msg3))
 })
 
-test_that("sim_trend, Q.type = 'bspline': the converged fit at tol = 1e-5 takes the predicted number of iterations", {
+test_that("sim_trend, Q.type = 'bspline': the fit takes about a dozen rounds and equals the regression", {
 
   skip_on_cran()
 
-    ## the message predicts about 9,100 iterations from the rate. The regression
-    ## on the untreated observations gives an ATT of 0.18, and the loop stops
-    ## within 0.05 of it
+    ## the regression on the untreated observations gives an ATT of 0.18; the
+    ## answer does not depend on tol
     data("sim_trend", package = "fect")
-    f <- suppressWarnings(cfe_fit(sim_trend, Q.type = "bspline", tol = 1e-5,
-                                  max.iteration = 20000))
-    expect_lt(abs(f$niter / 9100 - 1), 0.15)
-    expect_lt(abs(f$att.avg - ls_spline_att()), 0.05)
+    for (tol in c(1e-3, 1e-5, 1e-8)) {
+        f <- suppressWarnings(cfe_fit(sim_trend, Q.type = "bspline", tol = tol))
+        expect_lt(f$niter, 50)
+        expect_lt(abs(f$att.avg - ls_spline_att()), 1e-3)
+    }
 })
 
-test_that("sim_trend, Q.type = 'bspline': fect warns before iterating and the max.iteration warning names the cause", {
+test_that("sim_trend, Q.type = 'bspline': fect warns once before the fit, and max.iteration = 50 is enough", {
 
   skip_on_cran()
 
@@ -168,25 +185,39 @@ test_that("sim_trend, Q.type = 'bspline': fect warns before iterating and the ma
     r <- collect_warnings(cfe_fit(sim_trend, Q.type = "bspline",
                                   max.iteration = 50))
     w <- r$warnings
-    pre <- grepl("nearly unidentified", w) & grepl("time.bs5", w) &
-        grepl("0.9996", w) & grepl("9,100 iterations", w)
-    expect_equal(sum(pre), 1L)
-    ## the diagnostic comes before the convergence warnings
-    expect_equal(which(pre), 1L)
-    mi <- grepl("CFE optimization did not converge within 50", w)
-    expect_equal(sum(mi), 1L)
-    expect_match(w[mi], "time.bs5")
-    expect_match(w[mi], "identified from the pre-treatment periods")
-    ## the other two are the existing FE-only and EM convergence notes
-    expect_equal(length(w), 4L)
-    expect_true(any(grepl("FE-only", w)))
-    expect_true(any(grepl("EM did not converge", w)))
+    ## one warning: the counterfactual is an extrapolation. Nothing about a
+    ## rate, a number of iterations or a fit that did not converge
+    expect_length(w, 1L)
+    expect_match(w, "nearly unidentified")
+    expect_match(w, "time.bs5")
+    expect_match(w, "extrapolation")
+    expect_false(any(grepl("0.9996|iteration|converge", w)))
+    expect_lt(r$value$niter, 50)
+    expect_lt(abs(r$value$att.avg - ls_spline_att()), 1e-3)
+})
 
-    ## the warning is needed: after 51 iterations the ATT is far from the 0.18
-    ## of the regression on the untreated observations
-    f <- r$value
-    expect_equal(f$niter, 51)
-    expect_gt(abs(f$att.avg - ls_spline_att()), 0.3)
+test_that("sim_trend, Q.type = 'bspline', no unit effects: the warnings name the rate and the cause", {
+
+  skip_on_cran()
+
+    data("sim_trend", package = "fect")
+    for (force in c("none", "time")) {
+        r <- collect_warnings(
+            fect::fect(Y ~ D, data = sim_trend, index = c("id", "time"),
+                       method = "cfe", force = force, Q.type = "bspline",
+                       max.iteration = 50, se = FALSE, parallel = FALSE))
+        w <- r$warnings
+        pre <- grepl("nearly unidentified", w) & grepl("time.bs5", w) &
+            grepl("0.9996", w) & grepl("9,100 iterations", w)
+        ## the diagnostic comes before the convergence warnings
+        expect_equal(which(pre), 1L)
+        mi <- grepl("CFE optimization did not converge within 50", w)
+        expect_equal(sum(mi), 1L)
+        expect_match(w[mi], "time.bs5")
+        expect_match(w[mi], "identified from the pre-treatment periods")
+        expect_true(any(grepl("EM did not converge", w)))
+        expect_equal(r$value$niter, 51)
+    }
 })
 
 test_that("trends the data identify: no warning, and the fit is least squares on the untreated observations", {
