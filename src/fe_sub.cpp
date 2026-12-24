@@ -308,7 +308,8 @@ struct ConstantSearch {
     B += c * c * other;
     arma::vec val;
     arma::mat vec;
-    if (!arma::eig_sym(val, vec, B)) {
+    // (B is symmetric up to rounding; at a large scale Armadillo prints a warning about that)
+    if (!arma::eig_sym(val, vec, arma::symmatu(B))) {
       return false;
     }
     const arma::uword rest = B.n_rows - r; // the eigenvalues come in ascending order

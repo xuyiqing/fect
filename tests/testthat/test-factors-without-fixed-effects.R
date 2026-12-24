@@ -372,3 +372,25 @@ test_that("two factors where one is enough: the fit converges and the ATT is nea
                               r = 2, CV = FALSE, se = FALSE, parallel = FALSE))
   expect_lt(abs(f$att.avg - 1), 0.1)
 })
+
+test_that("weighted fits, two factors, data with unit and period effects: the ATT is the true effect", {
+  skip_on_cran()
+  N <- 20; TT <- 15
+  start <- rep(c(11, 12, 13), length.out = N)
+  D <- outer(1:TT, 1:N, function(t, i) as.numeric(i <= 3 & t > start[i]))
+  for (seed in c(2, 5, 26, 35, 40)) {
+    set.seed(seed)
+    Y <- 10 + outer(rnorm(TT), rnorm(N), "+") + D + matrix(rnorm(N * TT, sd = 1e-4), TT)
+    d <- data.frame(id = c(col(Y)), time = c(row(Y)), Y = c(Y), D = c(D))
+    ## weights between 0.5 and 1, one for each unit or one for each cell
+    for (by in c("unit", "cell")) {
+      d$w <- if (by == "unit") runif(N, 0.5, 1)[d$id] else runif(N * TT, 0.5, 1)
+      f <- fect(Y ~ D, data = d, W = "w", index = c("id", "time"), method = "ife", force = "none", r = 2,
+                CV = FALSE, se = FALSE, parallel = FALSE)
+      info <- paste("seed", seed, "weights by", by)
+      expect_equal(f$att.avg, 1, tolerance = 2e-3, info = info)
+      ## and so is the effect in every treated cell
+      expect_lt(max(abs((Y - f$Y.ct.full)[D == 1] - 1)), 5e-3, label = paste("largest error of a cell,", info))
+    }
+  }
+})
