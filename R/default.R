@@ -2982,6 +2982,15 @@ fect.default <- function(
         stop("No treated observation in the data has a counterfactual: the ",
              "message above says why.", call. = FALSE)
     }
+    if (length(time.dropped) == 0 && sum(D == 1 & I == 1, na.rm = TRUE) == 0) {
+        stop("No treated observation is left: none of the treated units that ",
+             "are kept has an outcome while it is treated.",
+             if (length(rm.id) > 0) paste0(
+                 " Units with fewer than ", min.T0, " untreated periods (min.T0) ",
+                 "or more than ", max.missing, " missing outcomes (max.missing) ",
+                 "were dropped."),
+             call. = FALSE)
+    }
     if (length(time.dropped) > 0 && sum(D == 1 & I == 1, na.rm = TRUE) == 0) {
         stop(
             "No treated observations remain after dropping the periods in which ",
