@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD025 -->
 # fect 2.5.4
 
-The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`", "Fixed: fits with never-treated units", "Fixed: `method = "cfe"` and `moderator =`" and "Fixed: effects that the data cannot show"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
+The estimates of `fect()` do not change, except in the fits named below (see "Fixed: fits that stopped too early", "Fixed: dropped periods and `carryover.rm`", "Fixed: fits with never-treated units", "Fixed: `method = "cfe"` and `moderator =`" and "Fixed: effects that the data cannot show"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ## New
 
@@ -23,6 +23,14 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
   - With pairs or other matched sets of treated and untreated units and set-by-period effects, every effect rests on few units. Use `vartype = "bootstrap"` with `cl` set to the matched sets, which are then drawn as a whole.
   - `fit$lone.cells`, new, marks these observations. `estimand()`, `effect()`, `att.cumu()`, `dloo`, the plots and `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` follow the same rule.
 - **The jackknife refit without such a unit** used 0 as the effect in that period, and a cluster bootstrap draw without it also reported a number there. Both now have no effect in that period.
+
+## Fixed: fits that stopped too early
+
+- **Covariates, `Z`, `Q` or an outcome with a large mean.** `"ife"`, `"gsynth"`, `"mc"` and `"cfe"` estimate the coefficients and the fixed effects in turns until the fit no longer changes. When a variable has a large mean, each step undoes most of the other. The fit then changes little from one round to the next, and `fect()` stopped far from the solution, often without a message. Adding a constant to a covariate should change nothing. In a simulated panel, adding 1,000 moved the ATT of `"cfe"` with one factor from 1.43 to 1.73, of `"gsynth"` from 1.60 to 1.71 and of `"ife"` from 1.43 to 1.49. The means are now taken out before the first round, and all three stay the same.
+  - A constant added to `Z` moved the ATT of a `"cfe"` fit from 5.16 to 7.31. A large mean of the outcome moved `"mc"` and `"cfe"` fits.
+  - **Trends in calendar years** (`Q.type`, or years as `Q`) were affected most. With a linear trend by unit and years around 2000, the ATT was 3.15, with a warning that the fit had not converged. A regression on the untreated observations gives 1.93, and so does `fect()` now. With a quadratic trend it was 1.93 without any warning, and is now 2.04, as in the regression. Refit such models.
+  - Other fits of these methods can change slightly, because they now stop closer to the solution. In our comparison of 107 fits whose variables have no large mean, the overall ATT moved by at most a thousandth of its standard error. `"fe"` fits without weights, and `"ife"` and `"gsynth"` fits without covariates, keep their estimates.
+  - Fits with covariates need fewer rounds and less time.
 
 ## Fixed: dropped periods and `carryover.rm`
 
@@ -48,6 +56,8 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 - **Estimates with extra fixed effects were not least squares in some panels.** This concerns region-by-period effects in a panel with missing outcomes, and units that change region over time. It also concerns `moderator =`, which has period effects by moderator group, in the same two cases. `fect()` took out the means of each set of effects once, which is enough only when the groups are balanced. In a simulated panel with units that change region, the ATT was 0.78, and the regression on the untreated observations gives 1.90. The two now agree. Panels without missing outcomes and with fixed regions keep their estimates.
 - **`force = "none"` without factors and covariates** left out the constant. `force = "none"`, `"unit"` and `"time"` with extra fixed effects could also differ from the regression. They now agree with it.
 - **Never-treated units as the comparison group:** a second set of extra fixed effects was counted twice, and a panel with one never-treated unit did not work. With `Z` and `gamma` giving blocks of several periods, the treated units got the coefficients of the wrong periods. In a simulated panel without noise and with a true effect of 2, the ATT was 4.83. It is now 2.00. Refit such models; those with one coefficient per period, the default, are not affected.
+- **Several trends with never-treated units as the comparison group.** The trends of the treated units (`Q`) were not least squares when there was more than one, and cross-validation left these trends out when it scored the treated units. With a cubic trend by unit in a simulated panel, the ATT was 2.21, and is now 2.24, as in a regression. The equivalence test compares the residuals before treatment with a model without factors; that model now includes `Z`, `Q` and the extra fixed effects.
+- **`Z.param` and `Q.param`** did not accept the form the manual shows, `Z.param = list(decade = "gdp", era = "pop")`. The form that ran used only the first of two variables given for one grouping. Both forms now work, and a name that does not match stops with a message. Two or more groupings in `gamma` or `kappa` without `Z.param` or `Q.param` stopped with an error; each variable now gets each grouping, as documented.
 - **Standard errors of `"cfe"` fits with `W`, `W.est` or `W.agg`.** A bootstrap draw or jackknife refit without any observation at some event time was dropped as failed, whatever else it could estimate. It now counts for everything else, as with the other methods. In a simulated panel of 20 units with three treatment dates, 33 of 100 bootstrap draws had been dropped; the standard error of the overall ATT was 0.164 and is now 0.184. `carryover.rm` with weights no longer stops for `"cfe"`.
 
 ## Fixed: effects that the data cannot show
