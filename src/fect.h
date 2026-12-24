@@ -54,8 +54,14 @@ void svd_checked(arma::mat& U, arma::vec& s, arma::mat& V, const arma::mat& X);
 List panel_factor(const arma::mat& E, int r);
 arma::mat panel_FE(const arma::mat& E, double lambda, int hard);
 List ife(const arma::mat& E, int force, int mc, int r, int hard, double lambda);
-List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lambda, double& angle);
-double factor_constant(const arma::mat& E, int r, double& angle);
+/* Where the search for the constant starts, see factor_constant(). */
+struct ConstantStart {
+  double angle = arma::datum::nan; // the constant as an angle; NaN: not known
+  double bend = 0;                 // how fast the slope changed near it; 0: not known
+};
+List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lambda, ConstantStart& start);
+double factor_constant(const arma::mat& E, int r, ConstantStart& start);
+List factors_with_constant(const arma::mat& E, double constant, int r, const ConstantStart& start);
 List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& W, int force, double tolerate, int max_iter);
 List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& beta0, const arma::mat& W, int force, double tolerate, int max_iter);
 List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& W, int force, int mc, int r, int hard, double lambda, double tolerate, int max_iter, Rcpp::Nullable<Rcpp::NumericMatrix> fit_init);

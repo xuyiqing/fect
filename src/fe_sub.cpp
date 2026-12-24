@@ -261,33 +261,47 @@ arma::mat panel_FE(const arma::mat& E, double lambda, int hard) {
  * factors that are left after taking them out are still r factors.
  *
  * With E0 = E - mean(E), the sum of squares of the best fit with constant c is the sum
- * of the squared singular values of E0 - c after the r-th. It is smooth in c and has
- * the same limit for c -> Inf and c -> -Inf, namely the fit with unit effects, period
- * effects and r - 1 factors: a large constant and one factor can stand for unit and period
- * effects. So this function searches over the angle x with c = s * tan(x), where s is the
- * standard deviation of E0, and the two ends are neighbors. The derivative of the sum of squares at a given c
- * follows from the left singular vectors after the r-th.
+ * of the squared singular values of E0 - c after the r-th. It has the same limit for
+ * c -> Inf and c -> -Inf, namely the fit with unit effects, period effects and r - 1
+ * factors: a large constant and one factor can stand for unit and period effects. So
+ * the search is over the angle x with c = s * tan(x), where s is the standard deviation
+ * of E0. The angles form a circle: its two ends, -pi/2 and pi/2, are the same point.
  *
- * `angle` is where the search starts and ends; NaN means to try angles over the whole
- * circle first. c is at most MOST_CONSTANT * s, where the fit equals its limit for all
- * practical purposes and is still exact. */
+ * c is at most MOST_CONSTANT * s, where the fit differs from the limit by about 1e-4 * s. */
 static const double MOST_CONSTANT = 1e4;
+
+struct ConstantPoint {
+  double x;     // the angle; it can be more than one turn away
+  double value; // the sum of squares there
+  double slope; // its derivative with respect to x
+};
 
 struct ConstantSearch {
   arma::mat A;   // E0 * E0' (or E0' * E0 when E has more rows than columns)
   arma::vec sum; // the row sums of E0 (or its column sums)
   double other;  // the number of columns (or rows)
+  double total;  // the sum of squares of E0
   double s;
   int r;
   double most; // the largest angle
 
-  double inside(double x) const { // the same point of the circle, not too close to the ends
+  double inside(double x) const { // the same point of the circle, not too close to its ends
     x -= M_PI * std::floor(x / M_PI + 0.5);
     return std::max(-most, std::min(most, x));
   }
-  // The sum of squares at the angle x, and its derivative with respect to x.
-  bool at(double x, double& value, double& slope) const {
-    const double c = s * std::tan(x);
+  // The rounding error of a value or a slope. It grows with the square of the constant,
+  // because the eigenvalues that count are then small next to the largest one.
+  double rounding(double x) const {
+    const double t = std::tan(inside(x));
+    return (1e-14 + 1e-15 * t * t) * total;
+  }
+  bool flat(const ConstantPoint& p) const {
+    return std::abs(p.slope) <= 1e-11 * total + rounding(p.x);
+  }
+  // The slope follows from the eigenvectors after the r-th: a small change of c does not
+  // change the value through them.
+  bool at(double x, ConstantPoint& p) const {
+    const double t = std::tan(inside(x)), c = s * t;
     arma::mat B = A;
     B.each_col() -= c * sum;
     B.each_row() -= c * sum.t();
@@ -298,25 +312,109 @@ struct ConstantSearch {
       return false;
     }
     const arma::uword rest = B.n_rows - r; // the eigenvalues come in ascending order
-    value = std::max(0.0, arma::accu(val.head(rest)));
     const arma::rowvec one = arma::sum(vec.head_cols(rest), 0);
-    const arma::rowvec total = sum.t() * vec.head_cols(rest);
-    slope = -2 * (arma::dot(total, one) - c * other * arma::dot(one, one)) * s *
-            (1 + std::tan(x) * std::tan(x));
-    return std::isfinite(value) && std::isfinite(slope);
+    const arma::rowvec sums = sum.t() * vec.head_cols(rest);
+    p.x = x;
+    p.value = std::max(0.0, arma::accu(val.head(rest)));
+    p.slope = -2 * (arma::dot(sums, one) - c * other * arma::dot(one, one)) * s * (1 + t * t);
+    return std::isfinite(p.value) && std::isfinite(p.slope);
   }
+  bool search(ConstantPoint& p, double& bend) const;
 };
 
-double factor_constant(const arma::mat& E, int r, double& angle) {
+/* From p downhill to the nearest minimum, a zero of the slope. `bend` is how fast the
+ * slope changed on the way in the last search (0: not known) and gives the first step.
+ * The value at the end is never higher than at the start, up to rounding error. */
+bool ConstantSearch::search(ConstantPoint& p, double& bend) const {
+  const ConstantPoint start = p;
+  if (flat(p)) {
+    return true;
+  }
+  const double end = inside(p.x);
+  if (std::abs(end) >= most && p.slope * end < 0) {
+    // At one end of the circle, and downhill is beyond it: go on from the other end, or
+    // stay here when downhill from there is back again.
+    ConstantPoint q;
+    if (!at(-end, q)) {
+      return false;
+    }
+    if (q.slope * q.x < 0 || flat(q)) {
+      return true;
+    }
+    p = q;
+  }
+
+  // Two points, a and b, with the minimum between them.
+  const double way = p.slope < 0 ? 1 : -1;
+  const double longest = M_PI / 8;
+  double step = bend > 0 ? std::max(1e-10, std::min(longest, 1.2 * std::abs(p.slope) / bend)) : 0.02;
+  ConstantPoint a = p, b = p;
+  for (int k = 0;; k++) {
+    if (k == 60) {
+      p = start;
+      return true;
+    }
+    if (!at(a.x + way * step, b)) {
+      return false;
+    }
+    if (flat(b) || b.slope * way > 0) {
+      break;
+    }
+    if (b.value > a.value + rounding(a.x) + rounding(b.x)) {
+      step /= 4; // past a minimum and a maximum
+      continue;
+    }
+    const double less = std::abs(a.slope) - std::abs(b.slope);
+    const double guess = less > 0 ? 1.2 * std::abs(b.slope) * step / less : 4 * step;
+    step = std::min(longest, std::max(step, std::min(4 * step, guess)));
+    a = b;
+  }
+
+  // The zero of the slope between them, by the secant. When one side stays where it is,
+  // its slope counts half (the Illinois rule), so that both sides close in.
+  ConstantPoint lowest = b.value < a.value ? b : a;
+  double slope_a = a.slope;
+  p = b;
+  for (int k = 0; k < 60 && !flat(p) && std::abs(b.x - a.x) > 1e-13; k++) {
+    if (!at(b.x - b.slope * (b.x - a.x) / (b.slope - slope_a), p)) {
+      return false;
+    }
+    if (p.slope * b.slope < 0) {
+      a = b;
+      slope_a = b.slope;
+    } else {
+      slope_a /= 2;
+    }
+    b = p;
+    if (p.value < lowest.value) {
+      lowest = p;
+    }
+  }
+  if (start.value < lowest.value) {
+    lowest = start;
+  }
+  if (p.value > lowest.value + rounding(lowest.x) + rounding(p.x)) {
+    p = lowest;
+  }
+  const double moved = std::abs(p.x - start.x);
+  if (moved > 0 && moved < longest) {
+    bend = std::abs(p.slope - start.slope) / moved;
+  }
+  return true;
+}
+
+/* `start` is where the search starts and ends. Without a start (a new ConstantStart) it
+ * first tries angles over the whole circle. */
+double factor_constant(const arma::mat& E, int r, ConstantStart& start) {
   const double m = arma::accu(E) / E.n_elem;
   const arma::mat E0 = E - m;
-  const double total = arma::accu(E0 % E0);
   ConstantSearch f;
-  f.s = std::sqrt(total / E.n_elem);
+  f.total = arma::accu(E0 % E0);
+  f.s = std::sqrt(f.total / E.n_elem);
   f.r = r;
   f.most = std::atan(MOST_CONSTANT);
-  if (r <= 0 || r >= static_cast<int>(std::min(E.n_rows, E.n_cols)) || !std::isfinite(total) ||
-      f.s <= 1e-13 * std::abs(m) || total == 0) {
+  if (r <= 0 || r >= static_cast<int>(std::min(E.n_rows, E.n_cols)) || !std::isfinite(f.total) ||
+      f.s <= 1e-13 * std::abs(m)) {
     return m; // nothing is left for the constant to improve
   }
   if (E.n_rows < E.n_cols) {
@@ -329,70 +427,49 @@ double factor_constant(const arma::mat& E, int r, double& angle) {
     f.other = E.n_rows;
   }
 
-  double x = std::isfinite(angle) ? f.inside(angle) : 0;
-  double value, slope;
-  if (!f.at(x, value, slope)) {
+  const bool everywhere = !std::isfinite(start.angle);
+  ConstantPoint p;
+  if (!f.at(everywhere ? 0 : start.angle, p)) {
     return m;
   }
-  if (!std::isfinite(angle)) {
+  if (everywhere) {
     const int points = 32;
     for (int i = 1; i < points; i++) {
-      const double x_i = f.inside(i * M_PI / points);
-      const double rounding = 1e-14 * (1 + std::tan(x_i) * std::tan(x_i)) * total;
-      double value_i, slope_i;
-      if (f.at(x_i, value_i, slope_i) && value_i < value - 1e-10 * total - rounding) {
-        x = x_i;
-        value = value_i;
-        slope = slope_i;
+      ConstantPoint q;
+      if (f.at(f.inside(i * M_PI / points), q) &&
+          q.value < p.value - 1e-10 * f.total - f.rounding(q.x)) {
+        p = q;
       }
     }
   }
+  ConstantPoint best = p;
+  if (!f.search(best, start.bend)) {
+    best = p;
+  }
+  start.angle = f.inside(best.x);
+  return m + f.s * std::tan(start.angle);
+}
 
-  // From here downhill to the nearest minimum: a zero of the slope. Steps follow the secant
-  // of the last two slopes; once the zero is between two points, they stay between them.
-  const double flat = 1e-11 * total;
-  double step = -(slope > 0 ? 1 : -1) * 0.02;
-  double low = 0, high = 0; // the last point on each side of the zero
-  double slope_low = 0, slope_high = 0;
-  bool below = false, above = false;
-  for (int k = 0; k < 60 && std::abs(slope) > flat; k++) {
-    if (slope < 0) {
-      low = x;
-      slope_low = slope;
-      below = true;
-    } else {
-      high = x;
-      slope_high = slope;
-      above = true;
-    }
-    if (below && above) {
-      if (std::abs(high - low) < 1e-12) {
-        break;
-      }
-      // (the midpoint every third time, so that both ends move)
-      const double cut = k % 3 == 2 ? 0.5 : slope_low / (slope_low - slope_high);
-      step = low + std::max(0.001, std::min(0.999, cut)) * (high - low) - x;
-    }
-    double x_new = x + step, value_new, slope_new;
-    // (x is not brought back into the first turn of the circle, so that low and high stay in order)
-    if (!f.at(f.inside(x_new), value_new, slope_new)) {
-      break;
-    }
-    if (!(below && above) && slope_new * slope > 0) {
-      // not past the minimum yet: the secant, but at most four times the last step
-      const double secant = slope_new != slope ? -slope_new * step / (slope_new - slope) : 4 * step;
-      step = secant * step > 0 ? std::copysign(std::min(std::abs(secant) * 1.01, 4 * std::abs(step)), step)
-                               : 4 * step;
-      if (std::abs(x_new - x) >= M_PI / 4 || std::abs(step) > M_PI / 8) {
-        step = std::copysign(M_PI / 8, step);
-      }
-    }
-    x = x_new;
-    value = value_new;
-    slope = slope_new;
+/* The factors of E - constant, with the constant that factor_constant() left at `start`.
+ * panel_factor() takes them from the matrix times itself. Next to a very large constant that
+ * is not exact enough for the smaller factors, so they then come from the matrix. */
+List factors_with_constant(const arma::mat& E, double constant, int r, const ConstantStart& start) {
+  const arma::mat EE = E - constant;
+  arma::mat U, V;
+  arma::vec s;
+  if (!std::isfinite(start.angle) || std::abs(std::tan(start.angle)) <= 100 ||
+      !arma::svd_econ(U, s, V, EE)) {
+    return panel_factor(EE, r);
   }
-  angle = f.inside(x);
-  return m + f.s * std::tan(angle);
+  const double T = E.n_rows, N = E.n_cols;
+  const arma::mat factor = U.head_cols(r) * std::sqrt(T);
+  const arma::mat lambda = V.head_cols(r) * arma::diagmat(s.head(r)) / std::sqrt(T);
+  List result;
+  result["lambda"] = lambda;
+  result["factor"] = factor;
+  result["VNT"] = arma::mat(arma::diagmat(arma::square(s.head(r)) / (N * T)));
+  result["FE"] = arma::mat(factor * lambda.t());
+  return result;
 }
 
 /* factor analysis: mu add ife*/
@@ -400,15 +477,15 @@ double factor_constant(const arma::mat& E, int r, double& angle) {
 List ife(const arma::mat& E, int force,
          int mc, // whether pac or mc method
          int r, int hard, double lambda) {
-  double angle = arma::datum::nan;
-  return ife_from(E, force, mc, r, hard, lambda, angle);
+  ConstantStart start;
+  return ife_from(E, force, mc, r, hard, lambda, start);
 }
 
 /* The same. In a model with a constant and factors but no unit or period effects,
- * the search for the constant starts at `angle` and leaves the solution there (see
+ * the search for the constant starts at `start` and leaves the solution there (see
  * factor_constant()). */
 List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lambda,
-              double& angle) {
+              ConstantStart& start) {
   int T = E.n_rows;
   int N = E.n_cols;
 
@@ -447,14 +524,13 @@ List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lam
   const bool joint = force == 0 && mc == 0 && r > 0;
   double constant = 0;
   if (joint) {
-    constant = factor_constant(E, r, angle);
-    EE = E - constant;
+    constant = factor_constant(E, r, start);
     FE_add_use.fill(constant);
   }
 
   if (r > 0) {
     if (mc == 0) {
-      pf = panel_factor(EE, r);
+      pf = joint ? factors_with_constant(E, constant, r, start) : panel_factor(EE, r);
       F = as<arma::mat>(pf["factor"]);
       L = as<arma::mat>(pf["lambda"]);
       VNT = as<arma::mat>(pf["VNT"]);
