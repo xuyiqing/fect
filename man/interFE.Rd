@@ -32,7 +32,7 @@
 }
 \value{
   \item{beta}{estimated coefficients.}
-  \item{mu}{estimated grand mean.}
+  \item{mu}{estimated grand mean. With \code{force = "none"} and factors, it is the constant that is fitted together with the factors. It can be far from the average outcome, and only its sum with the factor part has a meaning.}
   \item{factor}{estimated time-varying factors.}
   \item{lambda}{estimated factor loadings.}
   \item{VNT}{diagonal matrix of r eigenvalues.}

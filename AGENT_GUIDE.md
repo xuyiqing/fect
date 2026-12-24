@@ -277,6 +277,8 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 Version 2.5.4 corrects the estimates of some models. When the user has numbers or saved fits from an earlier version, refit
 and compare if one of these applies, and tell the user what moved:
 
+- Factors with `force = "none"` in `"ife"`, `"gsynth"`, `interFE()` or `binary = TRUE`. The number of factors that
+  cross-validation chooses can change too.
 - `"cfe"` with trends (`Q`, `Q.type`), above all with calendar years as the time variable.
 - `"cfe"` with extra fixed effects and missing outcomes, with units that change group, or with factors when the outcome
   differs a lot between the groups.
@@ -297,8 +299,8 @@ estimate". The changelog (<https://yiqingxu.org/packages/fect/bb-updates>) has t
 
 `fect()` does not correct for these. Mention the ones that apply to the user's fit.
 
-- `force = "none"` with factors in `"ife"` or `"gsynth"`: the ATT can be biased even with the true number of factors.
-  Keep the unit or period effects, or use `"cfe"`.
+- `force = "none"` when the data have unit and period effects: `"mc"` shrinks these effects, and its ATT is biased. `"cfe"` with
+  factors can stop at `max.iteration`, with a warning; `"ife"` fits the same model quickly. Keep the unit and period effects.
 - `"cfe"` with trends (`Q`, `Q.type`) and factors can stop at `max.iteration`, with a warning, unless
   `force = "two-way"`. Raise `max.iteration` and compare the ATT.
 - `"cfe"` with trends and an extra fixed effect within units (one effect per unit and block of periods, say) needs
