@@ -4,15 +4,15 @@
 ##     the count of extreme draws in boot.diag and warns when
 ##     SD > 5 * IQR/1.349. The reported SE does not change. The case behind it
 ##     was 02 Gilens "tort" (r = 2, 26 controls, 18 of them with a constant
-##     outcome): 5 of 1,000 simulated-error draws (Step 1) had prediction errors
+##     outcome): 4 of 1,000 simulated-error draws (Step 1) had prediction errors
 ##     of 5-19 million, and the 94 of 1,000 replicates that reused one of them
-##     gave an SE of 158,668 for an ATT of -3.24. At the solution of these 5
-##     refits the pre-treatment factors are collinear with the unit intercept,
-##     so they fail and are left out. Stopped too early, they were only nearly
-##     collinear and gave these errors. Fits now stop closer to the solution.
-##     The SE is 1.48, as with a strict tol before, and no final draw is
-##     extreme; one draw of Step 1 still is, and fect warns about it. Made-up
-##     draws test the breakdown check itself.
+##     gave an SE of 158,668 for an ATT of -3.24. At the solution of these 4
+##     refits, and of a fifth, the pre-treatment factors are collinear with the
+##     unit intercept, so they fail and are left out. Stopped too early, they
+##     were only nearly collinear and gave these errors. Fits now stop closer to
+##     the solution. The SE is 1.48, as with a strict tol before, and no final
+##     draw is extreme; one other draw of Step 1 still is, and fect warns about
+##     it. Made-up draws test the breakdown check itself.
 ## B3. IFE-EM: print() and summary() report the rounds and the final relative
 ##     change (fit$convergence); the C++ EM loops return the final change.
 
@@ -130,7 +130,7 @@ test_that("Gilens tort (r = 2): the S.E. is that of a strict tolerance and no fi
     warning = function(cnd) { w <<- c(w, conditionMessage(cnd)); invokeRestart("muffleWarning") })
   ## the version before the change gives these at tol = 1e-9 (158,668 at its
   ## default). Its S.E. is between 1.4829 and 1.4841 for tol from 1e-8 to 1e-12:
-  ## one draw of the first step is close to singular
+  ## one draw of the first step moves a little with tol
   expect_equal(out$att.avg, -3.244236, tolerance = 1e-5)
   expect_equal(unname(out$est.avg[1, "S.E."]), 1.4829, tolerance = 1e-3)
   bd <- out$boot.diag
@@ -138,7 +138,9 @@ test_that("Gilens tort (r = 2): the S.E. is that of a strict tolerance and no fi
   expect_identical(bd$n.extreme, 0L)
   expect_lt(bd$iqr.sd, 2)
   expect_false(any(grepl("the bootstrap has broken down", capture.output(print(out)))))
-  ## that draw is extreme, and fect says so
+  ## the refits that exploded now fail and are left out; another draw of the
+  ## first step is extreme, and fect says so
+  expect_gt(bd$n.sim.failed, 0L)
   expect_gt(bd$n.sim.extreme, 0L)
   expect_length(w, 1L)
   expect_match(w, "The simulated-error draws of the first step of the parametric bootstrap break down")
