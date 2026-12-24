@@ -31,51 +31,53 @@ List Demean(const arma::mat& E, int force, const arma::cube& X_extra_FE,
   double mu = 0;
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
+  arma::mat fit(T, N, arma::fill::zeros);
   arma::mat left = E; // what the effects taken so far leave
-  arma::vec row(T);
   double small = one_pass ? 0 : 1e-10 * arma::abs(E).max();
   const int max_pass = one_pass ? 1 : 10000;
 
   for (int pass = 0; pass < max_pass; pass++) {
-    const double mu_E = arma::mean(arma::vectorise(left));
-    left -= mu_E;
+    const double mu_E = accu(left) / (N * T);
+    const bool unit = force == 1 || force == 3;
+    const bool period = force == 2 || force == 3;
+    arma::rowvec alpha_E(N, arma::fill::zeros);
+    arma::vec xi_E(T, arma::fill::zeros);
+    if (unit) {
+      alpha_E = mean(left, 0);
+    }
+    if (period) {
+      xi_E = mean(left, 1);
+    }
+    double most_alpha = 0, most_xi = 0;
+    for (int i = 0; i < N; i++) {
+      const double a = unit ? alpha_E(i) - mu_E : 0;
+      most_alpha = std::max(most_alpha, std::abs(a));
+      alpha(i) += a;
+      for (int t = 0; t < T; t++) {
+        const double x = period ? xi_E(t) - mu_E : 0;
+        fit(t, i) += mu_E + a + x;
+        if (unit && period) {
+          left(t, i) = left(t, i) - alpha_E(i) - xi_E(t) + mu_E;
+        } else {
+          left(t, i) -= unit ? alpha_E(i) : period ? xi_E(t) : mu_E;
+        }
+      }
+    }
+    for (int t = 0; period && t < T; t++) {
+      most_xi = std::max(most_xi, std::abs(xi_E(t) - mu_E));
+      xi(t) += xi_E(t) - mu_E;
+    }
     mu += mu_E;
-    double step = std::abs(mu_E); // no cell changes by more in this pass
-    /* unit fixed effects */
-    if (force == 1 || force == 3) {
-      double most = 0;
-      for (int i = 0; i < N; i++) {
-        const double m = arma::mean(left.unsafe_col(i));
-        left.unsafe_col(i) -= m;
-        alpha(i) += m;
-        most = std::max(most, std::abs(m));
-      }
-      step += most;
-    }
-    /* time fixed effects  */
-    if (force == 2 || force == 3) {
-      row.zeros();
-      for (int i = 0; i < N; i++) {
-        row += left.unsafe_col(i);
-      }
-      row /= N;
-      for (int i = 0; i < N; i++) {
-        left.unsafe_col(i) -= row;
-      }
-      xi += row;
-      step += arma::abs(row).max();
-    }
+    // no cell changes by more than this in the pass
+    double step = std::abs(mu_E) + most_alpha + most_xi;
     for (const std::vector<arma::uvec>& groups : extra_FE_index_cache) {
       double most = 0;
       for (const arma::uvec& cells : groups) {
         if (cells.n_elem == 0)
           continue;
-        double m = 0;
+        const double m = arma::mean(left.elem(cells));
         for (arma::uword k = 0; k < cells.n_elem; k++) {
-          m += left[cells[k]];
-        }
-        m /= cells.n_elem;
-        for (arma::uword k = 0; k < cells.n_elem; k++) {
+          fit[cells[k]] += m;
           left[cells[k]] -= m;
         }
         most = std::max(most, std::abs(m));
@@ -104,7 +106,7 @@ List Demean(const arma::mat& E, int force, const arma::cube& X_extra_FE,
 
   result["E"] = left;
   result["mu"] = mu;
-  result["fit"] = arma::mat(E - left);
+  result["fit"] = fit;
   return (result);
 }
 
