@@ -177,8 +177,8 @@ fe_ad_inter_covar_iter <- function(XX, xxinv, Y, Y0, I, W, beta0, force, mc, r, 
     .Call(`_fect_fe_ad_inter_covar_iter`, XX, xxinv, Y, Y0, I, W, beta0, force, mc, r, hard, lambda, tolerate, max_iter, fit_init)
 }
 
-beta_iter <- function(X, xxinv, Y, r, tolerate, beta0, max_iter) {
-    .Call(`_fect_beta_iter`, X, xxinv, Y, r, tolerate, beta0, max_iter)
+beta_iter <- function(X, xxinv, Y, r, tolerate, beta0, max_iter, constant = FALSE) {
+    .Call(`_fect_beta_iter`, X, xxinv, Y, r, tolerate, beta0, max_iter, constant)
 }
 
 inter_fe_mc <- function(Y, Y0, X, I, W_in, beta0, r, lambda, force, tol = 1e-5, max_iter = 1000L, fit_init = NULL) {

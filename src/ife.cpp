@@ -105,6 +105,12 @@ List inter_fe(const arma::mat& Y, const arma::cube& X, int r, int force, const a
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
+      if (force == 0) { // the constant is fitted together with the factors
+        double angle = arma::datum::nan;
+        const double constant = factor_constant(YY, r, angle);
+        YY -= constant;
+        mu_Y += constant;
+      }
       List pf = panel_factor(YY, r);
       factor = as<arma::mat>(pf["factor"]);
       lambda = as<arma::mat>(pf["lambda"]);
@@ -127,7 +133,8 @@ List inter_fe(const arma::mat& Y, const arma::cube& X, int r, int force, const a
     } else if (r > 0) {
       // arma::mat invXX =  XXinv(XX) ;  // compute (X'X)^{-1}, outside beta
       // iteration
-      List out = beta_iter(XX, invXX, YY, r, tol, beta0, max_iter);
+      List out = beta_iter(XX, invXX, YY, r, tol, beta0, max_iter, force == 0);
+      mu_Y += as<double>(out["mu"]);
       beta = as<arma::mat>(out["beta"]);
       factor = as<arma::mat>(out["factor"]);
       lambda = as<arma::mat>(out["lambda"]);

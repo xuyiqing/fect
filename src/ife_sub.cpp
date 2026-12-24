@@ -264,6 +264,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
   fit = warm_init;
   fit_old = fit;
   int stop_burnin = 0;
+  double angle = arma::datum::nan; // of the constant, see factor_constant()
   while (dif > tolerate && niter <= max_iter) {
     if (use_weight == 1) {
       YY = wE_adj(Y, fit, W, I); // e step: expectation
@@ -275,10 +276,12 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
         r_burnin = d - niter;
         if (r_burnin <= r) {
           r_burnin = r;
+        } else {
+          angle = 0; // another number of factors each round
         }
-        ife_inner = ife(YY, force, 0, r_burnin, 0, 0);
+        ife_inner = ife_from(YY, force, 0, r_burnin, 0, 0, angle);
       } else {
-        ife_inner = ife(YY, force, 0, r, 0, 0);
+        ife_inner = ife_from(YY, force, 0, r, 0, 0, angle);
       }
     } else {
       ife_inner = ife(YY, force, 1, 1, hard, lambda);
@@ -307,6 +310,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
     if (dif <= tolerate && niter <= d && use_weight == 1 && stop_burnin == 0 &&
         mc == 0) {
       stop_burnin = 1;
+      angle = arma::datum::nan;
       dif = 1.0;
       niter = 0;
       fit = warm_init;  // post-burnin restart honors warm-start
@@ -446,6 +450,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   arma::mat FE = fit - covar_fit;
 
   int stop_burnin = 0;
+  double angle = arma::datum::nan; // of the constant, see factor_constant()
   // while ((dif > tolerate || dif_FE_inter_use > tolerate )&& niter <= max_iter) {
   while (dif > tolerate && niter <= max_iter) {
 
@@ -474,10 +479,12 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
       r_burnin = d - niter;
       if (r_burnin <= r) {
         r_burnin = r;
+      } else {
+        angle = 0; // another number of factors each round
       }
-      ife_inner = ife(U, force, mc, r_burnin, hard, lambda);
+      ife_inner = ife_from(U, force, mc, r_burnin, hard, lambda, angle);
     } else {
-      ife_inner = ife(U, force, mc, r, hard, lambda);
+      ife_inner = ife_from(U, force, mc, r, hard, lambda, angle);
     }
 
     FE = as<arma::mat>(ife_inner["FE"]);
@@ -506,6 +513,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
     if (dif <= tolerate && niter <= d && use_weight == 1 && stop_burnin == 0 &&
         mc == 0) {
       stop_burnin = 1;
+      angle = arma::datum::nan;
       dif = 1.0;
       niter = 0;
       fit = warm_init;  // post-burnin restart honors warm-start
@@ -554,10 +562,11 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
 /* Main iteration for beta. It stops when a round changes the covariates' part of the
  * fit by less than a tenth of `tolerate` times the size of the residuals, so that neither the
  * covariates' unit of measurement nor the outcome's matters (or by no more than the
- * outcome's rounding error). */
+ * outcome's rounding error). With `constant` the model has a constant that is fitted
+ * together with the factors (see factor_constant()); it is returned as `mu`. */
 // [[Rcpp::export]]
 List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r,
-               double tolerate, const arma::mat& beta0, int max_iter) {
+               double tolerate, const arma::mat& beta0, int max_iter, bool constant = false) {
 
   /* beta: computed beta under iteration
    factor: estimated factor
@@ -585,10 +594,12 @@ List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, 
   /* starting value */
   arma::mat covar_old = covariates();
   arma::mat U = Y - covar_old;
-  List pf = panel_factor(U, r);
+  double angle = arma::datum::nan;
+  double mu = constant ? factor_constant(U, r, angle) : 0;
+  List pf = panel_factor(U - mu, r);
   arma::mat F = as<arma::mat>(pf["factor"]);
   arma::mat L = as<arma::mat>(pf["lambda"]);
-  arma::mat FE = F * L.t();
+  arma::mat FE = mu + F * L.t();
   arma::mat e = U - FE;
 
   /* Loop */
@@ -599,10 +610,13 @@ List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, 
     beta = panel_beta(X, xxinv, Y, FE);
     arma::mat covar = covariates();
     U = Y - covar;
-    pf = panel_factor(U, r);
+    if (constant) {
+      mu = factor_constant(U, r, angle);
+    }
+    pf = panel_factor(U - mu, r);
     F = as<arma::mat>(pf["factor"]);
     L = as<arma::mat>(pf["lambda"]);
-    FE = F * L.t();
+    FE = mu + F * L.t();
     e = U - FE;
     const double change = arma::norm(covar - covar_old, "fro");
     done = change <= std::max(0.1 * tolerate * arma::norm(e, "fro"), noise);
@@ -613,6 +627,7 @@ List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, 
   /* Storage */
   List result;
   result["niter"] = niter;
+  result["mu"] = mu;
   result["beta"] = beta;
   result["e"] = e;
   result["lambda"] = L;
