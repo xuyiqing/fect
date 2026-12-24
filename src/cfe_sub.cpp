@@ -434,60 +434,70 @@ static CfeBasis cfe_basis(arma::mat V, bool center) {
  * after treatment or in the folds of a cross-validation. */
 struct TrendStep {
   bool on = false;
-  arma::mat w;                 // T x N: the weight of a cell, 0 when not in use
-  arma::vec total;             // N: their sum by unit (1 for a unit without a cell)
-  arma::mat mean;              // m x N: the mean of the trends over a unit's cells
-  std::vector<arma::mat> inv;  // by group: the inverse of the trends' cross product
-  arma::mat coef;              // m x N
+  arma::mat root;     // T x N: the square root of a cell's weight, 0 when not in use
+  arma::rowvec total; // N: the weight of a unit's cells (1 for a unit without a cell)
+  arma::mat mean;     // m x N: the mean of the trends over a unit's cells
+  arma::mat solve;    // m x (T * N): turns root % residuals into a group's coefficients
+  arma::mat coef;     // m x N
 };
 
 static TrendStep trend_step(const arma::mat& q, const arma::uvec& group,
                             const arma::mat& I, const arma::mat& W, int use_weight) {
   TrendStep s;
-  const arma::uword N = I.n_cols, m = q.n_cols;
+  const arma::uword T = I.n_rows, N = I.n_cols, m = q.n_cols;
   if (m == 0) {
     return s;
   }
   s.on = true;
-  s.w = use_weight == 1 ? arma::mat(W % I) : I;
-  s.total = arma::sum(s.w, 0).t();
+  s.root = use_weight == 1 ? arma::mat(arma::sqrt(W % I)) : I;
+  const arma::mat w = arma::square(s.root);
+  s.total = arma::sum(w, 0);
   s.total.elem(arma::find(s.total <= 0)).ones();
-  s.mean = q.t() * s.w;
-  s.mean.each_row() /= s.total.t();
-  s.inv.assign(group.max() + 1, arma::mat(m, m, arma::fill::zeros));
-  for (arma::uword i = 0; i < N; i++) {
-    const arma::mat d = q.each_row() - s.mean.col(i).t();
-    s.inv[group(i)] += d.t() * (d.each_col() % s.w.col(i));
-  }
-  for (arma::mat& A : s.inv) {
+  s.mean = q.t() * w;
+  s.mean.each_row() /= s.total;
+  s.solve.zeros(m, T * N);
+  for (arma::uword g = 0; g <= group.max(); g++) {
+    const arma::uvec units = arma::find(group == g);
+    if (units.n_elem == 0) {
+      continue;
+    }
+    arma::mat X(T * units.n_elem, m);
+    double size = 0; // of the trends before a unit's mean is taken out
+    for (arma::uword j = 0; j < units.n_elem; j++) {
+      const arma::uword i = units(j);
+      arma::mat d = q.each_row() - s.mean.col(i).t();
+      X.rows(j * T, (j + 1) * T - 1) = d.each_col() % s.root.col(i);
+      size += arma::accu(arma::sum(arma::square(q), 1) % w.col(i));
+    }
     // a combination of trends that the cells do not show keeps its coefficient of 0
-    arma::vec v;
-    arma::mat U;
-    arma::eig_sym(v, U, arma::symmatu(A));
-    const arma::uvec keep = arma::find(v > 1e-10 * std::max(1.0, v.max()));
-    A = U.cols(keep) * arma::diagmat(1 / v.elem(keep)) * U.cols(keep).t();
+    arma::mat U, V;
+    arma::vec d;
+    arma::svd_econ(U, d, V, X);
+    const arma::uvec keep =
+        arma::find(d > std::max(1e-9 * d.max(), 1e-13 * std::sqrt(size)));
+    const arma::mat inverse =
+        V.cols(keep) * arma::diagmat(1 / d.elem(keep)) * U.cols(keep).t();
+    for (arma::uword j = 0; j < units.n_elem; j++) {
+      s.solve.cols(units(j) * T, (units(j) + 1) * T - 1) =
+          inverse.cols(j * T, (j + 1) * T - 1);
+    }
   }
   return s;
 }
 
 /* One step, given the residuals: updates the coefficients and returns the change of
  * the unit effects. */
-static arma::rowvec trend_update(TrendStep& s, const arma::mat& q,
-                                 const arma::uvec& group, const arma::mat& e) {
-  const arma::mat we = s.w % e;
-  const arma::rowvec mean_e = arma::sum(we, 0) / s.total.t();
-  arma::mat c = q.t() * we;
-  c -= s.mean.each_row() % (mean_e % s.total.t());
-  arma::mat by_group(c.n_rows, s.inv.size(), arma::fill::zeros);
-  for (arma::uword i = 0; i < c.n_cols; i++) {
-    by_group.col(group(i)) += c.col(i);
-  }
-  for (arma::uword g = 0; g < by_group.n_cols; g++) {
-    by_group.col(g) = s.inv[g] * by_group.col(g);
+static arma::rowvec trend_update(TrendStep& s, const arma::uvec& group,
+                                 const arma::mat& e) {
+  const arma::uword T = e.n_rows;
+  const arma::mat we = s.root % e;
+  arma::mat by_group(s.solve.n_rows, group.max() + 1, arma::fill::zeros);
+  for (arma::uword i = 0; i < e.n_cols; i++) {
+    by_group.col(group(i)) += s.solve.cols(i * T, (i + 1) * T - 1) * we.col(i);
   }
   const arma::mat add = by_group.cols(group);
   s.coef += add;
-  return mean_e - arma::sum(s.mean % add, 0);
+  return arma::sum(s.root % we, 0) / s.total - arma::sum(s.mean % add, 0);
 }
 
 /* Trends in, say, calendar years are nearly constant, so without unit effects the
@@ -870,8 +880,7 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     for (int k = 0; k < p_kappa; ++k) {
       if (q_step[k].on) {
         const arma::rowvec shift =
-            trend_update(q_step[k], q_basis[k].use, kappa_i_group[k],
-                         Y - fit1 - fit2sum - fit3sum - FE);
+            trend_update(q_step[k], kappa_i_group[k], Y - fit1 - fit2sum - fit3sum - FE);
         fit3.slice(k) = q_basis[k].use * q_step[k].coef;
         fit3sum = arma::sum(fit3, 2);
         result3[k] = List::create(Named("kappa") = q_step[k].coef);

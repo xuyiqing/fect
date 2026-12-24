@@ -164,12 +164,14 @@ fect_cfe <- function(
 
     ## Q identification (#173): once, before iterating, and not in the
     ## bootstrap replicates. When a Q column is nearly unobserved in a
-    ## kappa group's untreated periods, the EM crawls along that
-    ## direction and its answer is an extrapolation; say so now.
+    ## kappa group's untreated periods, the answer is an extrapolation
+    ## (and, without unit effects, the EM crawls along that direction);
+    ## say so now.
     q.ident <- NULL
     if (!boot) {
         q.ident <- .cfe_q_identification(X.Q, X.kappa, kappaQ.id, II, force)
-        if (!is.null(q.ident) && q.ident$rate > 0.9) {
+        if (!is.null(q.ident) && q.ident$rate > 0.9 &&
+            (q.ident$imputed || any(q.ident$observed < 0.1))) {
             warning(.cfe_q_identification_message(q.ident, tol), call. = FALSE)
         } else {
             q.ident <- NULL
@@ -1359,7 +1361,12 @@ fect_cfe <- function(
             "so the "
         },
         "counterfactual for the other periods is an extrapolation from a few ",
-        "observed values. Use a trend identified from the pre-treatment ",
-        "periods, e.g. Q.type = c(\"linear\", \"quadratic\"), or supply Q."
+        "observed values. ",
+        if (diag$imputed) {
+            paste0("Use a trend identified from the pre-treatment ",
+                   "periods, e.g. Q.type = c(\"linear\", \"quadratic\"), or supply Q.")
+        } else {
+            "Use fewer trend terms (Q.type), or leave out units with few untreated periods."
+        }
     )
 }
