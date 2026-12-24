@@ -371,7 +371,7 @@ arma::mat cfe_period_level(const arma::cube& X, const char* name) {
 
 /* A basis for the variables V (n x p: Z by unit, or Q by period) that a set of
  * coefficients loads on: orthogonal columns of length one, around the mean of V
- * when the period (Z) or unit (Q) effects absorb a constant. The model is the
+ * when the period (Z) or unit (Q) effects, or extra effects, absorb a constant. The model is the
  * same as with V itself. With V itself the coefficients and the effects undo
  * each other's steps when V has a large mean, as a trend in calendar years has,
  * and the loop stops far from the fit (before 2.5.4, often without a message).
@@ -408,6 +408,26 @@ static CfeBasis cfe_basis(arma::mat V, bool center) {
   b.back = arma::diagmat(1 / scale.t()) * R.cols(keep) *
            arma::diagmat(1 / arma::vec(s.elem(keep)));
   return b;
+}
+
+/* Do the extra fixed effects absorb a constant for each class of cells (part,
+ * T x N: the kappa group of the unit, or the block of periods in gamma)? A set
+ * does when every one of its groups lies within one class. Cells without a label
+ * have no outcome. */
+static bool extra_FE_absorb(const std::vector<std::vector<arma::uvec>>& cache,
+                            const arma::umat& part) {
+  for (const std::vector<arma::uvec>& groups : cache) {
+    bool nested = groups.size() > 0;
+    for (const arma::uvec& cells : groups) {
+      for (arma::uword i = 1; nested && i < cells.n_elem; i++) {
+        nested = part(cells(i)) == part(cells(0));
+      }
+    }
+    if (nested) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* Obtain cfe;
@@ -518,6 +538,30 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
 
   FE = fit - fit1 - fit2sum - fit3sum; // fit4 + fit5
 
+  int p_extra_FE = X_extra_FE.n_slices;
+  std::vector<std::vector<arma::uvec>> extra_FE_index_cache;
+  extra_FE_index_cache.resize(p_extra_FE);
+
+  if (p_extra_FE > 0) {
+    for (int i = 0; i < p_extra_FE; i++) {
+      // each cell belongs to the group its label names; a cell without a
+      // label (NA in R: an absent cell of an unbalanced panel) is in no
+      // group (#171)
+      arma::mat lab = X_extra_FE.slice(i);
+      arma::vec lab_v = arma::vectorise(lab);
+      arma::vec uniq = arma::unique(lab_v.elem(arma::find_finite(lab_v)));
+      std::vector<arma::uvec> idx_list;
+      idx_list.reserve(uniq.n_elem);
+      for (unsigned int g = 0; g < uniq.n_elem; g++) {
+        arma::uvec idx = arma::find(lab == uniq(g));
+        if (idx.n_elem > 0) {
+          idx_list.push_back(idx);
+        }
+      }
+      extra_FE_index_cache[i] = idx_list;
+    }
+  }
+
   std::vector<arma::uvec> gamma_t_group(p_gamma);
   std::vector<arma::uvec> Zgamma_id_raw(p_gamma);
   std::vector<CfeBasis> z_basis(p_gamma);
@@ -542,7 +586,11 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     raw.transform([](arma::uword x) { return x > 0 ? x - 1 : 0; });
     Zgamma_id_raw[k] = std::move(raw);
 
-    z_basis[k] = cfe_basis(Z.cols(Zgamma_id_raw[k]), force == 2 || force == 3);
+    arma::umat part(T, N);
+    part.each_col() = gamma_t_group[k];
+    z_basis[k] = cfe_basis(Z.cols(Zgamma_id_raw[k]),
+                           force == 2 || force == 3 ||
+                               extra_FE_absorb(extra_FE_index_cache, part));
   }
 
   std::vector<arma::uvec> kappa_i_group(p_kappa);
@@ -569,31 +617,11 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     raw.transform([](arma::uword x) { return x > 0 ? x - 1 : 0; });
     kappaQ_id_raw[k] = std::move(raw);
 
-    q_basis[k] = cfe_basis(Q.rows(kappaQ_id_raw[k]).t(), force == 1 || force == 3);
-  }
-
-  int p_extra_FE = X_extra_FE.n_slices;
-  std::vector<std::vector<arma::uvec>> extra_FE_index_cache;
-  extra_FE_index_cache.resize(p_extra_FE);
-
-  if (p_extra_FE > 0) {
-    for (int i = 0; i < p_extra_FE; i++) {
-      // each cell belongs to the group its label names; a cell without a
-      // label (NA in R: an absent cell of an unbalanced panel) is in no
-      // group (#171)
-      arma::mat lab = X_extra_FE.slice(i);
-      arma::vec lab_v = arma::vectorise(lab);
-      arma::vec uniq = arma::unique(lab_v.elem(arma::find_finite(lab_v)));
-      std::vector<arma::uvec> idx_list;
-      idx_list.reserve(uniq.n_elem);
-      for (unsigned int g = 0; g < uniq.n_elem; g++) {
-        arma::uvec idx = arma::find(lab == uniq(g));
-        if (idx.n_elem > 0) {
-          idx_list.push_back(idx);
-        }
-      }
-      extra_FE_index_cache[i] = idx_list;
-    }
+    arma::umat part(T, N);
+    part.each_row() = kappa_i_group[k].t();
+    q_basis[k] = cfe_basis(Q.rows(kappaQ_id_raw[k]).t(),
+                           force == 1 || force == 3 ||
+                               extra_FE_absorb(extra_FE_index_cache, part));
   }
 
   const bool one_pass =
@@ -706,13 +734,17 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
   List gamma_list(p_gamma);
   for (int k = 0; k < p_gamma; ++k) {
     arma::mat gamma = as<arma::mat>(result2[k]["gamma"]) * z_basis[k].back.t();
-    xi_shift += gamma * z_basis[k].mean.t();
+    if (force == 2 || force == 3) {
+      xi_shift += gamma * z_basis[k].mean.t();
+    }
     gamma_list[k] = gamma;
   }
   List kappa_list(p_kappa);
   for (int k = 0; k < p_kappa; ++k) {
     arma::mat kappa = q_basis[k].back * as<arma::mat>(result3[k]["kappa"]);
-    alpha_shift += (q_basis[k].mean * kappa).t();
+    if (force == 1 || force == 3) {
+      alpha_shift += (q_basis[k].mean * kappa).t();
+    }
     kappa_list[k] = kappa;
   }
   mu -= arma::mean(alpha_shift) + arma::mean(xi_shift);

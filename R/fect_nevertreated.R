@@ -3393,8 +3393,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     back <- list() ## each unit's trends, to put the constant back that centering moves
     n <- 0L
     for (k in trends) {
-        ## a basis of the trends, around their mean when there is a constant
-        center <- if (constant) colMeans(k$Q) else numeric(ncol(k$Q))
+        ## a basis of the trends, around their mean when the units' constant, or
+        ## labels that lie within the kappa groups, absorb what this moves
+        absorb <- constant || any(vapply(labels, function(lab) {
+            l <- lab[pre]
+            !anyNA(l) && !anyDuplicated(unique(cbind(l, k$group[col(lab)[pre]]))[, 1])
+        }, logical(1)))
+        center <- if (absorb) colMeans(k$Q) else numeric(ncol(k$Q))
         Q <- sweep(k$Q, 2, center)
         size <- sqrt(colSums(Q^2))
         some <- size > 1e-9 * sqrt(colSums(k$Q^2))
@@ -3433,38 +3438,38 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     rows <- lapply(seq_len(Ntr), function(i) which(pre[, i]))
     dec <- lapply(seq_len(Ntr), function(i)
-        if (ncol(alone[[i]]) > 0 && length(rows[[i]]) > 0) qr(alone[[i]][rows[[i]], , drop = FALSE], tol = 1e-9))
+        if (ncol(alone[[i]]) > 0 && length(rows[[i]]) > 0) qr(alone[[i]][rows[[i]], , drop = FALSE]))
     ok <- m == 0 || all(vapply(which(lengths(rows) > 0), function(i)
-        qr(own[rows[[i]], , drop = FALSE], tol = 1e-9)$rank == m, logical(1)))
+        qr(own[rows[[i]], , drop = FALSE])$rank == m, logical(1)))
 
-    ## the shared coefficients: least squares on what a unit's own regressors leave
+    ## The shared coefficients: least squares on what a unit's own regressors
+    ## leave, for one set of units that share coefficients after the other.
     shared <- numeric(n)
-    if (n > 0) {
-        left <- lapply(seq_len(Ntr), function(i) {
-            x <- joint[[i]][rows[[i]], , drop = FALSE]
-            if (is.null(dec[[i]]) || ncol(x) == 0) x else qr.resid(dec[[i]], x)
+    left <- function(i, x) if (is.null(dec[[i]]) || length(x) == 0) x else qr.resid(dec[[i]], x)
+    set <- seq_len(Ntr)
+    repeat {
+        low <- rep(Inf, n)
+        for (i in seq_len(Ntr)) low[at[[i]]] <- pmin(low[at[[i]]], set[i])
+        new <- vapply(seq_len(Ntr), function(i) min(set[i], low[at[[i]]]), numeric(1))
+        if (identical(new, as.numeric(set))) break
+        set <- new
+    }
+    for (g in split(seq_len(Ntr), set)) {
+        cols <- unique(unlist(at[g]))
+        if (length(cols) == 0) next
+        x <- lapply(g, function(i) {
+            z <- matrix(0, length(rows[[i]]), length(cols))
+            z[, match(at[[i]], cols)] <- joint[[i]][rows[[i]], ]
+            z
         })
-        A <- matrix(0, n, n)
-        full <- numeric(n)
-        for (i in seq_len(Ntr)) {
-            A[at[[i]], at[[i]]] <- A[at[[i]], at[[i]]] + crossprod(left[[i]])
-            full[at[[i]]] <- full[at[[i]]] + colSums(joint[[i]][rows[[i]], , drop = FALSE]^2)
-        }
-        use <- which(diag(A) > 1e-14 * full)
-        size <- sqrt(diag(A)[use])
-        R <- suppressWarnings(chol(A[use, use, drop = FALSE] / outer(size, size), pivot = TRUE, tol = 1e-11))
-        k <- seq_len(attr(R, "rank"))
-        use <- use[attr(R, "pivot")[k]]
-        size <- size[attr(R, "pivot")[k]]
-        R <- R[k, k, drop = FALSE]
-        for (pass in 1:3) { ## the later passes remove rounding error
-            b <- numeric(n)
-            for (i in seq_len(Ntr)) {
-                b[at[[i]]] <- b[at[[i]]] + drop(crossprod(
-                    left[[i]], U[rows[[i]], i] - joint[[i]][rows[[i]], , drop = FALSE] %*% shared[at[[i]]]))
-            }
-            shared[use] <- shared[use] + backsolve(R, forwardsolve(t(R), b[use] / size)) / size
-        }
+        full <- sqrt(colSums(do.call(rbind, x)^2))
+        x <- do.call(rbind, Map(left, g, x))
+        y <- unlist(lapply(g, function(i) left(i, U[rows[[i]], i])))
+        size <- sqrt(colSums(x^2))
+        use <- which(size > 1e-7 * full) ## the others are absorbed by `alone`
+        if (length(use) == 0) next
+        b <- qr.coef(qr(sweep(x[, use, drop = FALSE], 2, size[use], "/")), y) / size[use]
+        shared[cols[use]] <- ifelse(is.na(b), 0, b)
     }
 
     fit <- matrix(0, TT, Ntr)
