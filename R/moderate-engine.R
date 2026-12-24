@@ -92,9 +92,9 @@
 }
 
 ## Gaps y - Yhat(0) for every cell, from a first stage fitted on the cells
-## in `fit` (logical). NA for a cell whose unit has no fit cell. With
-## `drop`, and effects linear in M, also NA for a cell in a period whose
-## effect the fit cells cannot estimate. Returns the gaps, with attributes
+## in `fit` (logical). NA for a cell whose unit has no fit cell, and for a cell
+## in a period whose effect the fit cells cannot estimate (with effects linear
+## in M only with `drop`). Returns the gaps, with attributes
 ## "coef" and "rank.deficient".
 .mod_gaps <- function(cl, fit, period.fx, Xmain = NULL, drop = FALSE) {
     fit <- fit & !is.na(cl$y)
@@ -175,12 +175,7 @@
     ra <- rowsum(r[fit], u[fit])
     alpha[as.integer(rownames(ra))] <- ra / nu[as.integer(rownames(ra))]
     gap <- r - alpha[u]
-    ## moderator-specific or common period effects: a cell in a period (or
-    ## moderator-by-period cell) with no fit cells has no imputed outcome
-    if (period.fx != "linear") {
-        key <- if (period.fx == "specific") (cl$g - 1L) * cl$TT + cl$t else cl$t
-        gap[!(key %in% key[fit])] <- NA_real_
-    } else if (drop) {
+    if (period.fx != "linear" || drop) {
         gap[!.mod_supported(cl, fit, period.fx)] <- NA_real_
     }
     attr(gap, "rank.deficient") <- rank.def
@@ -237,27 +232,45 @@
     out
 }
 
-## Which cells lie in a period whose effect the first stage can estimate:
-## the period (and moderator group, for moderator-specific effects) has fit
-## cells, and, for effects linear in M, at least two distinct moderator
-## values among them.
+## The cells as TT x N matrices, for the rules that fect() uses: `v` the period
+## (for moderator-specific effects, period and moderator group), `use` the fit
+## cells, `at` the place of each cell.
+.mod_level <- function(cl, fit, period.fx) {
+    at  <- cbind(cl$t, cl$u)
+    v   <- matrix(NA_integer_, cl$TT, cl$N)
+    use <- matrix(FALSE, cl$TT, cl$N)
+    v[at] <- as.integer(if (period.fx == "specific") (cl$g - 1L) * cl$TT + cl$t else cl$t)
+    use[at] <- fit & !is.na(cl$y)
+    list(v = v, use = use, at = at)
+}
+
+## Which cells lie in a period whose effect the first stage can estimate: the
+## period (and moderator group, for moderator-specific effects) has fit cells
+## that connect it to the cell's unit (.fect_identified()) or, for effects linear
+## in M, fit cells with at least two distinct moderator values.
 .mod_supported <- function(cl, fit, period.fx) {
-    fit <- fit & !is.na(cl$y)
-    key <- if (period.fx == "specific") paste(cl$g, cl$t) else as.character(cl$t)
     if (period.fx == "linear") {
-        nd <- tapply(cl$m[fit], key[fit], function(v) length(unique(v)))
-        ok <- names(nd)[nd >= 2]
-    } else {
-        ok <- unique(key[fit])
+        fit <- fit & !is.na(cl$y)
+        nd <- tapply(cl$m[fit], cl$t[fit], function(v) length(unique(v)))
+        return(as.character(cl$t) %in% names(nd)[nd >= 2])
     }
-    key %in% ok
+    l <- .mod_level(cl, fit, period.fx)
+    .fect_identified(l$use, l$v, TRUE, l$use)[l$at] == 1L
 }
 
 ## The number of target cells whose period effect the first stage cannot
 ## estimate. For effects linear in M their gaps rest on the reference value
-## of that period effect, unless they are dropped; otherwise they are NA.
-.mod_unsupported <- function(cl, fit, target, period.fx) {
-    sum(target & !.mod_supported(cl, fit, period.fx))
+## of that period effect, unless they are dropped; otherwise they are NA. With
+## `unlinked`, only the cells in a period (and moderator group) with fit cells,
+## none of which connects it to the cell's unit.
+.mod_unsupported <- function(cl, fit, target, period.fx, unlinked = FALSE) {
+    out <- target & !.mod_supported(cl, fit, period.fx)
+    if (unlinked) {
+        if (period.fx == "linear") return(0L)
+        l <- .mod_level(cl, fit, period.fx)
+        out <- out & l$v[l$at] %in% l$v[l$use]
+    }
+    sum(out)
 }
 
 ## Moderator-specific period effects with many moderator-by-period cells,
@@ -285,5 +298,6 @@
         b[is.na(b)] <- 0
         pred <- pred + as.vector(X[, names(b), drop = FALSE] %*% b)
     }
+    pred[!.mod_supported(cl, fit, "specific")] <- NA_real_
     cl$y - pred
 }

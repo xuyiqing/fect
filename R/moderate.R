@@ -779,44 +779,53 @@
 ## ------------------------------------------------------------------ ##
 
 ## The statistics (names of `pt`, the result of .mod_pass()) with a gap that rests
-## on one untreated unit (or cluster): the only one with an outcome in the period,
-## or in the period and moderator group. No draw and no refit shows that unit's
-## error. Its error is the same in all gaps of that period effect, so these are
-## the statistics that change when the period effect is shifted. `where` lists the
-## periods (and groups). Effects linear in the moderator need two units.
+## on one untreated unit (or cluster) in its period, or in its period and moderator
+## group (.fect_lone_cells()). No draw and no refit shows that unit's error. Its
+## error is the same in all gaps of that period effect, so these are the statistics
+## that change when the period effect is shifted. Also the periods (and groups),
+## and `why` as in .fect_lone_cells(). Effects linear in the moderator need two
+## units.
 .mod_lone <- function(mo, cells, opt, pt, cluster = NULL) {
     if (opt$period.fx == "linear") return(NULL)
     by <- if (!is.null(cluster)) .mod_unit_vec(mo, cluster, "cl") else mo$cluster
-    by <- if (is.null(by)) cells$u else match(by, unique(by))[cells$u]
-    lev <- if (opt$period.fx == "specific") (cells$g - 1L) * cells$TT + cells$t else cells$t
+    by <- if (is.null(by)) seq_len(cells$N) else match(by, unique(by))
     size <- 1 + max(abs(cells$y), na.rm = TRUE)
     found <- NULL
     opt$lone <- function(cl, fit, gaps) {
-        fit <- fit & !is.na(cl$y)
-        n <- tabulate(unique(cbind(lev[fit], by[fit]))[, 1], max(lev))
-        at <- !fit & n[lev] == 1
-        found <<- c(found, lev[at & is.finite(gaps)])
-        gaps + at * size * (1 + lev / max(lev))
+        l <- .mod_level(cl, fit, opt$period.fx)
+        lev <- l$v[l$at]
+        why <- .fect_lone_cells(!is.na(l$v), list(l), by, TRUE, l$use)$why[l$at]
+        why[l$use[l$at]] <- 0L
+        at <- why > 0L & is.finite(gaps)
+        found <<- rbind(found, cbind(lev, why)[at, , drop = FALSE])
+        gaps + (why > 0L) * size * (1 + lev / max(lev))
     }
     shifted <- .mod_pass(cells, opt)[names(pt)]
-    found <- sort(unique(found))
     nm <- names(pt)[which(abs(shifted - pt) > 1e-8 * size)]
     if (!length(nm)) return(NULL)
-    list(names = nm, period = mo$time[(found - 1L) %% cells$TT + 1L],
-         group = if (opt$period.fx == "specific") mo$levels[(found - 1L) %/% cells$TT + 1L])
+    found <- unique(found)
+    found <- found[order(found[, 1]), , drop = FALSE]
+    list(names = nm, period = mo$time[(found[, 1] - 1L) %% cells$TT + 1L],
+         group = if (opt$period.fx == "specific") mo$levels[(found[, 1] - 1L) %/% cells$TT + 1L],
+         why = found[, 2])
 }
 
 ## say so; returns nothing
 .mod_lone_msg <- function(lone, name, cluster) {
     where <- as.character(lone$period)
     if (!is.null(lone$group)) where <- paste0(where, " (", name, " = ", lone$group, ")")
-    message("Only one untreated ", if (cluster) "cluster" else "unit",
-            " has an outcome in period", if (length(where) > 1L) "s", " ",
-            paste(utils::head(where, 10), collapse = ", "),
-            if (length(where) > 10L) ", ...",
-            ". The error of a gap that rests on it cannot be measured, so the ",
-            "estimates that use such a gap have no standard error or p-value. ",
-            "The estimates are still reported.")
+    for (k in sort(unique(lone$why))) {
+        w <- where[lone$why == k]
+        message("Only one untreated ", if (cluster) "cluster" else "unit",
+                if (k == 1L) " has an outcome in" else " connects",
+                " period", if (length(w) > 1L) "s", " ",
+                paste(utils::head(w, 10), collapse = ", "),
+                if (length(w) > 10L) ", ...",
+                if (k == 2L) " to the periods before treatment (no other has outcomes in both)",
+                ". The error of a gap that rests on it cannot be measured, so the ",
+                "estimates that use such a gap have no standard error or p-value. ",
+                "The estimates are still reported.")
+    }
 }
 
 .mod_run <- function(mo, opt, nboots, seed, cl, strata, boot.units, cores,
@@ -1036,7 +1045,7 @@ fect_moderate <- function(x, levels = NULL, grid = NULL, heldout = TRUE, k = 3,
         }
     }
     n.uns <- .mod_support(cells, mo$period.fx, opt$ho)
-    .mod_support_msg(n.uns, mo$period.fx, drop)
+    .mod_support_msg(n.uns, mo$period.fx, drop, .mod_unlinked(cells, mo$period.fx, opt$ho))
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -1281,7 +1290,8 @@ fect_pb <- function(x, k = 3, n.single = 4, k.type = c("common", "unit"),
     ## when the cells are kept, the message counts the same k periods for
     ## every unit, also with k.type = "unit"
     .mod_support_msg(if (drop) n.uns[c("treated", "heldout")] else
-        .mod_support(cells, mo$period.fx, list(k = k)), mo$period.fx, drop)
+        .mod_support(cells, mo$period.fx, list(k = k)), mo$period.fx, drop,
+        .mod_unlinked(cells, mo$period.fx, list(k = k)))
     r <- .mod_run(mo, opt, nboots, seed, cl, boot.strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -1500,7 +1510,7 @@ fect_cm <- function(x, gps, data, levels = NULL, grid = NULL, k = 3, trim = NULL
         opt$grid <- grid; opt$window <- range(grid); opt$ho.grid <- grid
     }
     n.uns <- .mod_support(cells, mo$period.fx, opt$ho)
-    .mod_support_msg(n.uns, mo$period.fx)
+    .mod_support_msg(n.uns, mo$period.fx, unlinked = .mod_unlinked(cells, mo$period.fx, opt$ho))
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, cells = cells,
                   vartype = vartype)
     pt <- r$pt; dr <- r$draws
@@ -1618,7 +1628,8 @@ fect_carryover <- function(x, L = 1, levels = NULL, nboots = 200,
     unt <- mo$cells$D == 0
     co <- unt & as.vector(.mod_after_spell(mo$cells, L))
     n.uns <- c(carryover = .mod_unsupported(mo$cells, unt & !co, co, mo$period.fx))
-    .mod_support_msg(n.uns, mo$period.fx)
+    .mod_support_msg(n.uns, mo$period.fx,
+                     unlinked = .mod_unsupported(mo$cells, unt & !co, co, mo$period.fx, TRUE) > 0)
     r <- .mod_run(mo, opt, nboots, seed, cl, strata, boot.units, cores, vartype = vartype)
     pt <- r$pt; dr <- r$draws
     if (all(is.na(pt[paste0("carry_", seq_len(L))]))) {
@@ -1688,14 +1699,21 @@ print.fect_carryover <- function(x, digits = 3, ...) {
 ## the number of target cells whose period effect the first stage that
 ## imputes them cannot estimate (point estimate sample): the treated cells
 ## and the cells held out together, with `ho` as in .mod_pass()
-.mod_support <- function(cells, period.fx, ho = NULL) {
+.mod_support <- function(cells, period.fx, ho = NULL, unlinked = FALSE) {
     unt <- cells$D == 0
-    n <- c(treated = .mod_unsupported(cells, unt, cells$D == 1, period.fx), heldout = 0L)
+    n <- c(treated = .mod_unsupported(cells, unt, cells$D == 1, period.fx, unlinked),
+           heldout = 0L)
     if (is.null(ho)) return(n)
     held <- unt & !is.na(cells$rel) & cells$rel >= -ho$k & cells$rel <= -1
     if (isTRUE(ho$unit.k)) held <- .mod_unit_k(cells, held)
-    n[["heldout"]] <- .mod_unsupported(cells, unt & !held, held, period.fx)
+    n[["heldout"]] <- .mod_unsupported(cells, unt & !held, held, period.fx, unlinked)
     n
+}
+
+## is there such a cell in a period with untreated cells, none of which connects
+## the period to the cell's unit?
+.mod_unlinked <- function(cells, period.fx, ho = NULL) {
+    sum(.mod_support(cells, period.fx, ho, unlinked = TRUE)) > 0
 }
 
 ## the same for the periods held out one at a time, summed over them
@@ -1709,12 +1727,13 @@ print.fect_carryover <- function(x, digits = 3, ...) {
 
 ## a message with these counts when they are positive, and what is done with
 ## the cells
-.mod_support_msg <- function(n, period.fx, drop = FALSE) {
+.mod_support_msg <- function(n, period.fx, drop = FALSE, unlinked = FALSE) {
     if (sum(n) > 0) {
         what <- c(treated = " treated", heldout = " held-out", carryover = " held-out")
         message(paste0(n, what[names(n)], collapse = " and "), " cells lie in periods whose ",
                 "period effect the first stage cannot estimate (no untreated cells",
                 if (period.fx == "specific") " in the moderator group" else "",
+                if (unlinked) ", or none that connect the period to the unit's untreated periods",
                 if (period.fx == "linear") ", or one moderator value" else "",
                 "); ", if (period.fx == "linear" && !drop)
                     "their gaps use the reference period's effect." else "they are left out.")
