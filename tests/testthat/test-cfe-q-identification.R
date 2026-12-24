@@ -9,7 +9,7 @@
 ## 35-50 and treatment starts in 41) the rate is 0.9996: the loop stops
 ## when the relative change per iteration, about (1 - rate) times the
 ## distance to the fixed point, is below tol, so tol = 1e-5 needs about
-## 9,100 iterations (9,228 observed) and the answer is an extrapolation;
+## 9,100 iterations and the answer is an extrapolation;
 ## at tol = 1e-3 it stops after a few hundred, far from the fixed point.
 ##
 ## The fix is a diagnostic before the first iteration: for each kappa
@@ -17,7 +17,7 @@
 ## Q_obs' Q_obs is averaged over the group's units on their observed
 ## untreated periods. Above 0.9 fect warns once, naming the column,
 ## the rate and the iteration count, and the max.iteration warning
-## repeats the cause. No number changes.
+## repeats the cause.
 ## ---------------------------------------------------------
 
 cfe_fit <- function(data, ...) {
@@ -53,6 +53,36 @@ sim_trend_arrays <- function() {
     II <- 1 - matrix(d$D, TT, N)
     list(X.Q = X.Q, X.kappa = X.kappa, kappaQ.id = list(1:5), II = II)
 }
+
+## The regression on the untreated observations, for a panel sorted by unit and
+## period: unit and period effects and the columns of `X`. Returns every cell's
+## outcome minus its prediction (periods x units).
+ls_dummies <- function(x) outer(as.character(x), as.character(sort(unique(x))), "==") + 0
+ls_gap <- function(d, X) {
+    M <- cbind(ls_dummies(d$id), ls_dummies(d$time)[, -1], X)
+    use <- d$D == 0
+    b <- lm.fit(M[use, ], d$Y[use], tol = 1e-9)$coefficients
+    b[is.na(b)] <- 0
+    matrix(d$Y - M %*% b, length(unique(d$time)))
+}
+## a trend of each unit
+ls_trends <- function(d, Q) {
+    Q <- as.matrix(Q)
+    do.call(cbind, lapply(seq_len(ncol(Q)), function(k) ls_dummies(d$id) * Q[, k]))
+}
+## the ATT of sim_trend with the B-spline by unit; computed once
+ls_spline_att <- local({
+    att <- NULL
+    function() {
+        if (is.null(att)) {
+            data("sim_trend", package = "fect", envir = environment())
+            d <- sim_trend[order(sim_trend$id, sim_trend$time), ]
+            gap <- ls_gap(d, ls_trends(d, splines::bs(d$time, df = 5, degree = 3)))
+            att <<- mean(gap[matrix(d$D, 50) == 1])
+        }
+        att
+    }
+})
 
 test_that(".cfe_q_identification(): a fully observed unit has rate 0, an unobserved column rate 1", {
 
@@ -120,13 +150,14 @@ test_that("sim_trend, Q.type = 'bspline': the converged fit at tol = 1e-5 takes 
 
   skip_on_cran()
 
-    ## the message predicts about 9,100 iterations from the rate; the loop
-    ## takes 9,228 and lands on an ATT of 0.21 (0.75 at tol = 1e-3)
+    ## the message predicts about 9,100 iterations from the rate. The regression
+    ## on the untreated observations gives an ATT of 0.18, and the loop stops
+    ## within 0.05 of it
     data("sim_trend", package = "fect")
     f <- suppressWarnings(cfe_fit(sim_trend, Q.type = "bspline", tol = 1e-5,
                                   max.iteration = 20000))
-    expect_equal(f$niter, 9228)
-    expect_equal(f$att.avg, 0.2085219, tolerance = 1e-6)
+    expect_lt(abs(f$niter / 9100 - 1), 0.15)
+    expect_lt(abs(f$att.avg - ls_spline_att()), 0.05)
 })
 
 test_that("sim_trend, Q.type = 'bspline': fect warns before iterating and the max.iteration warning names the cause", {
@@ -151,69 +182,49 @@ test_that("sim_trend, Q.type = 'bspline': fect warns before iterating and the ma
     expect_true(any(grepl("FE-only", w)))
     expect_true(any(grepl("EM did not converge", w)))
 
-    ## the numbers are those of the base install (0e100bd), 51 iterations
+    ## the warning is needed: after 51 iterations the ATT is far from the 0.18
+    ## of the regression on the untreated observations
     f <- r$value
     expect_equal(f$niter, 51)
-    expect_equal(f$att.avg, 0.866173599963474, tolerance = 1e-10)
-    expect_equal(sum(f$eff, na.rm = TRUE), 691.980238847933, tolerance = 1e-10)
-    expect_equal(sum(unlist(f$kappa)), -30.4409374647323, tolerance = 1e-10)
+    expect_gt(abs(f$att.avg - ls_spline_att()), 0.3)
 })
 
-test_that("sim_trend, Q.type = 'linear' and c('linear', 'quadratic'): no identification warning, converged numbers unchanged", {
+test_that("trends the data identify: no warning, and the fit is least squares on the untreated observations", {
 
   skip_on_cran()
 
     data("sim_trend", package = "fect")
-    r <- collect_warnings(cfe_fit(sim_trend, Q.type = "linear"))
-    expect_length(r$warnings, 0L)
-    f <- r$value
-    expect_equal(f$niter, 77)
-    expect_equal(f$att.avg, 0.605976465879664, tolerance = 1e-10)
-    expect_equal(sum(f$eff, na.rm = TRUE), 484.781125219571, tolerance = 1e-10)
-    expect_equal(f$sigma2, 1.00087621503388, tolerance = 1e-10)
-
-    ## the book's replacement example (cfe.Rmd)
-    r2 <- collect_warnings(cfe_fit(sim_trend, Q.type = c("linear", "quadratic")))
-    expect_length(r2$warnings, 0L)
-    f2 <- r2$value
-    expect_equal(f2$niter, 107)
-    expect_equal(f2$att.avg, 1.09503820147888, tolerance = 1e-10)
-    expect_equal(sum(f2$eff, na.rm = TRUE), 876.026980352639, tolerance = 1e-10)
-    expect_equal(sum(f2$eff^2, na.rm = TRUE), 10800.1660232387, tolerance = 1e-10)
-    expect_equal(sum(unlist(f2$kappa)), 0.51740180206012, tolerance = 1e-10)
-    expect_equal(f2$mu, 0.257350756700497, tolerance = 1e-10)
+    data("sim_linear", package = "fect")
+    ## c("linear", "quadratic") is the book's replacement example (cfe.Rmd)
+    for (case in list(list(sim_trend, "linear"), list(sim_trend, c("linear", "quadratic")),
+                      list(sim_linear, "linear"))) {
+        d <- case[[1]][order(case[[1]]$id, case[[1]]$time), ]
+        gap <- ls_gap(d, ls_trends(d, outer(d$time / 50, seq_along(case[[2]]), "^")))
+        att <- mean(gap[matrix(d$D, 50) == 1])
+        r <- collect_warnings(cfe_fit(d, Q.type = case[[2]]))
+        expect_length(r$warnings, 0L)
+        expect_lt(r$value$niter, 1000)
+        expect_lt(abs(r$value$att.avg - att), 2e-4)
+        expect_lt(max(abs(r$value$eff - gap)), 1e-3)
+        f <- cfe_fit(d, Q.type = case[[2]], tol = 1e-10, max.iteration = 20000)
+        expect_equal(f$att.avg, att, tolerance = 1e-7)
+        expect_lt(max(abs(f$eff - gap)), 1e-6)
+    }
 })
 
-test_that("balanced panels that converged before are unchanged to 1e-10 (sim_linear linear; simdata with Z)", {
+test_that("simdata with Z: no warning, and the fit is least squares on the untreated observations", {
 
   skip_on_cran()
 
-    data("sim_linear", package = "fect")
-    r <- collect_warnings(cfe_fit(sim_linear, Q.type = "linear"))
-    expect_length(r$warnings, 0L)
-    f <- r$value
-    expect_equal(f$niter, 75)
-    expect_equal(f$att.avg, 1.0063569035047, tolerance = 1e-10)
-    expect_equal(sum(f$eff, na.rm = TRUE), 805.084898962493, tolerance = 1e-10)
-    expect_equal(sum(f$eff^2, na.rm = TRUE), 10623.3204349965, tolerance = 1e-10)
-    expect_equal(sum(unlist(f$kappa)), -0.0812435770817471, tolerance = 1e-10)
-    expect_equal(f$mu, 0.642453271170292, tolerance = 1e-10)
-    expect_equal(f$sigma2, 0.997109733055106, tolerance = 1e-10)
-
     data("simdata", package = "fect")
-    r2 <- collect_warnings(
-        fect::fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
+    s <- simdata[order(simdata$id, simdata$time), ]
+    gap <- ls_gap(s, cbind(s$X1, s$X2, s$L1 * ls_dummies(s$time)))
+    r <- collect_warnings(
+        fect::fect(Y ~ D + X1 + X2, data = s, index = c("id", "time"),
                    method = "cfe", force = "two-way", Z = "L1",
                    se = FALSE, parallel = FALSE))
-    expect_length(r2$warnings, 0L)
-    f2 <- r2$value
-    expect_equal(f2$niter, 38)
-    expect_equal(f2$att.avg, 3.07586120630162, tolerance = 1e-10)
-    expect_equal(as.vector(f2$beta), c(1.0246398775412, 2.9436414420185),
-                 tolerance = 1e-10)
-    expect_equal(sum(f2$eff, na.rm = TRUE), 4623.08033271483, tolerance = 1e-10)
-    expect_equal(sum(f2$eff^2, na.rm = TRUE), 81728.6358836961, tolerance = 1e-10)
-    expect_equal(sum(unlist(f2$gamma)), 16.3761223493663, tolerance = 1e-10)
-    expect_equal(f2$mu, 13.5816094749365, tolerance = 1e-10)
-    expect_equal(f2$sigma2, 7.88527351032461, tolerance = 1e-10)
+    expect_length(r$warnings, 0L)
+    expect_lt(r$value$niter, 1000)
+    expect_lt(abs(r$value$att.avg - mean(gap[matrix(s$D, 35) == 1])), 1e-3)
+    expect_lt(max(abs(r$value$eff - gap)), 0.01)
 })

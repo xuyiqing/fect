@@ -199,6 +199,7 @@ Default tightened from \code{1e-3} to \code{1e-5} in v2.4.3 because the
 older default produced under-converged IFE/CFE point estimates that
 shifted up to 40\% relative to the converged value (inference was
 preserved, but the reported numbers were stopping-point-dependent).
+Fits with very uneven weights (\code{W}, \code{W.est}) converge slowly, too.
 On slowly converging real panels the estimate at \code{1e-5} can still sit up to about half a published S.E. from the iterate after 20,000 rounds (in a reanalysis of 17 published IFE fits, 5 moved more than 0.1 S.E., the largest 0.56 S.E.). To check a fit, refit with \code{tol = 1e-6} and a larger \code{max.iteration} and compare; \code{convergence} and \code{print()} say whether the fit stopped by \code{tol} or at the cap.}
 \item{max.iteration}{the maximal number of EM iterations. Default raised
 from \code{1000} to \code{5000} in v2.4.3 to accommodate the tighter tol;

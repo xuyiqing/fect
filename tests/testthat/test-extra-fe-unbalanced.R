@@ -193,7 +193,7 @@ test_that("never-treated path: a label that varies within a unit is applied per 
     }
 })
 
-test_that("balanced panels with extra fixed effects are unchanged (0e100bd literals)", {
+test_that("balanced panels with extra fixed effects keep their fits", {
 
   skip_on_cran()
 
@@ -218,10 +218,21 @@ test_that("balanced panels with extra fixed effects are unchanged (0e100bd liter
     f.s1 <- suppressMessages(fect::fect(
         Y ~ D + X1 + X2, data = s, index = c("id", "time", "grp", "grp2"),
         method = "cfe", force = "two-way", r = 1,
-        time.component.from = "notyettreated", se = FALSE, parallel = FALSE))
-    expect_equal(f.s1$att.avg, 3.36344785399659, tolerance = 1e-10)
-    expect_equal(unname(c(f.s1$beta)), c(1.04201840350418, 2.97667934970522),
-                 tolerance = 1e-10)
+        time.component.from = "notyettreated", se = FALSE, parallel = FALSE,
+        tol = 1e-10, max.iteration = 20000))
+    ## least squares: the residuals of the untreated cells have no part along
+    ## any term of the model
+    s <- s[order(s$id, s$time), ]
+    e <- ifelse(s$D == 0, c(f.s1$eff), 0)
+    F1 <- f.s1$factor[match(s$time, f.s1$rawtime), 1]
+    L1 <- f.s1$lambda[match(s$id, f.s1$id), 1]
+    for (by in c("id", "time", "grp", "grp2")) {
+        expect_lt(max(abs(tapply(e, s[[by]], sum))), 1e-4, label = by)
+    }
+    expect_lt(abs(sum(e * s$X1)), 1e-4)
+    expect_lt(abs(sum(e * s$X2)), 1e-4)
+    expect_lt(max(abs(tapply(e * F1, s$id, sum))), 1e-4)
+    expect_lt(max(abs(tapply(e * L1, s$time, sum))), 1e-4)
 
     ## sim_linear with one factor: two unit-level dimensions (never-treated)
     d$grp3 <- d$id %% 3

@@ -331,7 +331,7 @@
     W.use,
     W,
     beta0CV.co,
-    X.extra.FE.co.B,
+    X.extra.FE.co.fit,
     X.Z.co,
     X.Q.co,
     X.gamma.co,
@@ -354,7 +354,7 @@
     }
     est.cv.co <- complex_fe_ub(
         YY.co.cv, as.matrix(Y0CV.co[, , ii]), X.co,
-        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
         Zgamma.id, kappaQ.id,
         II.co.cv, W.cv, as.matrix(beta0CV.co[, , ii]),
         r, force = force, cv_tol, max.iteration

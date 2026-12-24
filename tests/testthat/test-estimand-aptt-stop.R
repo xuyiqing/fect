@@ -2,7 +2,8 @@
 ## estimand(fit, "aptt", "event.time") divides the average effect by the
 ## average untreated outcome. It stops when, at some event time, that average is
 ## less than 5 of its own standard errors from zero. The averages and their
-## standard errors are computed here from the data, the effects and the draws.
+## standard errors are computed here from the data, the effects and the draws,
+## and compared with the error object, which holds them at full precision.
 ## ---------------------------------------------------------------
 
 ## A panel of N units and 10 periods with treatment dates `start` for the first
@@ -59,7 +60,14 @@
     est <- both(fit$eff, seq_len(n))
     draws <- vapply(seq_along(fit$colnames.boot), function(b) {
       u <- as.integer(fit$colnames.boot[[b]])
-      both(matrix(fit$eff.boot[, seq_along(u), b], nrow = nrow(Y)), u)
+      eff <- matrix(fit$eff.boot[, seq_along(u), b], nrow = nrow(Y))
+      if (fit$vartype != "parametric") return(both(eff, u))
+      ## the draws have no effect: add the estimate; treated units come first
+      k <- seq_len(dim(fit$Y.boot.tr)[2])
+      m <- cells[, u[k], drop = FALSE]
+      wt <- W[, u[k], drop = FALSE][m]
+      c(.as_mean((fit$eff[, u[k], drop = FALSE] + eff[, k, drop = FALSE])[m], wt),
+        .as_mean((fit$Y.boot.tr[, , b] - eff[, k, drop = FALSE])[m], wt))
     }, numeric(2))
     data.frame(event.time = e, mean0 = est[2], z = abs(est[2]) / se(est[2], draws[2, ]),
                aptt = est[1] / est[2], se = se(est[1] / est[2], draws[1, ] / draws[2, ]))
@@ -67,36 +75,39 @@
   do.call(rbind, rows)
 }
 
-## The table of the call, or its error message.
+## The table of the call, or its error.
 .as_call <- function(fit, ...) {
-  suppressWarnings(tryCatch(
-    fect::estimand(fit, "aptt", "event.time", ...), error = conditionMessage))
+  suppressWarnings(tryCatch(fect::estimand(fit, "aptt", "event.time", ...), error = identity))
 }
 
-## The event times that a message lists with their averages and distances.
-.as_named <- function(msg) {
-  p <- "event time (-?[0-9]+): average ([-+.e0-9]+), ([.0-9]+) standard errors from zero"
-  x <- regmatches(msg, gregexpr(p, msg))[[1]]
-  x <- do.call(rbind, regmatches(x, regexec(p, x)))
-  list(event.time = as.numeric(x[, 2]), mean0 = as.numeric(x[, 3]), z = x[, 4])
+.as_text <- function(out) if (inherits(out, "error")) conditionMessage(out) else "no error"
+
+## The event time that the message gives as its example, with its average and
+## its distance as printed.
+.as_named <- function(out) {
+  p <- "\\(event time (-?[0-9]+): average ([-+.e0-9]+), ([.0-9]+) standard errors\\)"
+  x <- regmatches(.as_text(out), regexec(p, .as_text(out)))[[1]]
+  list(event.time = as.numeric(x[2]), mean0 = as.numeric(x[3]), z = x[4])
 }
 
-## The call stops and names the event times of `hand` with z < 5, and no others,
-## with the averages and distances (rounded down) of the first three.
+## The call stops at the event times of `hand` with z < 5, and no others. The
+## error holds the average and the distance of each. The message names them all
+## and shows the one closest to zero, with its distance rounded down.
 .as_expect_stop <- function(out, hand, info = NULL, what = "bootstrap") {
-  expect_type(out, "character")
-  if (!is.character(out)) return(invisible())
+  expect_s3_class(out, "fect_aptt_error")
+  if (!inherits(out, "fect_aptt_error")) return(invisible())
   bad <- hand[hand$z < 5, ]
+  expect_equal(out$event.time, bad$event.time, info = info)
+  expect_equal(out$average, bad$mean0, tolerance = 1e-10, info = info)
+  expect_equal(out$distance, bad$z, tolerance = 1e-8, info = info)
   head <- sprintf("The APTT %s is unreliable at event time%s %s.\n", what,
                   if (nrow(bad) > 1) "s" else "", paste(bad$event.time, collapse = ", "))
-  expect_identical(substr(out, 1, nchar(head)), head, info = info)
+  expect_identical(substr(.as_text(out), 1, nchar(head)), head, info = info)
   got <- .as_named(out)
-  top <- utils::head(bad, 3)
+  top <- bad[which.min(bad$z), ]
   expect_equal(got$event.time, top$event.time, info = info)
-  expect_lt(max(abs(got$mean0 / top$mean0 - 1)), 0.0051)
+  expect_lt(abs(got$mean0 / top$mean0 - 1), 0.0051)
   expect_identical(got$z, sprintf("%.1f", floor(10 * top$z) / 10), info = info)
-  more <- sprintf("\n    and %d more\n", nrow(bad) - 3L)
-  expect_identical(grepl(more, out, fixed = TRUE), nrow(bad) > 3, info = info)
 }
 
 ## A fit built by hand: one treated unit, a single treated period, outcome 7 and
@@ -120,16 +131,19 @@ test_that("aptt stops below 5 standard errors and returns the table at 5", {
     expect_equal(tab$estimate, 2 / 5)
     expect_equal(tab$se, stats::sd(c(3 / 4, 2 / 5, 1 / 6)))
     ## a distance just below 5 is not printed as 5.0
-    msg <- .as_call(.as_built(c(3.999, 5, 6.001), sign = sign), ci.method = "normal")
-    expect_match(msg, "^The APTT bootstrap is unreliable at event time 1\\.")
-    expect_equal(.as_named(msg)$mean0, 5 * sign)
-    expect_identical(.as_named(msg)$z, "4.9")
+    out <- .as_call(.as_built(c(3.999, 5, 6.001), sign = sign), ci.method = "normal")
+    expect_match(.as_text(out), "^The APTT bootstrap is unreliable at event time 1\\.")
+    expect_equal(out$average, 5 * sign)
+    expect_equal(out$distance, 5 / 1.001)
+    expect_equal(.as_named(out)$mean0, 5 * sign)
+    expect_identical(.as_named(out)$z, "4.9")
   }
 })
 
 test_that("aptt names the event times below 5 standard errors, and no others", {
   skip_on_cran()
-  level <- c(bootstrap = 2.4, jackknife = 2.8, parametric = 1.2)
+  ## at each level some event times are below 5 and some are not
+  level <- c(bootstrap = 2.4, jackknife = 2.8, parametric = 0.4)
   for (vt in names(level)) {
     d <- .as_panel(level[[vt]])
     fit <- .as_fit(d, vt)
@@ -151,7 +165,6 @@ test_that("aptt gives the ratio and its standard error when every average is far
     expect_s3_class(tab, "data.frame")
     expect_equal(tab$event.time, 1:5)
     expect_equal(tab$estimate, hand$aptt, tolerance = 1e-10, info = vt)
-    if (vt == "parametric") next
     expect_equal(tab$se, hand$se, tolerance = 1e-8, info = vt)
     expect_equal(tab$ci.hi, hand$aptt + stats::qnorm(0.975) * hand$se, tolerance = 1e-8)
   }
@@ -214,9 +227,9 @@ test_that("the rule holds for placebo and carryover tests, and the suggested cal
     }
     expect_true(any(hand$z < 5), info = info)
     .as_expect_stop(out, hand, info)
-    if (!is.character(out)) next
-    calls <- regmatches(out, gregexpr("estimand\\(fit,[^()]*\\)", out))[[1]]
+    calls <- regmatches(.as_text(out), gregexpr("estimand\\(fit,[^()]*\\)", .as_text(out)))[[1]]
     expect_length(calls, 2L)
+    if (length(calls) != 2L) next
     expect_match(calls, paste0("test = \"", test, "\""), fixed = TRUE)
     att <- eval(parse(text = calls[1]))
     none <- eval(parse(text = calls[2]))
@@ -229,13 +242,20 @@ test_that("the rule holds for placebo and carryover tests, and the suggested cal
 test_that("the stop does not depend on the kind of interval", {
   skip_on_cran()
   fit <- .as_fit(.as_panel(2.4))
-  first <- .as_call(fit, ci.method = "normal")
-  expect_match(first, "^The APTT bootstrap is unreliable")
-  for (ci in c("basic", "percentile", "bc", "bca")) {
-    expect_identical(.as_call(fit, ci.method = ci), first, info = ci)
+  ## everything the error holds, except the call it came from
+  held <- function(...) {
+    out <- .as_call(fit, ...)
+    expect_s3_class(out, "fect_aptt_error")
+    out <- unclass(out)
+    out[names(out) != "call"]
   }
-  expect_identical(.as_call(fit), first)
-  expect_identical(.as_call(fit, conf.level = 0.5), first)
+  first <- held(ci.method = "normal")
+  expect_match(first$message, "^The APTT bootstrap is unreliable")
+  for (ci in c("basic", "percentile", "bc", "bca")) {
+    expect_identical(held(ci.method = ci), first, info = ci)
+  }
+  expect_identical(held(), first)
+  expect_identical(held(conf.level = 0.5), first)
 })
 
 test_that("vartype = \"none\" gives the point estimates where the call stops", {
@@ -243,7 +263,9 @@ test_that("vartype = \"none\" gives the point estimates where the call stops", {
   for (vt in c("bootstrap", "jackknife")) {
     d <- .as_panel(0.5)
     fit <- .as_fit(d, vt)
-    expect_match(.as_call(fit, ci.method = "normal"), "is unreliable at event times 1, 2, 3, 4, 5.")
+    out <- .as_call(fit, ci.method = "normal")
+    expect_match(.as_text(out), "is unreliable at event times 1, 2, 3, 4, 5.", fixed = TRUE)
+    expect_equal(out$event.time, 1:5)
     tab <- .as_call(fit, vartype = "none")
     expect_s3_class(tab, "data.frame")
     expect_equal(tab$estimate, .as_hand(fit, d, 1:5)$aptt, tolerance = 1e-10)
@@ -261,16 +283,20 @@ test_that("vartype = \"none\" gives the point estimates where the call stops", {
     Y.dat = eff + y0, D.dat = 1 * (eff > 0), I.dat = matrix(1, 2, 4),
     T.on = rbind(c(0, 0, 0, NA), c(1, 1, 1, NA)), eff = eff, id = letters[1:4], rawtime = 1:2,
     hasRevs = 0, vartype = vartype, eff.boot = vapply(units, draw, eff[, units[[1]]]),
+    Y.boot.tr = if (vartype == "parametric") array(y0, c(2, 3, 3)),
     colnames.boot = units), class = "fect")
 }
 
 test_that("aptt stops when the average untreated outcome is zero up to rounding", {
   for (vt in c("bootstrap", "parametric", "jackknife")) for (y0 in c(0, 1e-14, -1e-14, 5e-11)) {
     info <- paste(vt, y0)
-    msg <- .as_call(.as_constant(y0, vt), ci.method = "normal")
-    expect_match(msg, "is unreliable at event time 1.", fixed = TRUE, info = info)
-    expect_lt(abs(.as_named(msg)$mean0), 1e-10)
-    expect_identical(.as_named(msg)$z, "0.0", info = info)
+    out <- .as_call(.as_constant(y0, vt), ci.method = "normal")
+    expect_match(.as_text(out), "is unreliable at event time 1.", fixed = TRUE, info = info)
+    expect_equal(out$event.time, 1, info = info)
+    expect_lt(abs(out$average), 1e-10)
+    expect_identical(out$distance, 0, info = info)
+    expect_lt(abs(.as_named(out)$mean0), 1e-10)
+    expect_identical(.as_named(out)$z, "0.0", info = info)
   }
   ## an average that never changes and is not zero is no problem
   for (vt in c("bootstrap", "parametric", "jackknife")) {
@@ -278,8 +304,8 @@ test_that("aptt stops when the average untreated outcome is zero up to rounding"
     expect_s3_class(tab, "data.frame")
     expect_equal(tab$estimate, 600, tolerance = 1e-8, info = vt)
     ## the average is also compared with the effect: 1e-5 is rounding next to 6e6
-    msg <- .as_call(.as_constant(1e-5, vt, size = 6e6), ci.method = "normal")
-    expect_match(msg, "is unreliable at event time 1.", fixed = TRUE, info = vt)
+    out <- .as_call(.as_constant(1e-5, vt, size = 6e6), ci.method = "normal")
+    expect_match(.as_text(out), "is unreliable at event time 1.", fixed = TRUE, info = vt)
     expect_s3_class(.as_call(.as_constant(0.01, vt, size = 6e6), ci.method = "normal"), "data.frame")
   }
 })
@@ -297,9 +323,11 @@ test_that("a real fit whose average is zero up to rounding stops", {
       force = "two-way", se = TRUE, vartype = vt, nboots = 20, keep.sims = TRUE,
       parallel = FALSE, seed = 1))
     expect_lt(max(abs(fit$Y.ct[6:8, 1])), 1e-10)
-    msg <- .as_call(fit, ci.method = "normal")
-    expect_match(msg, "is unreliable at event times 1, 2, 3.", fixed = TRUE, info = vt)
-    expect_identical(.as_named(msg)$z, rep("0.0", 3), info = vt)
+    out <- .as_call(fit, ci.method = "normal")
+    expect_match(.as_text(out), "is unreliable at event times 1, 2, 3.", fixed = TRUE, info = vt)
+    expect_equal(out$event.time, 1:3, info = vt)
+    expect_identical(out$distance, rep(0, 3), info = vt)
+    expect_identical(.as_named(out)$z, "0.0", info = vt)
   }
 })
 
@@ -320,24 +348,28 @@ test_that("with many event times the printed error still shows every option", {
     err <- try(fect::estimand(fit, "aptt", "event.time", ci.method = "normal", test = test),
                silent = TRUE)
     expect_s3_class(err, "try-error")
-    msg <- conditionMessage(attr(err, "condition"))
-    ## the first line names at most 30 event times and counts the others
-    first <- paste(utils::head(at, 30), collapse = ", ")
-    if (n > 30) first <- sprintf("%s and %d more", first, n - 30)
+    cond <- attr(err, "condition")
+    msg <- conditionMessage(cond)
+    ## the error holds every event time; the first line names at most 20
+    expect_equal(cond$event.time, at, info = info)
+    expect_equal(cond$average, rep(0.5, n), info = info)
+    expect_equal(cond$distance, rep(0.5, n), info = info)
     expect_identical(sub("\n.*", "", msg),
-                     sprintf("The APTT bootstrap is unreliable at event times %s.", first))
-    expect_equal(.as_named(msg)$event.time, at[1:3], info = info)
-    expect_match(msg, sprintf("\n    and %d more\n", n - 3), fixed = TRUE, info = info)
+                     sprintf("The APTT bootstrap is unreliable at event times %s and %d more.",
+                             paste(at[1:20], collapse = ", "), n - 20))
+    expect_true(.as_named(cond)$event.time %in% at)
     ## R prints 1000 characters of an uncaught error; line breaks do not matter here
     expect_lt(nchar(msg), 1000)
     shown <- gsub("[[:space:]]+", " ", substr(as.character(err), 1, 1000))
     with <- if (test == "none") "" else ", test = \"placebo\""
     options <- c(
-      sprintf("1. estimand(fit, \"att\", \"event.time\"%s) has no denominator", with),
-      sprintf("2. estimand(fit, \"aptt\", \"event.time\"%s, vartype = \"none\") gives", with),
-      paste("3. Refit fect on another scale of the outcome, if one has a natural zero far from",
-            "the untreated average. Adding a constant only changes what the APTT means"))
+      sprintf("which has no denominator: estimand(fit, \"att\", \"event.time\"%s)", with),
+      sprintf("point estimates alone: estimand(fit, \"aptt\", \"event.time\"%s, vartype = \"none\")", with))
     for (o in options) expect_match(shown, o, fixed = TRUE, info = info)
+    ## one treated unit: nothing is left to compare after dropping it
+    expect_match(shown, "No treatment dates were found whose units could be dropped to solve this.",
+                 fixed = TRUE)
+    expect_null(cond$units)
   }
 })
 
@@ -365,8 +397,11 @@ test_that("an event time in fewer than two draws has no interval and does not st
     }
   }
   ## with unit 1 in two draws the average can be judged, and the call stops
-  msg <- .as_call(build(list(c(1, 2), c(1, 2), c(2, 2))), ci.method = "normal")
-  expect_match(msg, "^The APTT bootstrap is unreliable at event time 2\\.")
+  out <- .as_call(build(list(c(1, 2), c(1, 2), c(2, 2))), ci.method = "normal")
+  expect_match(.as_text(out), "^The APTT bootstrap is unreliable at event time 2\\.")
+  expect_equal(out$event.time, 2)
+  expect_equal(out$average, 0.01)
+  expect_equal(out$distance, 0.01 / stats::sd(c(0.11, 0.01)))
 })
 
 test_that("an event time without an estimate does not stop the call", {
@@ -398,7 +433,7 @@ test_that("the other estimands do not stop where aptt does", {
   ## positive outcomes that differ much between units: one in ten is large
   d$Y <- exp(d$Y - 2 * d$D) + ifelse(d$id %% 10 == 1, 40, 0) + 2 * d$D
   fit <- .as_fit(d, force = "unit")
-  expect_match(.as_call(fit), "^The APTT bootstrap is unreliable")
+  expect_match(.as_text(.as_call(fit)), "^The APTT bootstrap is unreliable")
   for (type in c("att", "att.cumu", "log.att")) {
     tab <- suppressWarnings(fect::estimand(fit, type, "event.time"))
     expect_true(all(is.finite(tab$se[tab$event.time %in% 1:5])), info = type)

@@ -274,11 +274,23 @@ test_that("1: naming the dropped covariate stops and says that it was dropped", 
              n = vapply(rows, function(r) sum(mask & key == r), integer(1)))
 }
 
-## A table of estimand() against the calculation, with the normal interval.
-.ob_expect_table <- function(tab, want, info = NULL) {
+## The rows of .ob_hand() with a cell that rests on one never-treated unit: in its period
+## no other never-treated unit has an outcome. Such rows have no standard error.
+.ob_alone <- function(fit, key, mask, cum = FALSE) {
+  never <- colSums(fit$D.dat == 1, na.rm = TRUE) == 0
+  one <- rowSums(!is.na(fit$Y.dat[, never, drop = FALSE])) == 1
+  rows <- sort(unique(key[mask]))
+  alone <- vapply(rows, function(r) any(one[row(mask)[mask & key == r]]), logical(1))
+  if (cum) cumsum(alone) > 0 else alone
+}
+
+## A table of estimand() against the calculation, with the normal interval. Rows in `alone`
+## have the estimate only.
+.ob_expect_table <- function(tab, want, info = NULL, alone = rep(FALSE, nrow(want))) {
   z <- stats::qnorm(0.975)
+  want$se[alone] <- NA
   expect_equal(nrow(tab), nrow(want), info = info)
-  expect_true(all(is.finite(want$estimate)) && all(want$se > 0), info = info)
+  expect_true(all(is.finite(want$estimate)) && all(want$se[!alone] > 0), info = info)
   expect_equal(tab$estimate, want$estimate, tolerance = 1e-8, info = info)
   expect_equal(tab$se, want$se, tolerance = 1e-8, info = info)
   expect_equal(tab$ci.lo, want$estimate - z * want$se, tolerance = 1e-8, info = info)
@@ -640,7 +652,7 @@ test_that("4: a missing outcome gives the plot of a missing row", {
 }
 
 ## Ten units of which only the fourth by id is never treated: without it a fit on
-## the never-treated units has none left.
+## the never-treated units has none left, and every effect rests on it.
 .ob_one_control <- function(seed = 2) {
   set.seed(seed)
   ids <- sample(1000:9999, 10)
@@ -683,36 +695,42 @@ test_that("5: att by overall, event time, calendar time and cohort", {
     B <- ncol(f$eff) - 1L
     m <- .ob_treated(f)
     one <- array(1L, dim(f$eff))
+    alone <- function(key, mask) .ob_alone(f, key, mask)
+    expect_identical(alone(one, m), startsWith(nm, "control"), info = nm)
     tab <- estimand(f, "att", "overall")
     want <- .ob_hand(f, "att", one, m)
-    .ob_expect_table(tab, want, paste(nm, "overall"))
+    .ob_expect_table(tab, want, paste(nm, "overall"), alone(one, m))
     .ob_expect_avg(tab, f, nm)
     expect_equal(tab$n_cells, want$n, info = nm)
     ## taking replicate b for the fit without unit b gives another SE, or none
-    wrong <- tryCatch(.ob_hand(f, "att", one, m, units = lapply(seq_len(B), function(b) {
-      seq_len(B + 1L)[-b]
-    }))$se, error = function(e) NA)
-    expect_false(isTRUE(all.equal(wrong, want$se, tolerance = 1e-4)), info = nm)
+    if (!alone(one, m)) {
+      wrong <- tryCatch(.ob_hand(f, "att", one, m, units = lapply(seq_len(B), function(b) {
+        seq_len(B + 1L)[-b]
+      }))$se, error = function(e) NA)
+      expect_false(isTRUE(all.equal(wrong, want$se, tolerance = 1e-4)), info = nm)
+    }
     ## part of the treated cells
     late <- m & f$T.on >= 2 & f$T.on <= 3
     .ob_expect_table(estimand(f, "att", "overall", window = c(2, 3)),
-                     .ob_hand(f, "att", one, late), paste(nm, "window"))
+                     .ob_hand(f, "att", one, late), paste(nm, "window"), alone(one, late))
     ## all event times, pre-treatment ones included
     tab <- estimand(f, "att", "event.time")
-    want <- .ob_hand(f, "att", f$T.on, !is.na(f$T.on) & !is.na(f$eff))
+    all <- !is.na(f$T.on) & !is.na(f$eff)
+    want <- .ob_hand(f, "att", f$T.on, all)
     expect_equal(tab$event.time, want$row, info = nm)
-    .ob_expect_table(tab, want, paste(nm, "event.time"))
+    .ob_expect_table(tab, want, paste(nm, "event.time"), alone(f$T.on, all))
     tab <- estimand(f, "att", "calendar.time")
     want <- .ob_hand(f, "att", row(f$eff), m)
     expect_equal(tab$calendar.time, f$rawtime[want$row], info = nm)
-    .ob_expect_table(tab, want, paste(nm, "calendar.time"))
-    expect_true(all(tab$n_draws == B), info = nm)
+    .ob_expect_table(tab, want, paste(nm, "calendar.time"), alone(row(f$eff), m))
+    expect_equal(tab$n_draws, ifelse(alone(row(f$eff), m), 0, B), info = nm)
     first <- apply(f$D.dat == 1, 2, function(v) match(TRUE, v))
     tab <- estimand(f, "att", "cohort")
-    want <- .ob_hand(f, "att", matrix(first, nrow(m), ncol(m), byrow = TRUE), m)
+    first <- matrix(first, nrow(m), ncol(m), byrow = TRUE)
+    want <- .ob_hand(f, "att", first, m)
     expect_equal(tab$cohort, f$rawtime[want$row], info = nm)
-    .ob_expect_table(tab, want, paste(nm, "cohort"))
-    expect_true(all(tab$n_draws == B), info = nm)
+    .ob_expect_table(tab, want, paste(nm, "cohort"), alone(first, m))
+    expect_equal(tab$n_draws, ifelse(alone(first, m), 0, B), info = nm)
   }
 })
 
@@ -724,14 +742,20 @@ test_that("5: aptt, log.att and att.cumu", {
       tab <- estimand(f, type, "event.time")
       want <- .ob_hand(f, type, f$T.on, m)
       expect_equal(tab$event.time, want$row, info = paste(nm, type))
-      .ob_expect_table(tab, want, paste(nm, type))
+      .ob_expect_table(tab, want, paste(nm, type), .ob_alone(f, f$T.on, m))
     }
     want <- .ob_hand(f, "att", f$T.on, m, cum = TRUE)
+    alone <- .ob_alone(f, f$T.on, m, cum = TRUE)
     tab <- estimand(f, "att.cumu", "event.time")
     expect_equal(tab$event.time, want$row, info = nm)
-    .ob_expect_table(tab, want, paste(nm, "att.cumu"))
-    .ob_expect_table(estimand(f, "att.cumu", "overall"), want[nrow(want), ],
-                     paste(nm, "att.cumu overall"))
+    .ob_expect_table(tab, want, paste(nm, "att.cumu"), alone)
+    tab <- tryCatch(estimand(f, "att.cumu", "overall"), error = conditionMessage)
+    if (is.character(tab)) {
+      fail(paste(nm, "att.cumu overall stopped:", tab))
+    } else {
+      .ob_expect_table(tab, want[nrow(want), ], paste(nm, "att.cumu overall"),
+                       alone[nrow(want)])
+    }
   }
 })
 

@@ -189,12 +189,18 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             typeB_idx <- which(fe_type == "B")
         }
 
-        ## Build co-only Type-B FE array for complex_fe_ub
-        if (length(typeB_idx) > 0) {
-            X.extra.FE.co.B <- X.extra.FE.co[, , typeB_idx, drop = FALSE]
-        } else {
-            X.extra.FE.co.B <- array(0, dim = c(TT, Nco, 0))
-        }
+        ## The sets of groups in the fit of the control units: all of them, except
+        ## a Type-A set that their unit or period effects take up. Before 2.5.4
+        ## every Type-A set was left out, so that fit was not least squares when a
+        ## control unit changes groups, or without unit effects.
+        taken_up <- vapply(typeA_idx, function(k) {
+            v <- matrix(X.extra.FE.co[, , k], TT, Nco)
+            v[II.co != 1] <- NA
+            one <- function(margin) all(apply(v, margin, function(z) length(unique(z[!is.na(z)])) < 2))
+            (force %in% c(1, 3) && one(2)) || (force %in% c(2, 3) && one(1))
+        }, logical(1))
+        co_sets <- sort(c(typeB_idx, typeA_idx[!taken_up]))
+        X.extra.FE.co.fit <- X.extra.FE.co[, , co_sets, drop = FALSE]
 
         ## Terms of the treated units that the control units say nothing about:
         ## loadings on Q by kappa group and the Type-A extra effects. They are
@@ -321,7 +327,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
         if (use_cfe) {
             out <- complex_fe_ub(Y, Y0, X,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 I_obs, W_in, beta0_in, r, force = force, tol, max.iteration,
                 fit_init = fit_init)
@@ -1515,7 +1521,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             r.cv <- 0
             message(.fect_nt_no_cv_message(r.end, Nco, r.capped.co))
             est.co.best <- complex_fe_ub(YY.co, Y0.co, X.co,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 II.co, W.use, beta0, 0, force = force, cv_tol, max.iteration,
                 fit_init = fit.init.co)
@@ -1787,7 +1793,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                             W.use           = W.use,
                             W               = W.cvfit,
                             beta0CV.co      = beta0CV.co,
-                            X.extra.FE.co.B = X.extra.FE.co.B,
+                            X.extra.FE.co.fit = X.extra.FE.co.fit,
                             X.Z.co          = X.Z.co,
                             X.Q.co          = X.Q.co,
                             X.gamma.co      = X.gamma.co,
@@ -1812,7 +1818,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     r <- unname(r_seq_cfe[i])
                     ## Full-data fit (sequential in master) — needed for sigma2/IC/PC
                     est.co <- complex_fe_ub(YY.co, Y0.co, X.co,
-                        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         II.co, W.use, beta0, r, force = force, cv_tol, max.iteration)
 
@@ -1867,7 +1873,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 r <- unname(CV.out[i, "r"])
                 se_v <- NULL  # per-fold SEs; the LOO branch has no folds
                 est.co <- complex_fe_ub(YY.co, Y0.co, X.co,
-                    X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                    X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                     Zgamma.id, kappaQ.id,
                     II.co, W.use, beta0, r, force = force, cv_tol, max.iteration)
 
@@ -1921,8 +1927,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract Type-B extra FE for treated (Layer 1)
                 if (length(typeB_idx) > 0) {
                     typeB.fit.tr <- .extract_and_apply_typeB_fe(
-                        est.co, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-                        typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                        est.co, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                        co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         TT, Nco, Ntr, p, r, force)
                     U.tr <- U.tr - typeB.fit.tr
@@ -2078,7 +2084,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         W.use           = W.use,
                         W               = W.cvfit,
                         beta0CV.co      = beta0CV.co,
-                        X.extra.FE.co.B = X.extra.FE.co.B,
+                        X.extra.FE.co.fit = X.extra.FE.co.fit,
                         X.Z.co          = X.Z.co,
                         X.Q.co          = X.Q.co,
                         X.gamma.co      = X.gamma.co,
@@ -2131,8 +2137,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract Type-B extra FE for treated (Layer 1)
                 if (length(typeB_idx) > 0) {
                     typeB.fit.tr <- .extract_and_apply_typeB_fe(
-                        est.co, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-                        typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                        est.co, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                        co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         TT, Nco, Ntr, p, r, force)
                     U.tr <- U.tr - typeB.fit.tr
@@ -2244,7 +2250,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     ## ---- Final fit with selected r.cv ----
     est.co.best <- complex_fe_ub(YY.co, Y0.co, X.co,
-        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
         Zgamma.id, kappaQ.id,
         II.co, W.use, beta0, r.cv, force = force, tol, max.iteration,
         fit_init = fit.init.co)
@@ -2261,7 +2267,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             est.co.fect <- est.co.best
         } else {
             est.co.fect <- complex_fe_ub(YY.co, Y0.co, X.co,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 II.co, W.use, beta0, 0, force = force, tol, max.iteration)
         }
@@ -2334,8 +2340,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Subtract Type-B extra FE for treated (Layer 1)
     if (length(typeB_idx) > 0) {
         typeB.fit.tr <- .extract_and_apply_typeB_fe(
-            est.co.best, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-            typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+            est.co.best, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+            co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
             Zgamma.id, kappaQ.id,
             TT, Nco, Ntr, p, r.cv, force)
         U.tr <- U.tr - typeB.fit.tr
@@ -2453,8 +2459,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         }
         if (length(typeB_idx) > 0) {
             U.tr.r0 <- U.tr.r0 - .extract_and_apply_typeB_fe(
-                est.co.fect, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-                typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                est.co.fect, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 TT, Nco, Ntr, p, 0, force)
         }
@@ -3572,8 +3578,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
 ## Extract Type-B FE from co estimation and apply to treated
 ## Returns: TT x Ntr matrix of Type-B FE fitted values for treated
-.extract_and_apply_typeB_fe <- function(est.co, X.co, X.extra.FE.co.B,
-                                         X.extra.FE.tr, typeB_idx,
+.extract_and_apply_typeB_fe <- function(est.co, X.co, X.extra.FE.co.fit,
+                                         X.extra.FE.tr, co_sets, typeB_idx,
                                          X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                                          Zgamma.id, kappaQ.id,
                                          TT, Nco, Ntr, p, r, force) {
@@ -3614,19 +3620,19 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     fe_fit.co <- est.co$fit - fit_no_fe.co  ## TT x Nco: extra FE contribution
 
-    ## Split the contribution into one effect per level of each Type-B
-    ## dimension, and apply them to the treated cells with that label (NA at
-    ## absent cells; #171). With one dimension the effect is the mean of the
-    ## control cells with the label. With several, the contribution is the sum
+    ## Split the contribution into one effect per level of each dimension in the
+    ## fit (`co_sets`), and apply those of the Type-B dimensions to the treated
+    ## cells with that label (NA at absent cells; #171). With one dimension the
+    ## effect is the mean of the control cells with the label. With several, the contribution is the sum
     ## of their effects, so the means are taken again on what is left until
     ## nothing is.
-    K <- length(typeB_idx)
+    K <- length(co_sets)
     at.co <- at.tr <- effects <- vector("list", K)
     for (k in seq_len(K)) {
-        labels.co <- c(X.extra.FE.co.B[, , k])
+        labels.co <- c(X.extra.FE.co.fit[, , k])
         levels.k  <- sort(unique(stats::na.omit(labels.co)))
         at.co[[k]] <- match(labels.co, levels.k)
-        at.tr[[k]] <- match(c(X.extra.FE.tr[, , typeB_idx[k]]), levels.k)
+        at.tr[[k]] <- match(c(X.extra.FE.tr[, , co_sets[k]]), levels.k)
         effects[[k]] <- numeric(length(levels.k))
     }
     left  <- c(fe_fit.co)
@@ -3643,7 +3649,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         if (largest <= small) break
     }
     typeB.fit.tr <- matrix(0, TT, Ntr)
-    for (k in seq_len(K)) {
+    for (k in which(co_sets %in% typeB_idx)) {
         add <- effects[[k]][at.tr[[k]]]
         add[is.na(add)] <- 0
         typeB.fit.tr <- typeB.fit.tr + add
