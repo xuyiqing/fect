@@ -408,9 +408,9 @@ arma::mat wXXinv (const arma::cube& X, const arma::mat& w) {
  * changes fall below `tol` long before the fit is right. (Before 2.5.4 this gave
  * wrong estimates without a message; inter_fe() always took the means out.)
  *
- * covar_center() takes out of each covariate the constant and the unit and
- * period means that the fixed effects (force) can absorb, so the model stays the
- * same. A cell that is not used in the fit (I = 0: no row in the data, or
+ * covar_center() takes out of each covariate its mean, which the constant of the
+ * model absorbs, and the unit and period means that the fixed effects (force) can
+ * absorb, so the model stays the same. A cell that is not used in the fit (I = 0: no row in the data, or
  * treated) has no say in the solution. While the loop runs it gets the covariate
  * that its unit and period suggest instead of its own value, which is 0 when the
  * data have no row; the starting values change with it. covar_restore() turns
@@ -430,7 +430,7 @@ CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force,
   arma::vec n_unit = arma::sum(I, 0).t(), n_period = arma::sum(I, 1);
   n_unit.elem(arma::find(n_unit == 0)).ones();
   n_period.elem(arma::find(n_period == 0)).ones();
-  for (int k = 0; k < p && force > 0; k++) {
+  for (int k = 0; k < p; k++) {
     arma::mat x = XX.slice(k);
     const double size = arma::abs(x).max();
     double mu = arma::accu(x % I) / arma::accu(I);

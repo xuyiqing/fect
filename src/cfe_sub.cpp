@@ -375,11 +375,16 @@ arma::mat cfe_period_level(const arma::cube& X, const char* name) {
  * same as with V itself. With V itself the coefficients and the effects undo
  * each other's steps when V has a large mean, as a trend in calendar years has,
  * and the loop stops far from the fit (before 2.5.4, often without a message).
- * `back` turns the coefficients on the basis into those on V. */
+ * `back` turns the coefficients on the basis into those on V.
+ * Where no effects absorb a constant (force = "none", or trends without unit
+ * effects), V stays as it is, and `rest` is the part of a constant that V does
+ * not span: a constant equals use * one + rest. See RestStep. */
 struct CfeBasis {
   arma::mat use;     // n x m
   arma::mat back;    // p x m
   arma::rowvec mean; // 1 x p
+  arma::vec one;     // m
+  arma::vec rest;    // n, empty when not used
 };
 
 static CfeBasis cfe_basis(arma::mat V, bool center) {
@@ -407,7 +412,100 @@ static CfeBasis cfe_basis(arma::mat V, bool center) {
   b.use = U.cols(keep);
   b.back = arma::diagmat(1 / scale.t()) * R.cols(keep) *
            arma::diagmat(1 / arma::vec(s.elem(keep)));
+  b.one.zeros(b.use.n_cols);
+  if (!center && b.use.n_cols > 0) {
+    arma::vec rest(V.n_rows, arma::fill::ones);
+    for (int pass = 0; pass < 2; pass++) {
+      const arma::vec on = b.use.t() * rest;
+      b.one += on;
+      rest -= b.use * on;
+    }
+    if (arma::norm(rest) > 1e-8 * std::sqrt(double(V.n_rows))) {
+      b.rest = rest;
+    }
+  }
   return b;
+}
+
+/* Trends in, say, calendar years are nearly constant, so without unit effects the
+ * constant of the model (or a term on Z that is the same in every period) and the
+ * trends mostly undo each other's steps, and the loop stops far from the fit. The
+ * step of the trends therefore also fits `rest` of their basis, at right angles to
+ * the trends, with coefficients in the span of the terms that are constant over
+ * time: the constant, Z, and the extra effects of groups of units. This leaves the
+ * model the same. The step of Z does the same with the terms that are constant over
+ * units: the constant, Q, and the extra effects of periods. */
+struct RestStep {
+  bool on = false;
+  CfeBasis span;   // of the terms' values, one column each
+  arma::ivec term; // the constant: -1; column j of Z or Q: j; an extra effect: -2
+  arma::vec coef;  // the last step's coefficients of `rest`, one for each unit (period)
+};
+
+static RestStep rest_step(const CfeBasis& basis, const arma::mat& V,
+                          const arma::uvec& used, const arma::cube& X_extra_FE,
+                          bool by_unit, const arma::uvec& group) {
+  RestStep s;
+  if (basis.rest.n_elem == 0) {
+    return s;
+  }
+  const arma::uword n = group.n_elem;
+  std::vector<arma::vec> col(1, arma::vec(n, arma::fill::ones));
+  std::vector<int> term(1, -1);
+  // the values must not differ within a group that shares a trend
+  auto add = [&](const arma::vec& v, int j) {
+    std::vector<double> first(n, NA_REAL);
+    for (arma::uword i = 0; i < n; i++) {
+      double& f = first[group(i)];
+      if (std::isnan(f)) {
+        f = v(i);
+      } else if (f != v(i)) {
+        return;
+      }
+    }
+    col.push_back(v);
+    term.push_back(j);
+  };
+  for (arma::uword j : used) {
+    add(V.col(j), j);
+  }
+  for (arma::uword k = 0; k < X_extra_FE.n_slices; k++) {
+    const arma::mat lab = by_unit ? arma::mat(X_extra_FE.slice(k)) : arma::mat(X_extra_FE.slice(k).t());
+    arma::vec own(n, arma::fill::value(-1.0));
+    bool same = true;
+    for (arma::uword i = 0; same && i < n; i++) {
+      const arma::vec l = lab.col(i);
+      const arma::vec given = l.elem(arma::find_finite(l));
+      if (given.n_elem > 0) {
+        own(i) = given(0);
+        same = arma::all(given == given(0));
+      }
+    }
+    if (same) {
+      for (double g : arma::vec(arma::unique(own))) {
+        add(arma::conv_to<arma::vec>::from(own == g), -2);
+      }
+    }
+  }
+  arma::mat all(n, col.size());
+  for (std::size_t j = 0; j < col.size(); j++) {
+    all.col(j) = col[j];
+  }
+  s.on = true;
+  s.span = cfe_basis(all, false);
+  s.term = arma::conv_to<arma::ivec>::from(term);
+  s.coef.zeros(n);
+  return s;
+}
+
+/* `on_rest`: for each unit (period), its cells times basis.rest */
+static void rest_update(RestStep& s, const CfeBasis& basis, const arma::vec& on_rest) {
+  s.coef = s.span.use * (s.span.use.t() * on_rest) / arma::dot(basis.rest, basis.rest);
+}
+
+/* The coefficients of the terms that the step's share of a constant belongs to */
+static arma::vec rest_terms(const RestStep& s) {
+  return s.span.back * (s.span.use.t() * s.coef);
 }
 
 /* Do the extra fixed effects absorb a constant for each class of cells (part,
@@ -624,6 +722,21 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
                                extra_FE_absorb(extra_FE_index_cache, part));
   }
 
+  arma::uvec z_used, q_used;
+  for (const arma::uvec& j : Zgamma_id_raw) {
+    z_used = arma::unique(arma::join_cols(z_used, j));
+  }
+  for (const arma::uvec& j : kappaQ_id_raw) {
+    q_used = arma::unique(arma::join_cols(q_used, j));
+  }
+  std::vector<RestStep> z_rest(p_gamma), q_rest(p_kappa);
+  for (int k = 0; k < p_gamma; ++k) {
+    z_rest[k] = rest_step(z_basis[k], Q.t(), q_used, X_extra_FE, false, gamma_t_group[k]);
+  }
+  for (int k = 0; k < p_kappa; ++k) {
+    q_rest[k] = rest_step(q_basis[k], Z, z_used, X_extra_FE, true, kappa_i_group[k]);
+  }
+
   const bool one_pass =
       one_pass_is_exact(T, N, force, X_extra_FE, extra_FE_index_cache);
 
@@ -642,6 +755,10 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       const arma::mat& z = z_basis[k].use;
       result2[k] = gamma_part(YY, z, arma::eye(z.n_cols, z.n_cols), gamma_t_group[k]);
       fit2.slice(k) = as<arma::mat>(result2[k]["fit"]);
+      if (z_rest[k].on) {
+        rest_update(z_rest[k], z_basis[k], YY * z_basis[k].rest);
+        fit2.slice(k) += z_rest[k].coef * z_basis[k].rest.t();
+      }
       fit2sum = arma::sum(fit2, 2);
     }
 
@@ -652,6 +769,10 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       const arma::mat q = q_basis[k].use.t();
       result3[k] = kappa_part(YY, q, arma::eye(q.n_rows, q.n_rows), kappa_i_group[k]);
       fit3.slice(k) = as<arma::mat>(result3[k]["fit"]);
+      if (q_rest[k].on) {
+        rest_update(q_rest[k], q_basis[k], YY.t() * q_basis[k].rest);
+        fit3.slice(k) += q_basis[k].rest * q_rest[k].coef.t();
+      }
       fit3sum = arma::sum(fit3, 2);
     }
 
@@ -684,24 +805,29 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
     }
 
-    dif1 = arma::norm(fit1 - fit1_old, "fro") / arma::norm(fit1_old, "fro");
+    // the change of one part relative to its size; none when it is rounding error
+    // of the whole fit, as for a part that is zero in the solution
+    const double noise = 1e-12 * arma::norm(fit_old, "fro");
+    auto change = [noise](const arma::mat& now, const arma::mat& old) {
+      const double d = arma::norm(now - old, "fro");
+      return d > 0 && d <= noise ? 0.0 : d / arma::norm(old, "fro");
+    };
+    dif1 = change(fit1, fit1_old);
 
     dif2_tol = 0.0;
     for (int k = 0; k < p_gamma; ++k) {
-      dif2 = arma::norm(fit2.slice(k) - fit2_old.slice(k), "fro") /
-             arma::norm(fit2_old.slice(k), "fro");
+      dif2 = change(fit2.slice(k), fit2_old.slice(k));
       dif2_tol = dif2_tol || (dif2 > tolerate);
     }
 
     dif3_tol = 0.0;
     for (int k = 0; k < p_kappa; ++k) {
-      dif3 = arma::norm(fit3.slice(k) - fit3_old.slice(k), "fro") /
-             arma::norm(fit3_old.slice(k), "fro");
+      dif3 = change(fit3.slice(k), fit3_old.slice(k));
       dif3_tol = dif3_tol || (dif3 > tolerate);
     }
 
-    dif4 = arma::norm(fit4 - fit4_old, "fro") / arma::norm(fit4_old, "fro");
-    dif5 = arma::norm(fit5 - fit5_old, "fro") / arma::norm(fit5_old, "fro");
+    dif4 = change(fit4, fit4_old);
+    dif5 = change(fit5, fit5_old);
 
     if (dif < tolerate && dif1 < tolerate) {
         overall_converged_count++;
@@ -733,7 +859,11 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
   arma::vec alpha_shift(N, arma::fill::zeros), xi_shift(T, arma::fill::zeros);
   List gamma_list(p_gamma);
   for (int k = 0; k < p_gamma; ++k) {
-    arma::mat gamma = as<arma::mat>(result2[k]["gamma"]) * z_basis[k].back.t();
+    arma::mat gamma = as<arma::mat>(result2[k]["gamma"]);
+    if (z_rest[k].on) {
+      gamma -= z_rest[k].coef * z_basis[k].one.t();
+    }
+    gamma = gamma * z_basis[k].back.t();
     if (force == 2 || force == 3) {
       xi_shift += gamma * z_basis[k].mean.t();
     }
@@ -741,13 +871,57 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
   }
   List kappa_list(p_kappa);
   for (int k = 0; k < p_kappa; ++k) {
-    arma::mat kappa = q_basis[k].back * as<arma::mat>(result3[k]["kappa"]);
+    arma::mat kappa = as<arma::mat>(result3[k]["kappa"]);
+    if (q_rest[k].on) {
+      kappa -= q_basis[k].one * q_rest[k].coef.t();
+    }
+    kappa = q_basis[k].back * kappa;
     if (force == 1 || force == 3) {
       alpha_shift += (q_basis[k].mean * kappa).t();
     }
     kappa_list[k] = kappa;
   }
   mu -= arma::mean(alpha_shift) + arma::mean(xi_shift);
+  // what the steps fitted for the terms without a trend (see RestStep) goes to
+  // these terms; the share of the extra effects is in `fit` alone, as they are
+  for (int k = 0; k < p_kappa; ++k) {
+    if (q_rest[k].on) {
+      const arma::vec b = rest_terms(q_rest[k]);
+      for (arma::uword j = 0; j < b.n_elem; j++) {
+        if (q_rest[k].term(j) == -1) {
+          mu += b(j);
+        }
+        for (int m = 0; q_rest[k].term(j) >= 0 && m < p_gamma; ++m) {
+          const arma::uvec at = arma::find(Zgamma_id_raw[m] == static_cast<arma::uword>(q_rest[k].term(j)));
+          if (at.n_elem > 0) {
+            arma::mat gamma = gamma_list[m];
+            gamma.col(at(0)) += b(j);
+            gamma_list[m] = gamma;
+            break;
+          }
+        }
+      }
+    }
+  }
+  for (int k = 0; k < p_gamma; ++k) {
+    if (z_rest[k].on) {
+      const arma::vec b = rest_terms(z_rest[k]);
+      for (arma::uword j = 0; j < b.n_elem; j++) {
+        if (z_rest[k].term(j) == -1) {
+          mu += b(j);
+        }
+        for (int m = 0; z_rest[k].term(j) >= 0 && m < p_kappa; ++m) {
+          const arma::uvec at = arma::find(kappaQ_id_raw[m] == static_cast<arma::uword>(z_rest[k].term(j)));
+          if (at.n_elem > 0) {
+            arma::mat kappa = kappa_list[m];
+            kappa.row(at(0)) += b(j);
+            kappa_list[m] = kappa;
+            break;
+          }
+        }
+      }
+    }
+  }
 
   List result;
   result["mu"] = mu;

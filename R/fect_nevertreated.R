@@ -1437,6 +1437,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     } ## end of r!=0 case
 
 
+    fit.tr <- as.matrix(Y.tr - eff) ## also where the outcome is missing (Y.tr is 0)
     if (0 %in% I.tr) {
         eff[which(I.tr == 0)] <- 0 ## adjust
         if (boot == FALSE) {
@@ -1487,7 +1488,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ---- CV loop for CFE ----
     if (CV == TRUE) {
         ## Two-tier tolerance for CFE CV
-        cv_tol <- max(tol, 1e-3)
+        ## Unit trends (Q) are carried over the held-out periods, where a loose
+        ## fit is far off, so these folds use tol.
+        cv_tol <- if (length(kappaQ.id) > 0) tol else max(tol, 1e-3)
 
         ## starting r
         if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
@@ -2475,6 +2478,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         eff.r0 <- if (r.cv == 0) eff else U.tr.r0
     }
 
+    fit.tr <- as.matrix(Y.tr - eff) ## also where the outcome is missing (Y.tr is 0)
     if (0 %in% I.tr) {
         eff[which(I.tr == 0)] <- 0
         if (boot == FALSE) {
@@ -2588,6 +2592,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         beta <- NA
     }
 
+    tr.unit <- tr
     ## 1. estimated att and counterfactuals
     if (boot == FALSE) {
         Y.ct.equiv <- Y.ct.r0
@@ -2668,24 +2673,15 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     }
 
     ## 3. unbalanced output
+    ## Y.ct.full: the fitted values in every cell, with the covariates at 0
+    ## where the outcome is missing, as for the other fits. Before 2.5.4 such
+    ## a cell of a treated unit held 0, and with factors the never-treated
+    ## units' columns held only the factor part.
     Y.ct.full <- Y.ct
-    ## Stage 2: populate Y.ct.full at control positions on the GSC path.
-    ## On the IFE-EM (notyettreated) path EM imputation already fills in
-    ## masked control positions, so user-space rolling CV can read off
-    ## fit$Y.ct.full there. On GSC the residual recipe `Y.co - residuals`
-    ## leaves NA at masked positions because Y.co is NA. Overwriting with
-    ## the model-implied F * t(lambda_co) closes that gap. ATT, gap, and
-    ## est.avg are computed from treated units only and are unaffected.
-    if (method == "ife" &&
-        !is.null(est.co.best$factor) &&
-        !is.null(est.co.best$lambda)) {
-        F.hat.ctf     <- as.matrix(est.co.best$factor)
-        Lambda.co.ctf <- as.matrix(est.co.best$lambda)
-        if (ncol(F.hat.ctf) > 0 &&
-            ncol(F.hat.ctf) == ncol(Lambda.co.ctf) &&
-            nrow(F.hat.ctf) == TT && nrow(Lambda.co.ctf) == Nco) {
-            Y.ct.full[, co] <- F.hat.ctf %*% t(Lambda.co.ctf)
-        }
+    Y.ct.full[, tr.unit] <- fit.tr * (if (is.null(norm.para)) 1 else norm.para[1])
+    if (is.matrix(est.co.best$fit) && identical(dim(est.co.best$fit), dim(Y.ct.co))) {
+        ## (the solver for complete panels returns no fit, and has no gaps)
+        Y.ct.full[, co] <- est.co.best$fit
     }
     res.full <- Y - Y.ct
     if (0 %in% I) {
@@ -3457,14 +3453,32 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     for (g in split(seq_len(Ntr), set)) {
         cols <- unique(unlist(at[g]))
         if (length(cols) == 0) next
-        x <- lapply(g, function(i) {
-            z <- matrix(0, length(rows[[i]]), length(cols))
-            z[, match(at[[i]], cols)] <- joint[[i]][rows[[i]], ]
-            z
-        })
-        full <- sqrt(colSums(do.call(rbind, x)^2))
-        x <- do.call(rbind, Map(left, g, x))
-        y <- unlist(lapply(g, function(i) left(i, U[rows[[i]], i])))
+        ## A unit has values in few of the columns. The rows of units with the same
+        ## ones are first turned into at most one row per column (by QR, which
+        ## keeps the least-squares problem), so many units cost little.
+        full <- numeric(length(cols))
+        x <- y <- list()
+        key <- vapply(at[g], function(a) paste(sort(a), collapse = " "), "")
+        for (same in split(g, key)) {
+            its <- sort(at[[same[1]]])
+            z <- lapply(same, function(i) joint[[i]][rows[[i]], order(at[[i]]), drop = FALSE])
+            to <- match(its, cols)
+            for (v in z) full[to] <- full[to] + colSums(v^2)
+            z <- do.call(rbind, Map(left, same, z))
+            v <- unlist(lapply(same, function(i) left(i, U[rows[[i]], i])))
+            if (nrow(z) > ncol(z)) {
+                d <- qr(z, LAPACK = TRUE)
+                v <- qr.qty(d, v)[seq_len(ncol(z))]
+                z <- qr.R(d)[, order(d$pivot), drop = FALSE]
+            }
+            wide <- matrix(0, nrow(z), length(cols))
+            wide[, to] <- z
+            x[[length(x) + 1L]] <- wide
+            y[[length(y) + 1L]] <- v
+        }
+        full <- sqrt(full)
+        x <- do.call(rbind, x)
+        y <- unlist(y)
         size <- sqrt(colSums(x^2))
         use <- which(size > 1e-7 * full) ## the others are absorbed by `alone`
         if (length(use) == 0) next

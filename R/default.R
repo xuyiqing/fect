@@ -1628,6 +1628,12 @@ fect.default <- function(
             CV <- TRUE
         }
     }
+    if (method == "cfe" && time.component.from != "nevertreated" && length(r) > 1) {
+        message(
+            "method = \"cfe\" does not search over r here: r = ", min(r), " is used. ",
+            "To choose r, use r.cv.rolling(method = \"cfe\"), or ",
+            "time.component.from = \"nevertreated\" with CV = TRUE.")
+    }
 
     if (!criterion %in% c("mspe", "gmspe", "moment", "pc")) {
         stop(

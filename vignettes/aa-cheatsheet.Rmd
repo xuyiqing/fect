@@ -92,7 +92,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `cl` equal to the unit index (`index[1]`) | The same as no `cl`: the bootstrap resamples units. | nothing |
 | `ci.method = "basic"` with `nboots` below 1000 | Fits as asked. | warning |
 | `binary = TRUE` with `vartype` other than `"bootstrap"` or `"jackknife"` | Stops. | error |
-| `CV = TRUE` | The folds use `max(tol, 1e-3)`; the chosen model is then refitted at `tol`. | nothing |
+| `CV = TRUE` | The folds use `max(tol, 1e-3)`, or `tol` with unit trends; the chosen model is then refitted at `tol`. | nothing |
 
 ### Data
 

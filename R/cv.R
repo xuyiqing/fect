@@ -298,7 +298,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
         ## ------------- initialize ------------ ##
         ## ----- ##
 
-        cv.pos <- which(t.on <= 0)
+        ## the untreated cells of the treated units that have an outcome
+        cv.pos <- which(t.on <= 0 & c(I) == 1)
         t.on.cv <- t.on[cv.pos]
         count.on.cv <- as.numeric(table(t.on.cv))
         ## tot.id <- which(c(II)==1) ## observed control data
