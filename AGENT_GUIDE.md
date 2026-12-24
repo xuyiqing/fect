@@ -231,6 +231,23 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 - An ATT is causal only under the model's assumptions (parallel trends, or the factor structure, plus no
   anticipation and no feedback). Say which assumption carries the result and what the diagnostics show about it.
 
+## Known limits to tell the user about
+
+`fect()` does not correct for these. Mention the ones that apply to the user's fit.
+
+- `force = "none"` with factors in `"ife"` or `"gsynth"`: the ATT can be biased even with the true number of factors.
+  Keep the unit or period effects, or use `"cfe"`.
+- `"cfe"` with trends (`Q`, `Q.type`) and factors can stop at `max.iteration`, with a warning, unless
+  `force = "two-way"`. Raise `max.iteration` and compare the ATT.
+- Weights that differ by a factor of 100 or more, `"mc"` with `force = "none"`, and `binary = TRUE` can stop early
+  without a message. Refit with `tol = 1e-9` and compare the ATT.
+- An effect that rests on two untreated units has a standard error, but its test rejects too often.
+- Parametric standard errors can change with the seed. When `fect()` warns about extreme draws, read `fit$boot.diag`,
+  run other seeds, and report the range.
+- Models with factors, `Z` or `Q` can report an effect that is an extrapolation. `fect()` leaves out only the effects
+  that no untreated outcome links to the time before treatment.
+- `na.rm = TRUE` removes the treatment along with a missing outcome, which can move the start of a treatment spell.
+
 ## Where to read more
 
 | Topic | Manual chapter |

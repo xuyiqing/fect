@@ -330,6 +330,17 @@ Ignored when \code{CV = FALSE}.}
   \emph{Output and limits.} The point estimates are those of the ordinary fit, except with \code{method = "fe"} and one treated unit, where the ATT rows of \code{est.att} and \code{est.avg} hold the target-date estimate (equal to the ordinary one when every control is observed at the dates used), and \code{S.E.} is \code{NA}. \code{ci.method} and \code{ci.alpha} do not apply (the stored values are defaults). \code{est.att90} and \code{att.bound} are the intervals at 2 \code{alpha}; with \code{alpha} of 0.5 or more, 2 \code{alpha} is at least 1 and they carry no coverage claim. \code{est.eff.calendar.fit} has no interval. \code{vartype = "conformal"} stops with weights, \code{group}, \code{balance.period}, placebo and carryover tests, \code{loo}, permutation tests, \code{cm}, extra fixed effects, binary outcomes, \code{loading.bound}, a treatment that switches off, a \code{method} other than \code{"fe"}, \code{"gsynth"}, \code{"ife"} or \code{"mc"}, or (except with \code{"fe"}, which needs one) fewer than two never-treated units. \code{cl} is ignored, with a warning. The equivalence plot, \code{\link{estimand}}, \code{\link{att.cumu}}, \code{\link{effect}} and \code{\link{fect_sens}} need draws and stop for these fits.
   }
 }
+\section{Known limits}{
+  \itemize{
+    \item Factors without unit and period effects (\code{force = "none"}): with \code{method = "ife"} or \code{"gsynth"} the ATT is biased, even with the true number of factors, when a factor and its loadings have an average other than zero. Keep the unit or period effects, or use \code{method = "cfe"}.
+    \item Trends together with factors (\code{method = "cfe"} with \code{Q} or \code{Q.type} and \code{r > 0}) can need more than \code{max.iteration} rounds unless \code{force = "two-way"}; \code{fect} then warns. Raise \code{max.iteration} and compare.
+    \item Fits that can stop early at the default \code{tol}: weighted fits whose largest weight is about 100 times the smallest or more, \code{method = "mc"} with \code{force = "none"} and very large unit or period effects, and probit fits (\code{binary = TRUE}). Refit with a smaller \code{tol}, such as \code{1e-9}, and compare.
+    \item Effects that rest on two untreated units have a standard error, but their tests reject too often: 12\% (jackknife) and 19\% (bootstrap) of the time at the 5\% level in simulations. Effects that rest on one such unit have none (see \code{lone.cells}).
+    \item Parametric standard errors can depend on the seed when a few draws are extreme. When \code{fect} warns about such draws, look at \code{boot.diag} and try other seeds.
+    \item With \code{na.rm = TRUE}, a row without an outcome is removed together with its treatment, so a treatment spell starts at its first row that is left.
+  }
+  For the APTT, the log ATT and the tables by cohort and calendar time, see \code{\link{estimand}}.
+}
 \value{
   An object of class \code{"fect"}: a list. Which slots it holds depends on the method and the options; a slot that a fit does not need is absent or \code{NULL}. Matrices called T-by-N have one row per period and one column per unit of the fit (units removed before estimation are not among them, except in \code{obs.missing}). "Event time" is time relative to treatment onset: 1 is the first treated period and 0 the last period before it.
 
