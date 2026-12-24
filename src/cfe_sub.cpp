@@ -427,6 +427,69 @@ static CfeBasis cfe_basis(arma::mat V, bool center) {
   return b;
 }
 
+/* The step of the trends in a model with unit effects: the regression of what the
+ * rest of the model leaves on the trends and unit effects, over the cells in use.
+ * The other steps fill the other cells in with the current fit. For trends that
+ * creeps to the solution when many cells at the end of a unit are not in use, as
+ * after treatment or in the folds of a cross-validation. */
+struct TrendStep {
+  bool on = false;
+  arma::mat w;                 // T x N: the weight of a cell, 0 when not in use
+  arma::vec total;             // N: their sum by unit (1 for a unit without a cell)
+  arma::mat mean;              // m x N: the mean of the trends over a unit's cells
+  std::vector<arma::mat> inv;  // by group: the inverse of the trends' cross product
+  arma::mat coef;              // m x N
+};
+
+static TrendStep trend_step(const arma::mat& q, const arma::uvec& group,
+                            const arma::mat& I, const arma::mat& W, int use_weight) {
+  TrendStep s;
+  const arma::uword N = I.n_cols, m = q.n_cols;
+  if (m == 0) {
+    return s;
+  }
+  s.on = true;
+  s.w = use_weight == 1 ? arma::mat(W % I) : I;
+  s.total = arma::sum(s.w, 0).t();
+  s.total.elem(arma::find(s.total <= 0)).ones();
+  s.mean = q.t() * s.w;
+  s.mean.each_row() /= s.total.t();
+  s.inv.assign(group.max() + 1, arma::mat(m, m, arma::fill::zeros));
+  for (arma::uword i = 0; i < N; i++) {
+    const arma::mat d = q.each_row() - s.mean.col(i).t();
+    s.inv[group(i)] += d.t() * (d.each_col() % s.w.col(i));
+  }
+  for (arma::mat& A : s.inv) {
+    // a combination of trends that the cells do not show keeps its coefficient of 0
+    arma::vec v;
+    arma::mat U;
+    arma::eig_sym(v, U, arma::symmatu(A));
+    const arma::uvec keep = arma::find(v > 1e-10 * std::max(1.0, v.max()));
+    A = U.cols(keep) * arma::diagmat(1 / v.elem(keep)) * U.cols(keep).t();
+  }
+  return s;
+}
+
+/* One step, given the residuals: updates the coefficients and returns the change of
+ * the unit effects. */
+static arma::rowvec trend_update(TrendStep& s, const arma::mat& q,
+                                 const arma::uvec& group, const arma::mat& e) {
+  const arma::mat we = s.w % e;
+  const arma::rowvec mean_e = arma::sum(we, 0) / s.total.t();
+  arma::mat c = q.t() * we;
+  c -= s.mean.each_row() % (mean_e % s.total.t());
+  arma::mat by_group(c.n_rows, s.inv.size(), arma::fill::zeros);
+  for (arma::uword i = 0; i < c.n_cols; i++) {
+    by_group.col(group(i)) += c.col(i);
+  }
+  for (arma::uword g = 0; g < by_group.n_cols; g++) {
+    by_group.col(g) = s.inv[g] * by_group.col(g);
+  }
+  const arma::mat add = by_group.cols(group);
+  s.coef += add;
+  return mean_e - arma::sum(s.mean % add, 0);
+}
+
 /* Trends in, say, calendar years are nearly constant, so without unit effects the
  * constant of the model (or a term on Z that is the same in every period) and the
  * trends mostly undo each other's steps, and the loop stops far from the fit. The
@@ -639,6 +702,7 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       warm_init = fi;
     }
   }
+  std::vector<TrendStep> q_step(p_kappa);
   auto start = [&]() {
     fit = warm_init;
     fit_old = fit;
@@ -659,6 +723,9 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     fit5_old.ones();
     result4 = List();
     FE = fit - fit1; // fit4 + fit5
+    for (TrendStep& s : q_step) {
+      s.coef.zeros();
+    }
     dif = dif1 = dif4 = dif5 = 1.0;
     dif2_tol = dif3_tol = 0.0;
     niter = 0;
@@ -768,6 +835,13 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     q_rest[k] = rest_step(q_basis[k], Z, z_used, X_extra_FE, true, kappa_i_group[k]);
   }
 
+  for (int k = 0; k < p_kappa; ++k) {
+    if (force == 1 || force == 3) {
+      q_step[k] = trend_step(q_basis[k].use, kappa_i_group[k], I, W, use_weight);
+    }
+    q_step[k].coef.zeros(q_basis[k].use.n_cols, N);
+  }
+
   const bool one_pass =
       one_pass_is_exact(T, N, force, X_extra_FE, extra_FE_index_cache);
 
@@ -794,6 +868,23 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     }
 
     for (int k = 0; k < p_kappa; ++k) {
+      if (q_step[k].on) {
+        const arma::rowvec shift =
+            trend_update(q_step[k], q_basis[k].use, kappa_i_group[k],
+                         Y - fit1 - fit2sum - fit3sum - FE);
+        fit3.slice(k) = q_basis[k].use * q_step[k].coef;
+        fit3sum = arma::sum(fit3, 2);
+        result3[k] = List::create(Named("kappa") = q_step[k].coef);
+        fit4.each_row() += shift;
+        FE.each_row() += shift;
+        if (result4.size() > 0) { // where the step of the effects starts
+          const double m = arma::mean(shift);
+          result4["fit"] = fit4;
+          result4["mu"] = as<double>(result4["mu"]) + m;
+          result4["alpha"] = arma::mat(as<arma::mat>(result4["alpha"]) + shift.t() - m);
+        }
+        continue;
+      }
       fit3leftsum = fit3sum - fit3.slice(k);
       YY = YY_adj(YYY - fit1 - fit3leftsum - FE - fit2sum, fit3.slice(k), I,
                   use_weight, W);
@@ -805,6 +896,10 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
         fit3.slice(k) += q_basis[k].rest * q_rest[k].coef.t();
       }
       fit3sum = arma::sum(fit3, 2);
+    }
+    if (p_kappa > 0 && q_step[0].on) {
+      // the next steps fill the cells not in use in with the new trends
+      YYY = E_adj(Y, fit1 + fit2sum + fit3sum + FE, I);
     }
 
     YY = YY_adj(YYY - fit1 - fit2sum - fit3sum - fit5, FE - fit5, I, use_weight,

@@ -1498,8 +1498,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (CV == TRUE) {
         ## Two-tier tolerance for CFE CV
         ## Unit trends (Q) are carried over the held-out periods, where a loose
-        ## fit is far off, so these folds use a smaller one.
-        cv_tol <- max(tol, if (length(kappaQ.id) > 0) 1e-4 else 1e-3)
+        ## fit is far off, so these folds use tol.
+        cv_tol <- if (length(kappaQ.id) > 0) tol else max(tol, 1e-3)
 
         ## starting r
         if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
@@ -2321,9 +2321,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             if (n.capped > 0) {
                 message(n.capped, " of the ", n.trial, " trial fits of the cross-validation ",
                         "stopped at max.iteration = ", max.iteration, " rounds before they ",
-                        "converged, so their scores are approximate. Trends (\"Q\") that run on ",
-                        "over held-out periods converge slowly. Raise max.iteration, or compare ",
-                        "with cv.method = \"block\".")
+                        "converged, so their scores are approximate. Raise max.iteration.")
             }
             message("\n")
         }

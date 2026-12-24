@@ -199,7 +199,7 @@ fect_cfe <- function(
 
     ## Convergence check for est.best
     if (!is.null(est.best$niter) && est.best$niter >= max.iteration) {
-        if (is.null(q.ident)) {
+        if (is.null(q.ident) || !q.ident$imputed) {
             advice <- "Consider increasing max.iteration or checking data quality."
         } else {
             advice <- paste0(
@@ -1219,14 +1219,17 @@ fect_cfe <- function(
 ## converged counterfactual is an extrapolation from the few observed
 ## values. When force has unit effects the unit intercept, also fit per
 ## unit, is added to Q for the rate; it is never reported as a column.
+## With unit effects the loop now fits the trends to the observed cells
+## alone (TrendStep in src/cfe_sub.cpp), so it is not slow (`imputed` is
+## FALSE), but the counterfactual is an extrapolation all the same.
 ##
 ## X.Q: T x N x p_q (the same for every unit, #168); X.kappa: T x N x
 ## p_kappa group labels (the same in every period); kappaQ.id: the Q
 ## columns each kappa loads on; II: T x N, 1 at observed untreated
 ## cells; force: 0 none, 1 unit, 2 time, 3 two-way. Cost: N x p_q^2 x T.
 ##
-## Returns NULL without Q, else the worst group: rate, kappa (index and
-## name), units, observed (each Q column's share of squared mass that
+## Returns NULL without Q, else the worst group: rate, imputed, kappa (index
+## and name), units, observed (each Q column's share of squared mass that
 ## falls in the group's observed periods, averaged over its units), and
 ## flagged (the columns with under 10% observed, or the least observed).
 .cfe_q_identification <- function(X.Q, X.kappa, kappaQ.id, II, force) {
@@ -1299,7 +1302,7 @@ fect_cfe <- function(
             if (is.null(worst) || rate > worst$rate) {
                 share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
                 names(share) <- q.names[cols]
-                worst <- list(rate = rate, kappa = k,
+                worst <- list(rate = rate, imputed = !has.intercept, kappa = k,
                               kappa.name = kappa.names[k],
                               units = unit.names[g], observed = share)
             }
@@ -1348,10 +1351,14 @@ fect_cfe <- function(
         col.txt, " is nearly unidentified for ", unit.txt, ": only ",
         share.txt, " of the column's squared mass falls in ",
         if (n.u == 1) "its" else "their", " observed untreated periods, ",
-        "so the loading is fit from imputed cells. The EM contracts by ",
-        sprintf("%.4f", diag$rate), " per iteration along that direction; ",
-        "tol = ", format(tol), " needs ", iter.txt, ", and the ",
-        "counterfactual for those cells is an extrapolation from a few ",
+        if (diag$imputed) {
+            paste0("so the loading is fit from imputed cells. The EM contracts by ",
+                   sprintf("%.4f", diag$rate), " per iteration along that direction; ",
+                   "tol = ", format(tol), " needs ", iter.txt, ", and the ")
+        } else {
+            "so the "
+        },
+        "counterfactual for the other periods is an extrapolation from a few ",
         "observed values. Use a trend identified from the pre-treatment ",
         "periods, e.g. Q.type = c(\"linear\", \"quadratic\"), or supply Q."
     )
