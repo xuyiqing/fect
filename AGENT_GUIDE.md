@@ -2,7 +2,7 @@
 
 This file is for an AI assistant (Claude, ChatGPT, Codex, Gemini and the like) that is helping someone analyze panel
 data with the R package **fect**. Read it once, then work with the user as described below. It is written for fect
-2.4.9. When it disagrees with the installed package, trust the package: check `packageVersion("fect")`, `args(fect)`
+2.5.4. When it disagrees with the installed package, trust the package: check `packageVersion("fect")`, `args(fect)`
 and `?fect`.
 
 - User manual (Quarto book): <https://yiqingxu.org/packages/fect/>
@@ -68,6 +68,21 @@ from all untreated cells, including treated units before treatment (`"notyettrea
 estimates them from never-treated units only (`"nevertreated"`). When `r` (the number of factors) is not given,
 cross-validation chooses it from 0 to 5. `"mc"` chooses its penalty `lambda` the same way.
 
+`"cfe"` takes the known structure through its own arguments:
+
+- **Extra fixed effects** are further columns in `index`, after the unit and the time. For region-by-period effects,
+  create that column first: `index = c("id", "time", "region_time")`.
+- **`Z` with `gamma`** lets the effect of a covariate that is constant over time change between the periods or blocks of
+  periods in the column `gamma`.
+- **`Q.type`** gives every unit its own time trend. Name every power: `c("linear", "quadratic", "cubic")`. `"cubic"` alone
+  is only the cubed term. If `fect()` warns that the untreated periods hardly show a trend, the counterfactual is an
+  extrapolation: use a simpler trend.
+- **`r`** adds factors. With the default comparison group, `fect()` does not cross-validate `r` for `"cfe"`. Choose it with
+  `r.cv.rolling(method = "cfe")`.
+
+For a 0/1 outcome, `binary = TRUE` with `"fe"` or `"ife"` fits a probit model and reports the ATT as a change in
+probability. It takes the bootstrap or the jackknife, and no weights.
+
 A typical sequence:
 
 1. Fit `"fe"` with `se = TRUE`. Look at the pre-treatment estimates in the gap plot and the tests in `fit$test.out`.
@@ -83,9 +98,14 @@ A typical sequence:
 Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` chooses how:
 
 - `"bootstrap"` (the default) resamples whole units, or clusters with `cl = "column"`. It needs many treated units.
-- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units. When only one untreated
-  unit has an outcome in a period, `fect()` says so: the standard error of an effect in that period is too small, and
-  that of an average that includes it is unreliable. Tell the user.
+- `"jackknife"` leaves out one unit at a time. It also relies on the number of treated units.
+- When only one untreated unit has an outcome in a period, the effects in that period, the averages that include them
+  (often the overall ATT) and the tests that use them have no standard error, whichever of the three you use. This is
+  not a failure. `fect()` names the periods, and `fit$lone.cells` marks the observations. Tell the user. Leaving these
+  periods out of the data gives the other averages a standard error, and changes what the overall ATT is about.
+  With matched pairs and pair-by-period effects, use the bootstrap with `cl` set to the pair instead.
+- A message "... observations have no counterfactual" means that no untreated outcome shows what would have happened
+  there. `fect()` leaves these observations out, also of the overall ATT. Tell the user how many and in which periods.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.
@@ -166,6 +186,27 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
 
 `r = 2` is fixed here for the example. In a real analysis, choose it before looking at the outcomes and report it.
 
+## When the effect may differ between groups
+
+Ask first whether the treatment can affect the grouping variable (the moderator). If it can, these tools do not apply.
+
+```r
+data(sim_mod)
+fit.m <- fect(Y ~ D, data = sim_mod, index = c("id", "time"), moderator = "M")
+fect_moderate(fit.m, nboots = 200, seed = 1)  # the effect in each group, and the difference
+fect_pb(fit.m, nboots = 200, seed = 1)        # the same difference in held-out pre-treatment periods; should be near zero
+```
+
+- `moderator =` (2.5.3 or later) gives each group its own period effects. It needs `method = "fe"` and
+  `force = "two-way"`, and does not take weights. `group =` only averages the effects of one model by group, with period effects that all
+  groups share, so different trends in the groups can look like different effects.
+- A difference between groups does not show that changing the moderator would change the effect. `fect_cm()` estimates
+  that, and needs the covariates that drive the moderator.
+- A numeric moderator with more than two values is treated as continuous. If `n.unsupported` is not zero, some periods cannot
+  show how the effect changes with it. Compare the result with `unsupported = "drop"`.
+- `estimand(fit, "att", "cohort")` and `estimand(fit, "att", "calendar.time")` (2.5.4 or later) split the ATT by treatment date
+  and by period. They need no moderator, and `keep.sims = TRUE` in the call to `fect()` for intervals.
+
 ## Diagnostics to run and report
 
 - **Pre-treatment estimates.** The gap plot, the F test (`f.p`) and the equivalence tests (`f.equiv.p`,
@@ -193,7 +234,12 @@ head(fit.cf$conformal$diag$unit) # pre-treatment checks; intervals should cover 
 | `r.cv`, `lambda.cv` | Tuning chosen by cross-validation |
 | `est.beta` | Covariate coefficients with inference |
 | `remove.id` | Units dropped before fitting |
+| `periods.all` | Every period in the data. Present only when `fect()` dropped some |
+| `lone.cells` | With `se = TRUE`: observations whose effect rests on one untreated unit, so it has no standard error. Present only when there are any |
 | `conformal` | With `vartype = "conformal"`: intervals for each treated unit and date (`unit`), the block, diagnostic and relabeling results, and the guarantee level |
+
+`NA` for an event time means that the data give no estimate there. It is not a zero. Event times count every period in the
+data, also one that `fect()` dropped because no untreated unit has an outcome in it.
 
 `estimand(fit, "att.cumu", "event.time")` and its siblings give cumulative ATT, log-scale ATT and other targets.
 The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/estimands>) explains them.
@@ -202,7 +248,9 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 
 - Do not invent arguments. Check `args(fect)` or `?fect` before using an option you have not seen work.
 - `estimand(fit, "aptt", "event.time")` stops when an average untreated outcome is less than 5 standard errors from zero:
-  the ratio has no interval you can trust there. Report the ATT in levels, or the point estimates from
+  the ratio has no interval you can trust there. The message says whether dropping the units first treated in certain
+  periods solves it, and `tryCatch(..., fect_aptt_error = function(e) e$units)` gives their ids. Ask the user before
+  dropping them: the APTT is then about other units. Otherwise report the ATT in levels, or the point estimates from
   `vartype = "none"` and say that they have no interval. Do not shift the outcome to get past the stop.
 - Two overall ATTs can differ. `fit$att.avg` averages all treated cells. `estimand(fit, "att", "overall")`, and the
   tables with `by = "calendar.time"` or `"cohort"`, leave out units already treated when first observed, whose
@@ -224,6 +272,51 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 - An ATT is causal only under the model's assumptions (parallel trends, or the factor structure, plus no
   anticipation and no feedback). Say which assumption carries the result and what the diagnostics show about it.
 
+## Results from an earlier version
+
+Version 2.5.4 corrects the estimates of some models. When the user has numbers or saved fits from an earlier version, refit
+and compare if one of these applies, and tell the user what moved:
+
+- `"cfe"` with trends (`Q`, `Q.type`), above all with calendar years as the time variable.
+- `"cfe"` with extra fixed effects and missing outcomes, with units that change group, or with factors when the outcome
+  differs a lot between the groups.
+- `"ife"`, `"gsynth"`, `"mc"` or `"cfe"` with a covariate, a `Z` or an outcome whose mean is large compared with its spread. Also
+  `"gsynth"` with a covariate that has values in the thousands or more.
+- Never-treated units as the comparison group (`time.component.from = "nevertreated"`) when treatment switches off, when
+  a treated unit has no outcome before its first treatment, or in `"cfe"` with `Z`, `Q` or extra fixed effects.
+- `carryover.rm` in a panel with a missing outcome, covariate or row.
+- A period in which no untreated unit has an outcome. The event times after it have moved.
+- Weights with `vartype = "parametric"` or an equivalence test. `"cfe"` standard errors with weights.
+- `moderator =` with missing outcomes or covariates.
+- Intervals of `"aptt"` and `"log.att"` from the parametric bootstrap. These stop on an older saved fit until it is refitted.
+
+A standard error that is now `NA`, or observations that are now left out, are usually not an error: see "Choosing the uncertainty
+estimate". The changelog (<https://yiqingxu.org/packages/fect/bb-updates>) has the details.
+
+## Known limits to tell the user about
+
+`fect()` does not correct for these. Mention the ones that apply to the user's fit.
+
+- `force = "none"` with factors in `"ife"` or `"gsynth"`: the ATT can be biased even with the true number of factors.
+  Keep the unit or period effects, or use `"cfe"`.
+- `"cfe"` with trends (`Q`, `Q.type`) and factors can stop at `max.iteration`, with a warning, unless
+  `force = "two-way"`. Raise `max.iteration` and compare the ATT.
+- `"cfe"` with trends and an extra fixed effect within units (one effect per unit and block of periods, say) needs
+  `force = "unit"` or `"two-way"`. The model is the same, and without unit effects the fit can stop far from it.
+- Weights that differ by a factor of 100 or more, weights in `"cfe"` fits with trends and `Z` or extra fixed effects,
+  `"mc"` with `force = "none"`, and `binary = TRUE` can stop early without a message. Refit with `tol = 1e-9` and compare the ATT.
+- An effect that rests on two untreated units has a standard error, but its test rejects too often.
+- Parametric standard errors can change with the seed. When `fect()` warns about extreme draws, read `fit$boot.diag`,
+  run other seeds, and report the range.
+- Models with factors, `Z` or `Q` can report an effect that is an extrapolation. `fect()` leaves out only the effects
+  that no untreated outcome links to the time before treatment.
+- In `estimand()` tables by cohort or calendar time, rows of one or two treated units have intervals that are usually
+  too narrow.
+- `estimand(fit, "aptt")` stops when an average untreated outcome is close to zero. The rule is strict. Its message says
+  what the user can do. With `vartype = "parametric"` and a large effect, the intervals of the APTT and the log ATT cover
+  the ratio to the expected untreated outcome, not the realized one.
+- `na.rm = TRUE` removes the treatment along with a missing outcome, which can move the start of a treatment spell.
+
 ## Where to read more
 
 | Topic | Manual chapter |
@@ -233,9 +326,13 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 | Other estimands | <https://yiqingxu.org/packages/fect/estimands> |
 | IFE and MC, cross-validation | <https://yiqingxu.org/packages/fect/ife-mc> |
 | Complex fixed effects | <https://yiqingxu.org/packages/fect/cfe> |
+| Binary outcomes | <https://yiqingxu.org/packages/fect/binary> |
 | Gsynth (few treated units) | <https://yiqingxu.org/packages/fect/gsynth> |
 | Bootstrap and jackknife | <https://yiqingxu.org/packages/fect/inference> |
 | Conformal inference (few treated units) | <https://yiqingxu.org/packages/fect/conformal> |
+| Effects that differ by a moderator, triple differences | <https://yiqingxu.org/packages/fect/ddd> |
+| Other DID estimators, `did_wrapper()` | <https://yiqingxu.org/packages/fect/panel> |
 | Sensitivity analysis | <https://yiqingxu.org/packages/fect/sens> |
 | Plots | <https://yiqingxu.org/packages/fect/plots> |
 | Cheatsheet: every option and what fect changes or refuses | <https://yiqingxu.org/packages/fect/aa-cheatsheet> |
+| Changelog | <https://yiqingxu.org/packages/fect/bb-updates> |

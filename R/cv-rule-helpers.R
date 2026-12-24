@@ -36,6 +36,14 @@
                                      count.T.cv,
                                      use_weight = 0L,
                                      norm.para = NULL) {
+    ## a fold can hold out nothing that is scored
+    fold_list <- Filter(function(fl) length(fl$resid) > 0L, fold_list)
+    if (length(fold_list) == 0L) {
+        stop("Cross-validation held out no outcome that can be scored. Use ",
+             "cv.method = \"rolling\", a larger cv.prop, or set the number of ",
+             "factors with r and CV = FALSE.", call. = FALSE)
+    }
+
     ## Pooled (legacy) score
     all_resid    <- unlist(lapply(fold_list, `[[`, "resid"))
     all_time_idx <- unlist(lapply(fold_list, `[[`, "time_idx"))

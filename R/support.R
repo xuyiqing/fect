@@ -126,6 +126,15 @@ align_beta0 <- function(beta_raw, p) {
     return(as.matrix(beta_full))
 }
 
+## Tolerances of feols(), demean() and the checks of the covariates are absolute
+## for values below 1, and normalize = TRUE divides the covariates by a large
+## sd(Y). One factor per column of x that brings such a column into a unit where
+## its largest value is between 1 and 2; a power of two, so no digit changes.
+.fect_small_unit <- function(x) {
+    top <- apply(abs(x), 2, max)
+    ifelse(is.finite(top) & top > 0 & top < 1, 2^ceiling(-log2(top)), 1)
+}
+
 initialFit <- function(data, ## long form data
                        force,
                        w = NULL,
@@ -138,6 +147,9 @@ initialFit <- function(data, ## long form data
     x <- x.sub <- NULL
     if (p > 0) {
         x <- as.matrix(data[, 4:(dim(data)[2])])
+        ## feols() drops a covariate whose values are all very small
+        unit <- .fect_small_unit(x[oci, , drop = FALSE])
+        x <- sweep(x, 2, unit, "*")
         x.sub <- as.matrix(x[oci, ])
     }
     y <- as.matrix(data[, 1])
@@ -216,6 +228,10 @@ initialFit <- function(data, ## long form data
             mu.fill <- 0
         }
         Y0[bad.Y0] <- mu.fill
+    }
+
+    if (p > 0) {
+        beta0 <- beta0 * unit
     }
 
     result <- list(Y0 = Y0, beta0 = beta0)
@@ -531,23 +547,21 @@ cv.sample <- function(I, D, count,
             }
         }
 
+        ## the positions in a block that are scored
+        scored <- if (cv.count == 2) 0:1 else cv.donut:(cv.count - cv.donut - 1)
         rm.id <- sample(rm.pos, subcount, replace = FALSE)
-        rm.id.all <- rm.id
-        rm.id.use <- NULL
-
-        if (cv.count == 2) {
-            rm.id.all <- c(rm.id, rm.id + 1)
-            rm.id.use <- rm.id.all
-        } else {
-            for (i in 0:(cv.count - 1)) {
-                rm.id.all <- c(rm.id.all, rm.id + i)
-                if (i >= cv.donut && i <= (cv.count - cv.donut - 1)) {
-                    rm.id.use <- c(rm.id.use, rm.id + i)
-                }
+        ## Blocks start anywhere in the panel, so all of them can fall on cells
+        ## without an untreated outcome. Then nothing would be scored: draw
+        ## again, among the blocks with an outcome to score.
+        has.score <- function(start) any((start + scored) %in% oci)
+        if (!any(vapply(rm.id, has.score, NA))) {
+            rm.pos <- rm.pos[vapply(rm.pos, has.score, NA)]
+            if (length(rm.pos) > 0L) {
+                rm.id <- rm.pos[sample.int(length(rm.pos), min(subcount, length(rm.pos)))]
             }
         }
-
-        ## rm.id.all <- c(rm.id, rm.id + 1, rm.id + 2)
+        rm.id.all <- c(outer(rm.id, 0:(cv.count - 1), "+"))
+        rm.id.use <- c(outer(rm.id, scored, "+"))
 
         rm.id.all <- intersect(rm.id.all, oci) ## remove missing values
         rm.id.all <- sort(rm.id.all)
@@ -736,4 +750,26 @@ v_replace <- function(needle, haystack) {
         }
     }
     return(out)
+}
+
+## Internal: the average over a range of event times (placebo or carryover
+## window) from the averages `att` and the numbers of cells `count` of its event
+## times. An event time without a cell (NA: a refit can lack one that the fit
+## has) adds nothing; without any cell the average is missing.
+.range_average <- function(att, count) .range_ratio(att * count, count)
+
+## The same from the weighted sums `num` and the sums of weights `den`
+.range_ratio <- function(num, den) {
+    ok <- !is.na(num) & !is.na(den)
+    if (!any(ok)) return(NA_real_)
+    sum(num[ok]) / sum(den[ok])
+}
+
+## Internal: the weighted average of `eff` at each of `times`, where `at` has the
+## event time of each cell
+.weighted_by_time <- function(eff, at, W, times) {
+    vapply(times, function(t) {
+        k <- which(at == t & !is.na(eff) & !is.na(W))
+        if (length(k) == 0L) NA_real_ else sum(eff[k] * W[k]) / sum(W[k])
+    }, numeric(1))
 }

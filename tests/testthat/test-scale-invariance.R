@@ -199,6 +199,8 @@
                                    ignore = c("$niter", "$est$niter", "$est$dif", "$rel.change",
                                               "$convergence$niter", "$convergence$rel.change",
                                               "$convergence$converged"),
+                                   ## parts that the model does not tell apart
+                                   split = character(),
                                    tol = 1e-6, c = 100) {
   data("sim_gsynth", package = "fect", envir = environment())
   d100 <- sim_gsynth
@@ -210,7 +212,7 @@
   for (nz in c(FALSE, TRUE)) {
     f1 <- do.call(.si_fit, c(list(data = sim_gsynth, normalize = nz), args))
     f100 <- do.call(.si_fit, c(list(data = d100, normalize = nz), args100))
-    bad <- .si_differing(f1, f100, c = c, tol = tol, ignore = c(ignore, .si_cv_tables))
+    bad <- .si_differing(f1, f100, c = c, tol = tol, ignore = c(ignore, split, .si_cv_tables))
     expect_identical(bad, character(0), label = paste0("normalize = ", nz, ": ", deparse(bad)))
     ## the CV tables at the fold fits' precision (see the note above)
     cv <- intersect(sub("^\\$", "", .si_cv_tables), names(f1))
@@ -251,22 +253,49 @@ test_that("scale invariance: ife and cfe with r = 2", {
   expect_equal(f[[2]]$est$VNT, 100^2 * f[[1]]$est$VNT, tolerance = 1e-8)
 })
 
+## With Q by unit, a trend that all units share can sit in xi or in the mean of
+## kappa; with Z by period, a part of the unit effects that is linear in Z can sit
+## in alpha or in the mean of gamma. The constant takes up the rest. The fit does
+## not say which, so the split follows the starting values. These are the parts it
+## does determine, for `x` the values of Q by period or of Z by unit.
+.si_identified <- function(effects, coefs, mu, x) {
+  m <- mean(coefs)
+  list(coefs = c(coefs) - m, effects = c(effects) + m * (x - mean(x)), mu = c(mu) + m * mean(x))
+}
+
 test_that("scale invariance: cfe with Z and with Q.type = \"linear\" (gamma, kappa)", {
   skip_on_cran()
   ## Z and Q are not divided by sd(Y), so gamma and kappa come out of the
   ## solver on the Y / sd(Y) scale under normalize = TRUE; the fit must put
-  ## them back (found in the review of #166). Tolerance 1e-4: the CFE
-  ## solver with Z or Q stops on an absolute change, so where it stops
-  ## depends on the scale (alpha, xi, gamma and kappa differ by about 1e-5
-  ## relative between Y and 100 Y); a wrong power would be a factor 100.
-  fits <- .si_expect_homogeneous(method = "cfe", Z = "L1", CV = FALSE, se = FALSE, tol = 1e-4)
-  f <- fits[["normalize.TRUE"]]
-  expect_equal(f[[2]]$gamma[[1]], 100 * f[[1]]$gamma[[1]], tolerance = 1e-4)
-  expect_equal(f[[2]]$est$gamma[[1]], 100 * f[[1]]$est$gamma[[1]], tolerance = 1e-4)
-  fits <- .si_expect_homogeneous(method = "cfe", Q.type = "linear", CV = FALSE, se = FALSE, tol = 1e-4)
-  f <- fits[["normalize.TRUE"]]
-  expect_equal(f[[2]]$kappa[[1]], 100 * f[[1]]$kappa[[1]], tolerance = 1e-4)
-  expect_equal(f[[2]]$est$kappa[[1]], 100 * f[[1]]$est$kappa[[1]], tolerance = 1e-4)
+  ## them back (found in the review of #166).
+  data("sim_gsynth", package = "fect", envir = environment())
+  d <- sim_gsynth[order(sim_gsynth$id, sim_gsynth$time), ]
+  cases <- list(
+    list(args = list(Z = "L1"), x = d$L1[!duplicated(d$id)], effects = "alpha", coefs = "gamma",
+         also = c("alpha.tr", "alpha.co")),
+    list(args = list(Q.type = "linear"), x = sort(unique(d$time)), effects = "xi", coefs = "kappa",
+         also = character()))
+  for (k in cases) {
+    split <- c("mu", k$effects, k$also, paste0(k$coefs, "$[[1]]"))
+    fits <- do.call(.si_expect_homogeneous,
+                    c(list(method = "cfe", CV = FALSE, se = FALSE,
+                           split = c(paste0("$", split), paste0("$est$", split))), k$args))
+    for (nz in names(fits)) for (part in c("fit", "est")) {
+      v <- lapply(fits[[nz]], function(f) {
+        f <- if (part == "est") f$est else f
+        .si_identified(f[[k$effects]], f[[k$coefs]][[1]], f$mu, k$x)
+      })
+      for (s in names(v[[1]])) {
+        expect_equal(v[[2]][[s]], 100 * v[[1]][[s]], tolerance = 1e-7,
+                     label = paste(k$coefs, nz, part, s))
+      }
+      ## the constant and the unit effects of the treated and the other units
+      if (part == "fit" && k$effects == "alpha") {
+        f <- fits[[nz]][[2]]
+        expect_equal(c(f$alpha)[c(f$tr, f$co)], c(f$alpha.tr, f$alpha.co), tolerance = 1e-10)
+      }
+    }
+  }
 })
 
 test_that("scale invariance: ife with CV = TRUE", {

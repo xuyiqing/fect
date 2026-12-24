@@ -88,7 +88,10 @@ error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
 around the full-sample estimate. Its Wald test uses the jackknife
 covariance with a chi-squared reference, and its simultaneous band and
 flatness test are sup-t versions calibrated on Gaussian draws from that
-covariance.}
+covariance.
+When only one untreated unit (or cluster) identifies a period effect, the
+estimates that rest on it have no standard error or p-value, and a message
+names the periods.}
 
 \item{cl}{a vector of cluster labels named by unit id; whole clusters
 are resampled (bootstrap) or left out (jackknife). Default: the

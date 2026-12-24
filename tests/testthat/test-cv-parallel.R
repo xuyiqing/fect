@@ -136,8 +136,8 @@ test_that("P.2: IFE notyettreated treated_units serial == parallel", {
 ## treated one. The overall ATT is checked against the mean over the treated cells.
 expect_nt_fit <- function(fit, stored) {
   expect_identical(fit$time, stored$time)
-  expect_identical(fit$att, stored$att)
-  expect_identical(unname(colMeans(fit$eff)), stored$eff.unit)
+  expect_equal(fit$att, stored$att, tolerance = 1e-10)
+  expect_equal(unname(colMeans(fit$eff)), stored$eff.unit, tolerance = 1e-10)
   expect_equal(fit$att.avg, mean(fit$eff[fit$D.dat == 1]), tolerance = 1e-12)
 }
 

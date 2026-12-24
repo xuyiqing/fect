@@ -4,11 +4,10 @@
 ## Both scorers hide a cell by setting its outcome to NA and refitting with
 ## fect(). fect() drops a row whose outcome is missing and stores 0 for that
 ## cell's covariates, so the refit's Y.ct.full there leaves out X times beta.
-## On the never-treated path (method = "gsynth", or "ife" or "cfe" with
-## time.component.from = "nevertreated") Y.ct.full is not the fitted value
-## at all: its control columns hold only the factor part F lambda', and a
-## treated unit's hidden cell holds 0. Before 2.4.7 the scorers read
-## Y.ct.full there.
+## Before 2.4.7 the scorers read Y.ct.full there. On the never-treated path
+## (method = "gsynth", or "ife" or "cfe" with time.component.from =
+## "nevertreated") Y.ct.full was not the fitted value before 2.5.4, so the
+## prediction is put together from the parts of the fit.
 ##
 ## .fect_heldout_pred() returns base + X beta, where X holds the cells'
 ## covariates from the data the cells were hidden in (newdata) and base is

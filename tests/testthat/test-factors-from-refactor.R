@@ -905,21 +905,40 @@ test_that("Phase 3a-C7: accuracy with Z at r=0 (no factors)", {
 
 ## ---- Category D: Validation Guards ----
 
-test_that("Phase 3a-D1: Type-B FE with missing level in co errors", {
+test_that("Phase 3a-D1: Type-B FE with missing level in co leaves the unit out", {
 
   skip_on_cran()
   df <- make_cfe_fe_data(N = 100, TT = 30, Ntr = 30, seed = 42)
   ## Assign a unique industry level to treated unit 1 (not in controls)
   df$industry[df$id == 1] <- 99
 
-  expect_error(
-    suppressWarnings(suppressMessages(fect::fect(
-      Y ~ D, data = df, index = c("id", "time", "industry"),
+  said <- character(0)
+  fit <- function(d) {
+    suppressWarnings(withCallingHandlers(fect::fect(
+      Y ~ D, data = d, index = c("id", "time", "industry"),
       method = "cfe", r = 2, CV = FALSE, se = FALSE,
       force = "two-way", time.component.from = "nevertreated",
       parallel = FALSE
-    )))
-  )
+    ), message = function(m) {
+      said <<- c(said, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }))
+  }
+  out <- fit(df)
+  expect_match(paste(said, collapse = " "),
+               "no never-treated unit of the same group .* has an outcome there")
+  ## no effect for the unit, and the fit of the data without it
+  said <- character(0)
+  rest <- fit(df[df$id != 1, ])
+  expect_no_match(paste(said, collapse = " "), "counterfactual")
+  expect_true(all(is.na(out$eff[, out$id == 1])))
+  k <- match(rest$id, out$id)
+  expect_false(anyNA(k))
+  expect_equal(unname(out$eff[, k]), unname(rest$eff), tolerance = 1e-8)
+  expect_equal(out$att.avg, rest$att.avg, tolerance = 1e-8)
+  expect_equal(out$att, rest$att, tolerance = 1e-8)
+  expect_equal(out$count, rest$count)
+  expect_equal(out$time, rest$time)
 })
 
 test_that("Phase 3a-D2: no never-treated units errors", {

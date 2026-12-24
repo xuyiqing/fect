@@ -1,8 +1,9 @@
 ## 1. Fits with never-treated units as the comparison group, when treatment switches
 ##    off: the averages cover the treated cells, not every period after the first one.
 ## 2. The jackknife when a period has only one untreated (or never-treated) unit with
-##    an outcome: the refit without that unit has no effects in the period, and no
-##    value for an average that includes one of them.
+##    an outcome: the effects of the period, and the averages that include one of them,
+##    keep their estimate and have no standard error, interval, p-value or draws. The
+##    refits have every other cell.
 ## 3. Never-treated units as the comparison group, and a treated unit without a usable
 ##    outcome before its first treatment: it has no effects, and everything else is as
 ##    in the data without it.
@@ -124,24 +125,35 @@
   }
 }
 
-## Cell effects of the full data, and of the data without each unit (one column each).
-.tm_expect <- function(d, effects = .tm_ols, ...) {
+## Cells in a period where only one unit has an untreated (never-treated) outcome that is
+## not held out.
+.tm_rests <- function(d, never = FALSE, held = FALSE) {
+  use <- !is.na(d$Y) & !held & if (never) !.tm_ever(d) else d$D == 0
+  d$time %in% as.numeric(names(which(table(d$time[use]) == 1)))
+}
+
+## Cell effects of the full data, and of the data without each unit (one column each). The
+## refits have no value for cells that rest on one unit. `held` marks cells that `effects`
+## holds out; without `by_period` the model has no effects by period, so none rest on one.
+.tm_expect <- function(d, effects = .tm_ols, ..., held = FALSE, by_period = TRUE) {
   units <- unique(d$id)
-  list(d = d, seen = !is.na(d$Y), units = units, full = effects(d, ...),
+  lone <- by_period & .tm_rests(d, isTRUE(list(...)$never), held)
+  list(d = d, seen = !is.na(d$Y), units = units, full = effects(d, ...), lone = lone,
        reps = sapply(units, function(u) {
          e <- rep(NA_real_, nrow(d))
          e[d$id != u] <- effects(d[d$id != u, ], ...)
-         e
+         replace(e, lone, NA)
        }))
 }
 
 ## An average over the cells `rows`: the estimate, and one value per refit, NA when the
-## refit has no such cell or cannot estimate one of them.
+## refit has no such cell or cannot estimate one of them, and in every refit when one of
+## the cells rests on one unit.
 .tm_mean <- function(x, rows, w = rep(1, nrow(x$d))) {
   k <- which(rows & x$seen)
   avg <- function(e, k) if (length(k)) sum(e[k] * w[k]) / sum(w[k]) else NA_real_
   list(est = avg(x$full, k), reps = vapply(seq_along(x$units), function(j) {
-    avg(x$reps[, j], k[x$d$id[k] != x$units[j]])
+    if (any(x$lone[k])) NA_real_ else avg(x$reps[, j], k[x$d$id[k] != x$units[j]])
   }, 0))
 }
 
@@ -153,10 +165,15 @@
   sqrt(stats::var(N * m$est - (N - 1) * r) / length(r))
 }
 
-## Estimate and standard error of a table, one row per element of `means`.
+## Estimate and standard error of a table, one row per element of `means`. Where there is
+## no standard error there is no interval and no p-value.
 .tm_table <- function(got, means, info = NULL, tol = 1e-5) {
+  got <- as.matrix(got)
   want <- cbind(vapply(means, `[[`, 0, "est"), vapply(means, .tm_se, 0))
-  expect_equal(unname(as.matrix(got)[, 1:2, drop = FALSE]), unname(want), tolerance = tol, info = info)
+  expect_equal(unname(got[, 1:2, drop = FALSE]), unname(want), tolerance = tol, info = info)
+  for (k in intersect(colnames(got), c("CI.lower", "CI.upper", "p.value"))) {
+    expect_identical(unname(is.na(got[, k])), unname(is.na(want[, 2])), info = paste(c(info, k), collapse = " "))
+  }
 }
 .tm_draws <- function(got, means, info = NULL, tol = 1e-5) {
   want <- unname(do.call(rbind, lapply(means, `[[`, "reps")))
@@ -169,7 +186,9 @@
   one <- function(e, k) mean(tapply(e[k], as.character(x$d$id[k]), mean))
   k <- which(x$d$D == 1 & x$seen)
   list(est = one(x$full, k),
-       reps = vapply(seq_along(x$units), function(j) one(x$reps[, j], k[x$d$id[k] != x$units[j]]), 0))
+       reps = vapply(seq_along(x$units), function(j) {
+         if (any(x$lone[k])) NA_real_ else one(x$reps[, j], k[x$d$id[k] != x$units[j]])
+       }, 0))
 }
 
 ## Every average of a jackknife fit against the expected cells.
@@ -359,12 +378,14 @@ test_that("nothing changes when treatment never switches off", {
 .tm_one <- "Only one untreated unit has an outcome in"
 .tm_one_never <- "Only one never-treated unit has an outcome in"
 
-test_that("methods fe and cfe: the refit without the lone unit loses the period, and only that", {
+test_that("methods fe and cfe: the refits have no effects in the period of the lone unit, and all others", {
   for (spells in list(.tm_stay, .tm_leave)) {
     d <- .tm_lone(.tm_lone(.tm_panel(spells), 9, 20), 7, 15)
     f <- .tm_jack(d)
     x <- .tm_expect(d)
-    expect_equal(d$id[is.na(x$reps[, 20]) & x$seen & d$id != 20], d$id[d$time == 9 & x$seen & d$id != 20])
+    for (j in c(1, 20)) {
+      expect_equal(which(is.na(x$reps[, j]) & x$seen & d$id != j), which(d$time %in% c(7, 9) & x$seen & d$id != j))
+    }
     .tm_all(f, x)
     .tm_quiet(f, 22)
     expect_equal(.tm_says(f), paste(.tm_one, "each of the periods 7, 9"))
@@ -441,19 +462,20 @@ test_that("one never-treated unit in a complete staggered panel is enough to tri
   expect_equal(.tm_says(f), paste(.tm_one, "each of the periods 8, 9, 10"))
 })
 
-test_that("a refit can lose every treated cell, and event times can have no cell in a refit", {
+test_that("every treated cell can rest on the lone unit, and event times can have no cell in a refit", {
   d <- .tm_lone(.tm_panel(rep(list(9:10), 7)), 9:10, 20)
   f <- .tm_jack(d)
   .tm_all(f, .tm_expect(d))
-  expect_equal(which(is.na(f$att.avg.boot)), 20)
+  expect_true(all(is.na(f$att.avg.boot)))
+  expect_true(all(is.na(f$eff.boot[9:10, 1:7, ])))
   expect_true(all(is.na(f$eff.boot[9:10, , 20])))
   d <- .tm_lone(.tm_panel(c(list(3:10), rep(list(8:10), 5))), 9, 20)
   .tm_all(.tm_jack(d), .tm_expect(d))                        # only unit 1 has event times 4 to 8
 })
 
-test_that("the tables of estimand() give no value for a refit that lacks one of their cells", {
-  d <- .tm_lone(.tm_panel(.tm_stay), 9, 20)
-  for (m in list(list(method = "fe"), list(method = "gsynth", r = 0))) {
+test_that("the tables of estimand() have no standard error where a cell rests on the lone unit", {
+  lone <- .tm_lone(.tm_panel(.tm_stay), 9, 20)
+  for (m in list(list(method = "fe"), list(method = "gsynth", r = 0))) for (d in list(lone, .tm_panel(.tm_stay))) {
     f <- do.call(.tm_jack, c(list(d), m))
     x <- .tm_expect(d, never = m$method == "gsynth")
     tab <- function(...) suppressMessages(estimand(f, ...))[, c("estimate", "se")]
@@ -466,32 +488,35 @@ test_that("the tables of estimand() give no value for a refit that lacks one of 
     ratio <- function(fun) lapply(1:5, function(s) {
       k <- which(tr & d$on == s)
       list(est = fun(x$full[k], d$Y[k]),
-           reps = vapply(1:22, function(j) fun(x$reps[k[d$id[k] != j], j], d$Y[k[d$id[k] != j]]), 0))
+           reps = vapply(1:22, function(j) {
+             if (any(x$lone[k])) NA_real_ else fun(x$reps[k[d$id[k] != j], j], d$Y[k[d$id[k] != j]])
+           }, 0))
     })
     .tm_table(tab("aptt", "event.time"), ratio(function(e, y) sum(e) / sum(y - e)))
     .tm_table(tab("log.att", "event.time"), ratio(function(e, y) mean(log(y) - log(y - e))))
   }
 })
 
-test_that("effect() and att.cumu() add up only refits that have every event time", {
-  d <- .tm_lone(.tm_panel(.tm_stay), 9, 20)
-  f <- .tm_jack(d)
-  x <- .tm_expect(d)
-  by <- lapply(1:5, function(s) .tm_mean(x, d$D == 1 & d$on == s))
-  upto <- function(k, w) {
-    n <- vapply(1:22, function(j) vapply(1:k, function(s) sum(d$D == 1 & d$on %in% s & d$id != j), 0), numeric(k))
-    r <- do.call(rbind, lapply(by[1:k], `[[`, "reps"))
-    e <- vapply(by[1:k], `[[`, 0, "est")
-    n0 <- vapply(1:k, function(s) sum(d$D == 1 & d$on %in% s), 0)
-    if (!w) list(est = sum(e), reps = colSums(r))
-    else list(est = k * stats::weighted.mean(e, n0), reps = k * colSums(matrix(n, k) * r) / colSums(matrix(n, k)))
-  }
-  quiet <- suppressMessages
-  .tm_table(quiet(effect(f, cumu = FALSE, plot = FALSE))$effect.est.att, by)
-  .tm_table(quiet(effect(f, cumu = TRUE, plot = FALSE))$effect.est.att, lapply(1:5, upto, w = FALSE))
-  for (w in c(FALSE, TRUE)) {
-    r <- quiet(att.cumu(f, period = c(1, 5), weighted = w))
-    .tm_table(r[, c("catt", "S.E.")], lapply(1:5, upto, w = w))
+test_that("effect() and att.cumu() have no standard error from the first event time that rests on the lone unit", {
+  for (d in list(.tm_lone(.tm_panel(.tm_stay), 9, 20), .tm_panel(.tm_stay))) {
+    f <- .tm_jack(d)
+    x <- .tm_expect(d)
+    by <- lapply(1:5, function(s) .tm_mean(x, d$D == 1 & d$on == s))
+    upto <- function(k, w) {
+      n <- vapply(1:22, function(j) vapply(1:k, function(s) sum(d$D == 1 & d$on %in% s & d$id != j), 0), numeric(k))
+      r <- do.call(rbind, lapply(by[1:k], `[[`, "reps"))
+      e <- vapply(by[1:k], `[[`, 0, "est")
+      n0 <- vapply(1:k, function(s) sum(d$D == 1 & d$on %in% s), 0)
+      if (!w) list(est = sum(e), reps = colSums(r))
+      else list(est = k * stats::weighted.mean(e, n0), reps = k * colSums(matrix(n, k) * r) / colSums(matrix(n, k)))
+    }
+    quiet <- suppressMessages
+    .tm_table(quiet(effect(f, cumu = FALSE, plot = FALSE))$effect.est.att, by)
+    .tm_table(quiet(effect(f, cumu = TRUE, plot = FALSE))$effect.est.att, lapply(1:5, upto, w = FALSE))
+    for (w in c(FALSE, TRUE)) {
+      r <- quiet(att.cumu(f, period = c(1, 5), weighted = w))
+      .tm_table(r[, c("catt", "S.E.")], lapply(1:5, upto, w = w))
+    }
   }
 })
 
@@ -500,8 +525,11 @@ test_that("weighted averages and group averages follow the rule", {
   f <- .tm_jack(d, W.agg = "w")
   x <- .tm_expect(d)
   .tm_all(f, x, w = "w")
+  ## only group 2, the units treated from period 8 on, has effects in period 9
+  d$g <- 1 + d$id %in% 5:7
   f <- .tm_jack(d, group = "g")
   .tm_table(f$est.group.att, lapply(1:2, function(g) .tm_mean(x, d$D == 1 & d$g == g)))
+  expect_equal(unname(is.na(f$est.group.att[, "S.E."])), c(FALSE, TRUE))
   for (g in 1:2) {
     by <- lapply(f$group.output[[g]]$time.on, function(s) .tm_mean(x, .tm_ever(d) & d$g == g & d$on %in% s))
     .tm_table(f$est.group.output[[g]]$att.on, by)
@@ -517,15 +545,16 @@ test_that("placebo and carryover tests follow the rule, and held-out cells are n
   mixed <- .tm_lone(d, 7, c(5:8, 20))
   for (z in list(alone, mixed)) {
     f <- .tm_jack(z, placeboTest = TRUE, placebo.period = c(-1, 0))
-    p <- .tm_mean(.tm_expect(z, function(q) .tm_ols(q, held = .tm_ever(q) & q$on %in% -1:0)), held)
-    expect_equal(which(is.na(p$reps)), if (identical(z, mixed)) 20L else integer(0))
+    p <- .tm_mean(.tm_expect(z, function(q) .tm_ols(q, held = .tm_ever(q) & q$on %in% -1:0), held = held), held)
+    expect_equal(sum(is.na(p$reps)), if (identical(z, mixed)) 22 else 0)
     .tm_table(f$est.placebo, list(p))
     .tm_draws(f$att.placebo.boot, list(p))
     expect_equal(.tm_says(f), paste(.tm_one, "period 7"))
   }
   z <- .tm_lone(.tm_panel(.tm_leave), 9, 20)
   f <- .tm_jack(z, carryoverTest = TRUE, carryover.period = c(1, 2))
-  p <- .tm_mean(.tm_expect(z, function(q) .tm_ols(q, held = .tm_ever(q) & q$off %in% 1:2)), .tm_ever(z) & z$off %in% 1:2)
+  held <- .tm_ever(z) & z$off %in% 1:2
+  p <- .tm_mean(.tm_expect(z, function(q) .tm_ols(q, held = .tm_ever(q) & q$off %in% 1:2), held = held), held)
   .tm_table(f$est.carryover, list(p))
   .tm_draws(f$att.carryover.boot, list(p))
 })
@@ -541,7 +570,7 @@ test_that("method cfe gives the tables of method fe with a balanced sample, weig
     w <- if (info %in% c("W", "W.agg")) "v"
     d <- .tm_lone(p, 9, if (rm) c(1:3, 13) else 13)
     removed <- function(q) rm & q$D == 0 & q$off %in% 1
-    x <- .tm_expect(d, function(q) .tm_ols(q, held = removed(q), w = if (info == "W") "v"))
+    x <- .tm_expect(d, function(q) .tm_ols(q, held = removed(q), w = if (info == "W") "v"), held = removed(d))
     if (rm) x$d$off <- d$off - 1                               # the removed period counts as part of the spell
     fits <- lapply(c("fe", "cfe"), function(m) do.call(.tm_jack, c(list(d, method = m, r = 0), o)))
     for (f in fits) {
@@ -555,7 +584,7 @@ test_that("method cfe gives the tables of method fe with a balanced sample, weig
       }
       if (rm) {
         carry <- .tm_mean(x, removed(d))
-        expect_equal(which(is.na(carry$reps)), 13)
+        expect_true(all(is.na(carry$reps)))
         .tm_table(f$est.carry.att, list(carry), info)
       }
     }
@@ -599,12 +628,12 @@ test_that("the balanced sample and leave-one-period-out estimates follow the rul
   .tm_table(f$est.balance.att, by)
   .tm_draws(f$balance.att.boot, by)
   .tm_table(f$est.balance.avg, list(.tm_mean(x, d$on %in% 1:3)))
-  ## a refit that lost only cells before treatment still has the average over treatment
+  ## when only cells before treatment rest on the lone unit, the average over treatment has a standard error
   d <- .tm_lone(.tm_panel(.tm_stay), 4, 20, never = TRUE)
   x <- .tm_expect(d, never = TRUE)
   avg <- .tm_mean(x, d$on %in% 1:3)
   by <- lapply(-2:3, function(s) .tm_mean(x, .tm_ever(d) & d$on %in% s))
-  expect_equal(vapply(by, function(m) sum(is.na(m$reps)), 0), c(0, 1, 0, 0, 0, 0))
+  expect_equal(vapply(by, function(m) sum(is.na(m$reps)), 0), c(0, 22, 0, 0, 0, 0))
   expect_false(anyNA(avg$reps))
   for (m in c("gsynth", "cfe")) {
     f <- .tm_jack(d, method = m, r = 0, time.component.from = .tm_nt, balance.period = c(-2, 3))
@@ -617,9 +646,10 @@ test_that("the balanced sample and leave-one-period-out estimates follow the rul
   d$Y[d$time == 5 & d$id > 7 & d$id != 20] <- NA
   f <- .tm_jack(d, loo = TRUE)
   by <- lapply(-4:0, function(s) {
-    .tm_mean(.tm_expect(d, function(q) .tm_ols(q, held = .tm_ever(q) & q$on %in% s)), d$on %in% s & .tm_ever(d))
+    held <- d$on %in% s & .tm_ever(d)
+    .tm_mean(.tm_expect(d, function(q) .tm_ols(q, held = .tm_ever(q) & q$on %in% s), held = held), held)
   })
-  expect_equal(which(is.na(by[[5]]$reps)), 20)
+  expect_equal(vapply(by, function(m) sum(is.na(m$reps)), 0), c(0, 0, 0, 0, 20))
   .tm_table(f$pre.est.att, by)
   .tm_draws(f$pre.att.boot, by)
   said <- "In the leave-one-period-out fits (loo), only one"
@@ -661,7 +691,7 @@ test_that("covariates, absent rows, labels, row order and keep.sims make no diff
   .tm_table(b$est.avg, list(.tm_mean(.tm_expect(d), d$D == 1)))
 })
 
-test_that("estimates do not move, and other fits say and change nothing", {
+test_that("estimates do not move, the bootstrap follows the rule, and other fits say and change nothing", {
   d <- .tm_lone(.tm_panel(.tm_leave), 9, 20)
   e <- .tm_ols(d)
   att <- mean(e[d$D == 1])
@@ -669,9 +699,14 @@ test_that("estimates do not move, and other fits say and change nothing", {
   boot <- .tm_boot(d)
   two <- .tm_jack(.tm_lone(.tm_panel(.tm_leave), 9, c(20, 21)))
   for (f in list(plain, boot, .tm_jack(d))) expect_equal(f$att.avg, att, tolerance = 1e-6)
-  for (f in list(plain, boot, two)) expect_equal(.tm_says(f), "")
-  expect_equal(as.numeric(boot$att.avg.boot), .tm_draw_means(boot, d), tolerance = 1e-10)
-  .tm_all(two, .tm_expect(.tm_lone(.tm_panel(.tm_leave), 9, c(20, 21))))
+  for (f in list(plain, two)) expect_equal(.tm_says(f), "")
+  expect_equal(.tm_says(boot), paste(.tm_one, "period 9"))
+  expect_true(all(is.na(boot$att.avg.boot)) && all(is.na(boot$est.avg[1, -1])))
+  z <- .tm_lone(.tm_panel(.tm_leave), 9, c(20, 21))
+  .tm_all(two, .tm_expect(z))
+  boot <- .tm_boot(z)
+  expect_equal(.tm_says(boot), "")
+  expect_equal(as.numeric(boot$att.avg.boot), .tm_draw_means(boot, z), tolerance = 1e-10)
   ## nobody but unit 20 has an outcome in period 9: no effect rests on it
   d$Y[d$time == 9 & d$id != 20] <- NA
   f <- .tm_jack(d)
@@ -695,7 +730,7 @@ test_that("without a lone unit, the jackknife gives the numbers of the version b
 test_that("a model with nothing estimated by period loses nothing, matrix completion does", {
   d <- .tm_lone(.tm_panel(.tm_stay), 9, 20)
   by_unit <- function(z) z$Y - tapply(ifelse(z$D == 0, z$Y, NA), z$id, mean, na.rm = TRUE)[as.character(z$id)]
-  x <- .tm_expect(d, by_unit)
+  x <- .tm_expect(d, by_unit, by_period = FALSE)
   for (m in list(list(method = "fe"), list(method = "ife", r = 0), list(method = "gsynth", r = 0),
                  list(method = "cfe", r = 0), list(method = "cfe", r = 0, time.component.from = .tm_nt))) {
     f <- do.call(.tm_jack, c(list(d, force = "unit"), m))
@@ -708,11 +743,11 @@ test_that("a model with nothing estimated by period loses nothing, matrix comple
   for (force in c("unit", "none")) {
     f <- .tm_jack(d, method = "mc", lambda = 0.05, force = force, tol = 1e-7)
     expect_equal(.tm_says(f), paste(.tm_one, "period 9"), info = force)
-    expect_equal(which(is.na(f$att.avg.boot)), 20, info = force)
+    expect_true(all(is.na(f$att.avg.boot)), info = force)
   }
 })
 
-test_that("Y.avg: the lost cells matter for the mean prediction, not for the mean outcome", {
+test_that("Y.avg: the lone unit matters for the mean prediction, not for the mean outcome", {
   d <- .tm_lone(.tm_panel(.tm_stay), 9, 20)
   f <- .tm_jack(d)
   x <- .tm_expect(d)
@@ -720,6 +755,7 @@ test_that("Y.avg: the lost cells matter for the mean prediction, not for the mea
   half <- function(m) stats::qnorm(0.975) * vapply(m, .tm_se, 0)
   over <- function(x) lapply(1:3, function(s) .tm_mean(x, d$D == 1 & d$on == s))
   outcome <- x
+  outcome$lone[] <- FALSE
   outcome$full <- d$Y
   outcome$reps <- sapply(1:22, function(j) ifelse(d$id == j, NA, d$Y))
   prediction <- x
@@ -729,7 +765,7 @@ test_that("Y.avg: the lost cells matter for the mean prediction, not for the mea
   expect_equal(y$treated, vapply(m, `[[`, 0, "est"), tolerance = 1e-8)
   expect_equal((y$upper.tr - y$lower.tr) / 2, half(m), tolerance = 1e-6)
   m <- over(prediction)
-  expect_equal(lapply(m, function(a) which(is.na(a$reps))), list(integer(0), 20L, integer(0)))
+  expect_equal(lapply(m, function(a) which(is.na(a$reps))), list(integer(0), 1:22, integer(0)))
   expect_equal((y$upper.ct - y$lower.ct) / 2, half(m), tolerance = 1e-5)
 })
 
@@ -744,7 +780,8 @@ test_that("with a binary outcome the refit without the lone unit is left out as 
   expect_match(attr(f, "said"), "1 of 30 jackknife replicates failed")
   expect_length(attr(f, "warned"), 0)
   expect_length(f$att.avg.boot, 29)
-  expect_false(anyNA(f$att.avg.boot))
+  expect_true(all(is.na(f$att.avg.boot)) && all(is.na(f$est.avg[1, -1])))
+  expect_false(is.na(f$est.avg[1, 1]))
 })
 
 ## == 3. Treated units without an outcome before their first treatment ==============
@@ -856,15 +893,25 @@ test_that("jackknife and bootstrap draws leave such units out", {
 .tm_only <- .tm_lone(.tm_panel(.tm_stay), 4, 20, never = TRUE)
 .tm_only$Y[.tm_only$id == 1 & .tm_only$time %in% c(1:3, 5)] <- NA
 
-test_that("a refit that loses the only pre-treatment outcomes of a unit has no effects for it", {
+test_that("the effects of a unit rest on the one unit that its only pre-treatment outcome needs", {
+  ## unit 1's only outcome before treatment is in period 4, where unit 20 is the only
+  ## never-treated unit, so no refit without unit 20 has an effect of unit 1
   d <- .tm_only
   x <- .tm_expect(d, never = TRUE)
-  expect_true(all(is.na(x$reps[d$id == 1, 20])))
+  one <- d$id == 1
+  tr <- d$D == 1 & x$seen
+  expect_true(all(is.na(x$reps[one, 20])))
+  expect_false(anyNA(x$reps[tr & !one, 20]))
+  x$lone <- x$lone | one
+  x$reps[one, ] <- NA
   for (m in c("gsynth", "cfe")) {
     f <- .tm_jack(d, method = m, r = 0, time.component.from = .tm_nt)
+    expect_identical(which(.tm_cells(f, d, f$lone.cells) == 1 & tr), which(one & tr), info = m)
     .tm_all(f, x, info = m)
     .tm_quiet(f, 22, info = m)
+    ## the averages with unit 1 have no standard error, those without it have the usual one
     by_period <- lapply(6:10, function(p) .tm_mean(x, d$D == 1 & d$time == p))
+    expect_identical(is.na(vapply(by_period, .tm_se, 0)), 6:10 %in% d$time[one & tr], info = m)
     .tm_table(estimand(f, "att", "calendar.time")[, c("estimate", "se")], by_period, info = m)
   }
 })

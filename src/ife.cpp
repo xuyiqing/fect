@@ -82,7 +82,8 @@ List inter_fe(const arma::mat& Y, const arma::cube& X, int r, int force, const a
 
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (arma::accu(abs(XX.slice(i))) < 1e-5) {
+    // j: the covariate's place in X
+    if (arma::accu(abs(XX.slice(i))) <= 1e-13 * arma::accu(abs(X.slice(j)))) {
       XX.shed_slice(i);
       mu_X.shed_row(i);
       alpha_X.shed_col(i);
@@ -345,11 +346,7 @@ List inter_fe_ub(
   int flag_var;
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (use_weight == 1) {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    } else {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    }
+    flag_var = !XX.slice(i).is_zero() ? 0 : 1; // whatever its unit of measurement
     if (flag_var) {
       XX.shed_slice(i);
       X_invar(j, 0) = 1;
@@ -374,12 +371,20 @@ List inter_fe_ub(
       }
     }
   }
+  arma::mat Y0_use = Y0;
+  double mean_Y = 0;
+  // (an unweighted fit without factors starts at its solution)
+  if (r > 0 || (use_weight == 1 && (p1 > 0 || force > 0))) {
+    mean_Y = center_outcome(YY, Y0_use, I, fit_init);
+  }
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
+
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
       // add fe ; inter fe ; iteration
       List fe_ad_inter =
-          fe_ad_inter_iter(YY, Y0, I, W, force, 0, r, 0, 0, tol, max_iter, fit_init);
+          fe_ad_inter_iter(YY, Y0_use, I, W, force, 0, r, 0, 0, tol, max_iter, fit_init);
       mu = as<double>(fe_ad_inter["mu"]);
       U = as<arma::mat>(fe_ad_inter["e"]);
       fit = as<arma::mat>(fe_ad_inter["fit"]);
@@ -405,7 +410,7 @@ List inter_fe_ub(
         fit.fill(mu);
       } else {
         // add fe; iteration
-        List fe_ad = fe_ad_iter(YY, Y0, I, W, force, tol, max_iter);
+        List fe_ad = fe_ad_iter(YY, Y0_use, I, W, force, tol, max_iter);
         mu = as<double>(fe_ad["mu"]);
         U = as<arma::mat>(fe_ad["e"]);
         fit = as<arma::mat>(fe_ad["fit"]);
@@ -430,7 +435,7 @@ List inter_fe_ub(
 
     if (r == 0) {
       // add fe, covar; iteration
-      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0, I, beta0, W, force, tol,
+      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force, tol,
                                     max_iter);
       mu = as<double>(fe_ad["mu"]);
       beta = as<arma::mat>(fe_ad["beta"]);
@@ -448,7 +453,7 @@ List inter_fe_ub(
     } else if (r > 0) {
       // add, covar, interactive, iteration
       List fe_ad_inter_covar = fe_ad_inter_covar_iter(
-          XX, invXX, YY, Y0, I, W, beta0, force, 0, r, 0, 0, tol, max_iter, fit_init);
+          XX, invXX, YY, Y0_use, I, W, beta0, force, 0, r, 0, 0, tol, max_iter, fit_init);
       mu = as<double>(fe_ad_inter_covar["mu"]);
       beta = as<arma::mat>(fe_ad_inter_covar["beta"]);
       U = as<arma::mat>(fe_ad_inter_covar["e"]);
@@ -471,6 +476,10 @@ List inter_fe_ub(
       iter_cap = as<int>(fe_ad_inter_covar["max_iter"]);
     }
   }
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
+  mu += mean_Y;
+  fit += mean_Y;
+
   /* sigma2 and IC */
   // number of estimated parameters
   double np = r * (N + T) - pow(double(r), 2) + p1 + 1;

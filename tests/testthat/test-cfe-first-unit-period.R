@@ -29,6 +29,23 @@ cfe_fit_Z <- function(data, ...) {
                se = FALSE, parallel = FALSE, ...)
 }
 
+## The regression on the untreated observations, for a panel sorted by unit and
+## period: unit and period effects and the columns of `X`. Returns every cell's
+## outcome minus its prediction (periods x units).
+ls_dummies <- function(x) outer(as.character(x), as.character(sort(unique(x))), "==") + 0
+ls_gap <- function(d, X) {
+    M <- cbind(ls_dummies(d$id), ls_dummies(d$time)[, -1], X)
+    use <- d$D == 0
+    b <- lm.fit(M[use, ], d$Y[use], tol = 1e-9)$coefficients
+    b[is.na(b)] <- 0
+    matrix(d$Y - M %*% b, length(unique(d$time)))
+}
+## a trend of each unit
+ls_trends <- function(d, Q) {
+    Q <- as.matrix(Q)
+    do.call(cbind, lapply(seq_len(ncol(Q)), function(k) ls_dummies(d$id) * Q[, k]))
+}
+
 test_that("Q.type = 'linear': relabeling units 1 and 2 of an unbalanced panel does not change the fit", {
 
   skip_on_cran()
@@ -225,114 +242,59 @@ test_that("fect_mspe() with CFE: a hidden cell in unit 1 scores like a hidden ce
     expect_lt(abs(mspe1 - mspe2) / mspe2, 0.01)
 })
 
-test_that("balanced panels: CFE fits equal fect 2.4.7 at fad9f72", {
+test_that("balanced panels: CFE fits equal least squares on the untreated observations", {
 
   skip_on_cran()
 
-    ## Reference values from the fad9f72 build (before the #168 fix). The
-    ## fix changes nothing on a balanced panel, so these hold to rounding.
-    check_ref <- function(fit, ref, tol = 1e-10) {
-        e <- fit$eff
-        expect_equal(fit$att.avg, ref$att.avg, tolerance = tol)
-        expect_equal(as.numeric(fit$beta), ref$beta, tolerance = tol)
-        expect_equal(head(as.numeric(fit$att), 8), ref$att.head, tolerance = tol)
-        expect_equal(tail(as.numeric(fit$att), 8), ref$att.tail, tolerance = tol)
-        expect_equal(sum(e, na.rm = TRUE), ref$eff.sum, tolerance = tol)
-        expect_equal(sum(e^2, na.rm = TRUE), ref$eff.sumsq, tolerance = tol)
-        expect_equal(as.numeric(e[ref$cells]), ref$eff.cells, tolerance = tol)
-        expect_equal(fit$mu, ref$mu, tolerance = tol)
-        expect_equal(fit$sigma2, ref$sigma2, tolerance = tol)
-        if (!is.null(ref$gamma.sum)) {
-            expect_equal(dim(fit$gamma[[1]]), ref$gamma.dim)
-            expect_equal(sum(sapply(fit$gamma, sum)), ref$gamma.sum, tolerance = tol)
-        }
-        if (!is.null(ref$kappa.sum)) {
-            expect_equal(dim(fit$kappa[[1]]), ref$kappa.dim)
-            expect_equal(sum(sapply(fit$kappa, sum)), ref$kappa.sum, tolerance = tol)
-        }
+    ## The constant, the unit effects and the loadings can be split in more than
+    ## one way when the model has Z or Q, so their sum is checked, not each part.
+    check_ls <- function(d, gap, form, x, parts, ...) {
+        fit <- function(...) fect::fect(form, data = d, index = c("id", "time"), method = "cfe",
+                                        force = "two-way", se = FALSE, parallel = FALSE, ...)
+        D <- matrix(d$D, nrow(gap))
+        f <- fit(..., tol = 1e-10, max.iteration = 20000)
+        expect_lt(max(abs(f$eff - gap)), 1e-6)
+        expect_equal(f$att.avg, mean(gap[D == 1]), tolerance = 1e-8)
+        expect_equal(f$sigma2, sum(gap[D == 0]^2) / (sum(D == 0) - sum(dim(D)) + 1 - length(x)),
+                     tolerance = 1e-8)
+        whole <- c(f$mu) + outer(c(f$xi), c(f$alpha), "+") + parts(f)
+        for (k in seq_along(x)) whole <- whole + f$beta[k] * matrix(d[[x[k]]], nrow(gap))
+        expect_lt(max(abs(f$Y.ct - whole)), 1e-8)
+        ## the default tolerance stops a little earlier
+        g <- fit(...)
+        expect_lt(max(abs(g$eff - gap)), 0.01)
+        expect_lt(abs(g$att.avg - mean(gap[D == 1])), 1e-3)
+        f
     }
 
-    ## sim_linear, Q.type = "linear" (kappa = unit)
     data("sim_linear", package = "fect")
-    f.lin <- cfe_fit(sim_linear, Q.type = "linear")
-    check_ref(f.lin, list(
-        att.avg = 1.0063569035047,
-        beta = NA_real_,
-        att.head = c(-0.183835693496005, 0.00359135376966502, 0.0560619917779327,
-                     -0.0459895537361852, -0.114562704090964, -0.0750284960741648,
-                     0.14968868087801, -0.0469812366425354),
-        att.tail = c(1.00013199249428, 0.907085902279136, 0.859211735385822,
-                     0.839880199683731, 1.02042857318795, 1.00374237565241,
-                     1.10102069456438, 1.160975750146),
-        eff.sum = 805.084898962493,
-        eff.sumsq = 10623.3204349965,
-        cells = c(1, 7, 101, 555, 1234, 2500, 3333, 4444, 5001, 10000),
-        eff.cells = c(-1.61270007157651, 1.52651628833197, -1.57338015621887,
-                      -1.01579280973044, -0.0994957954243603, 1.81973738424735,
-                      0.363341199544323, -0.164021136763681, -1.49680153797685,
-                      -0.170885926839005),
-        kappa.sum = -0.0812435770817471,
-        kappa.dim = c(1L, 200L),
-        mu = 0.642453271170292,
-        sigma2 = 0.997109733055106
-    ))
+    d <- sim_linear[order(sim_linear$id, sim_linear$time), ]
+    trend <- function(f) outer(sort(unique(d$time)), f$kappa[[1]][1, ])
+    f.lin <- check_ls(d, ls_gap(d, ls_trends(d, d$time / 50)), Y ~ D, NULL, trend, Q.type = "linear")
+    expect_equal(dim(f.lin$kappa[[1]]), c(1L, 200L))
+
+    ## simdata, Z = "L1" (gamma = period)
+    data("simdata", package = "fect")
+    s <- simdata[order(simdata$id, simdata$time), ]
+    Z <- s$L1[!duplicated(s$id)]
+    f.z <- check_ls(s, ls_gap(s, cbind(s$X1, s$X2, s$L1 * ls_dummies(s$time))), Y ~ D + X1 + X2,
+                    c("X1", "X2"), function(f) outer(f$gamma[[1]][, 1], Z), Z = "L1")
+    expect_equal(dim(f.z$gamma[[1]]), c(35L, 1L))
 
     ## sim_trend, Q.type = "bspline" (kappa = unit). The fifth B-spline
     ## column is supported only on periods 35-50 and treatment starts in
     ## 41, so each treated unit's loading on it is identified only from
     ## imputed cells and the EM contracts at 0.9996 per iteration (#173).
-    ## The fit stops at max.iteration = 5000 on fad9f72 as well; the
-    ## literals are the 5,001-iteration values of that computation, and
-    ## the suppressed warnings are the #173 diagnostic and the
-    ## max.iteration notes (asserted in test-cfe-q-identification.R).
+    ## The fit stops at max.iteration = 5000; the suppressed warnings are the
+    ## #173 diagnostic and the max.iteration notes (asserted in
+    ## test-cfe-q-identification.R). The never-treated units are fitted by then.
     data("sim_trend", package = "fect")
+    d <- sim_trend[order(sim_trend$id, sim_trend$time), ]
+    gap <- ls_gap(d, ls_trends(d, splines::bs(d$time, df = 5, degree = 3)))
     f.bs <- suppressWarnings(cfe_fit(sim_trend, Q.type = "bspline"))
-    check_ref(f.bs, list(
-        att.avg = 0.310195845422441,
-        beta = NA_real_,
-        att.head = c(-0.0929360402146247, 0.0730352991726366, 0.105984560584928,
-                     -0.0136984865535476, -0.0980568705166484, -0.0725041077952142,
-                     0.139994333172511, -0.0671710214019835),
-        att.tail = c(0.652666024692629, 0.458918055005335, 0.295323213530783,
-                     0.144199727447466, 0.175834728581284, -0.00793453074883486,
-                     -0.0969558148985681, -0.243562808645487),
-        eff.sum = 248.16689085489,
-        eff.sumsq = 158838.255048992,
-        cells = c(1, 7, 101, 555, 1234, 2500, 3333, 4444, 5001, 10000),
-        eff.cells = c(-0.102805522178803, 0.852037973092854, -0.976288692386803,
-                      -0.770714328547949, 0.143793860012085, -21.1861265950661,
-                      0.520571360170945, -0.175102572540672, -0.378049588006472,
-                      -0.550182490706395),
-        kappa.sum = -5.04636707638765,
-        kappa.dim = c(5L, 200L),
-        mu = 0.305693592397544,
-        sigma2 = 0.902347664251554
-    ))
-
-    ## simdata, Z = "L1" (gamma = period)
-    data("simdata", package = "fect")
-    f.z <- fect::fect(Y ~ D + X1 + X2, data = simdata, index = c("id", "time"),
-                      method = "cfe", force = "two-way", Z = "L1",
-                      se = FALSE, parallel = FALSE)
-    check_ref(f.z, list(
-        att.avg = 3.07586120630162,
-        beta = c(1.0246398775412, 2.9436414420185),
-        att.head = c(-2.07355905213599, -0.284089376432536, -0.729116858884357,
-                     -0.884553780481902, -1.12167473648319, -1.41526881360137,
-                     -1.14630260083652, -0.996191864359285),
-        att.tail = c(12.4121712865802, 9.63287716125647, 12.9780776522333,
-                     8.8958394253501, 10.9707732761286, 12.6592651579873,
-                     9.37764854237341, 9.10230042374602),
-        eff.sum = 4623.08033271483,
-        eff.sumsq = 81728.6358836961,
-        cells = c(1, 7, 101, 555, 1234, 2500, 3333, 4444, 5001, 7000),
-        eff.cells = c(-3.89234750725061, 2.51367184458521, 9.59112414478024,
-                      3.28998404092541, -0.700198622198422, 3.04987865093685,
-                      0.765829543561081, 6.23747648742699, -1.47105734151522,
-                      1.86142496538101),
-        gamma.sum = 16.3761223493663,
-        gamma.dim = c(35L, 1L),
-        mu = 13.5816094749365,
-        sigma2 = 7.88527351032461
-    ))
+    expect_equal(dim(f.bs$kappa[[1]]), c(5L, 200L))
+    never <- colSums(matrix(d$D, 50)) == 0
+    expect_lt(max(abs(f.bs$eff - gap)[, never]), 0.01)
+    expect_lt(max(abs(f.bs$eff - gap)[1:40, !never]), 0.25)
+    expect_lt(abs(f.bs$att.avg - mean(gap[matrix(d$D, 50) == 1])), 0.15)
 })

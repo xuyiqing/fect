@@ -272,7 +272,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
     # balance effect
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         denom.balance <- sum(D[complete.index2])
         att.avg.balance <- if (denom.balance > 0) {
             sum(eff[complete.index2] * D[complete.index2]) / denom.balance
@@ -502,7 +502,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
                 balance.att.placebo <- balance.att[balance.placebo.pos]
             } else {
                 balance.placebo.pos <- which(balance.time >= placebo.period[1] & balance.time <= placebo.period[2])
-                balance.att.placebo <- sum(balance.att[balance.placebo.pos] * balance.count[balance.placebo.pos]) / sum(balance.count[balance.placebo.pos])
+                balance.att.placebo <- .range_average(balance.att[balance.placebo.pos], balance.count[balance.placebo.pos])
             }
         }
     }
@@ -514,7 +514,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
             att.placebo <- att.on[placebo.pos]
         } else {
             placebo.pos <- which(time.on >= placebo.period[1] & time.on <= placebo.period[2])
-            att.placebo <- sum(att.on[placebo.pos] * count.on[placebo.pos]) / sum(count.on[placebo.pos])
+            att.placebo <- .range_average(att.on[placebo.pos], count.on[placebo.pos])
         }
 
         if (!is.null(W)) {
@@ -523,7 +523,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
                 att.placebo.W <- att.on.W[placebo.pos.W]
             } else {
                 placebo.pos.W <- which(time.on.W >= placebo.period[1] & time.on.W <= placebo.period[2])
-                att.placebo.W <- sum(att.on.sum.W[placebo.pos.W]) / sum(W.on.sum[placebo.pos.W])
+                att.placebo.W <- .range_ratio(att.on.sum.W[placebo.pos.W], W.on.sum[placebo.pos.W])
             }
         }
     }
@@ -612,7 +612,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
             att.carryover <- att.off[carryover.pos]
         } else {
             carryover.pos <- which(time.off >= carryover.period[1] & time.off <= carryover.period[2])
-            att.carryover <- sum(att.off[carryover.pos] * count.off[carryover.pos]) / sum(count.off[carryover.pos])
+            att.carryover <- .range_average(att.off[carryover.pos], count.off[carryover.pos])
         }
 
         if (!is.null(W)) {
@@ -621,7 +621,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
                 att.carryover.W <- att.off.W[carryover.pos.W]
             } else {
                 carryover.pos.W <- which(time.off.W >= carryover.period[1] & time.off.W <= carryover.period[2])
-                att.carryover.W <- sum(att.off.sum.W[carryover.pos.W]) / sum(W.off.sum[carryover.pos.W])
+                att.carryover.W <- .range_ratio(att.off.sum.W[carryover.pos.W], W.off.sum[carryover.pos.W])
             }
         }
     }
@@ -737,7 +737,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
                 } else {
                     placebo.pos.sub <- which(time.on.sub >= placebo.period[1] & time.on.sub <= placebo.period[2])
                     if (length(placebo.pos.sub) > 0) {
-                        att.placebo.sub <- sum(att.on.sub[placebo.pos.sub] * count.on.sub[placebo.pos.sub]) / sum(count.on.sub[placebo.pos.sub])
+                        att.placebo.sub <- .range_average(att.on.sub[placebo.pos.sub], count.on.sub[placebo.pos.sub])
                     } else {
                         att.placebo.sub <- NULL
                     }
@@ -801,7 +801,7 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
                     } else {
                         carryover.pos.sub <- which(time.off.sub >= carryover.period[1] & time.off.sub <= carryover.period[2])
                         if (length(carryover.pos.sub) > 0) {
-                            att.carryover.sub <- sum(att.off.sub[carryover.pos.sub] * count.off.sub[carryover.pos.sub]) / sum(count.off.sub[carryover.pos.sub])
+                            att.carryover.sub <- .range_average(att.off.sub[carryover.pos.sub], count.off.sub[carryover.pos.sub])
                         } else {
                             att.carryover.sub <- NULL
                         }
@@ -886,6 +886,9 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
 
     if (!is.null(T.on.carry)) {
         out <- c(out, list(carry.att = carry.att, carry.time = carry.time))
+        if (!is.null(W)) {
+            out$carry.att.W <- .weighted_by_time(eff, T.on.carry, W, carry.time)
+        }
     }
 
     if (!is.null(balance.period)) {

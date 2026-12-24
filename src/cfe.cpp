@@ -31,7 +31,6 @@ List complex_fe_ub(
   arma::mat beta;
   arma::mat U;
   double mu = 0;
-  double mu_Y = 0;
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat fit(T, N, arma::fill::zeros);
@@ -55,6 +54,8 @@ List complex_fe_ub(
   /* duplicate data */
   arma::mat YY = Y;
   arma::cube XX = X_covariates;
+  arma::mat Y0_use = Y0;
+  const double mean_Y = center_outcome(YY, Y0_use, I, fit_init);
   /* check if XX has enough variation */
   int p1 = p;
   arma::mat X_invar(p, 1, arma::fill::zeros); // =1 if invar
@@ -62,11 +63,7 @@ List complex_fe_ub(
   int flag_var;
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (use_weight == 1) {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    } else {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    }
+    flag_var = !XX.slice(i).is_zero() ? 0 : 1; // whatever its unit of measurement
     if (flag_var) {
       XX.shed_slice(i);
       X_invar(j, 0) = 1;
@@ -79,18 +76,9 @@ List complex_fe_ub(
   int validX = 1;
   if (p1 == 0) {
     validX = 0;
-    if (force == 0 && r == 0) { // no covariate and force == 0 and r == 0
-      if (use_weight == 1) {
-        mu_Y = accu(YY % WI) / accu(WI);
-        mu = mu_Y;
-        YY = FE_adj(YY - mu_Y, I);
-      } else {
-        mu_Y = accu(YY) / obs;
-        mu = mu_Y;
-        YY = FE_adj(YY - mu_Y, I);
-      }
-    }
   }
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
+
   /* Main Algorithm */
 
   /* starting value:  the OLS estimator */
@@ -108,10 +96,23 @@ List complex_fe_ub(
   arma::mat Q = cfe_period_level(X_Q, "X_Q").t();           // p_q x T
   arma::mat gamma_labels = cfe_period_level(X_gamma, "X_gamma"); // T x p_gamma
 
+  List none; // the model without factors (see take_out())
+  arma::mat beta_start = beta0;
+  if (r > 0) {
+    none = cfe_iter(XX, invXX, X_extra_FE, Z, Q, gamma_labels, kappa_labels,
+                    Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta0, force, 0,
+                    std::max(tol, 1e-3), max_iter, R_NilValue); // a start only
+    take_out(none, I, YY, Y0_use, fit_init);
+    beta_start.zeros();
+  }
+
   List cfe =
       cfe_iter(XX, invXX, X_extra_FE, Z, Q, gamma_labels, kappa_labels,
-                Zgamma_id, kappaQ_id, YY, Y0, I, W, beta0, force, r, tol,
+                Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta_start, force, r, tol,
                 max_iter, fit_init);
+  if (r > 0) {
+    put_back(none, cfe);
+  }
 
   mu = as<double>(cfe["mu"]);
   beta = as<arma::mat>(cfe["beta"]);
@@ -131,6 +132,9 @@ List complex_fe_ub(
     xi = as<arma::mat>(cfe["xi"]);
   }
   niter = as<int>(cfe["niter"]);
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
+  mu += mean_Y;
+  fit += mean_Y;
 
   /* sigma2 and IC */
   // number of estimated parameters
@@ -191,9 +195,7 @@ List complex_fe_ub(
   output["mu"] = mu;
   output["fit"] = fit;
 
-  if (!(force == 0 && r == 0 && p1 == 0)) {
-    output["niter"] = niter;
-  }
+  output["niter"] = niter;
   if (force == 1 || force == 3) {
     output["alpha"] = alpha;
   }

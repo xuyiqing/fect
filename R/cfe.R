@@ -164,15 +164,12 @@ fect_cfe <- function(
 
     ## Q identification (#173): once, before iterating, and not in the
     ## bootstrap replicates. When a Q column is nearly unobserved in a
-    ## kappa group's untreated periods, the EM crawls along that
-    ## direction and its answer is an extrapolation; say so now.
-    q.ident <- NULL
+    ## kappa group's untreated periods, the answer is an extrapolation;
+    ## say so now.
     if (!boot) {
         q.ident <- .cfe_q_identification(X.Q, X.kappa, kappaQ.id, II, force)
-        if (!is.null(q.ident) && q.ident$rate > 0.9) {
-            warning(.cfe_q_identification_message(q.ident, tol), call. = FALSE)
-        } else {
-            q.ident <- NULL
+        if (!is.null(q.ident) && q.ident$rate > 0.9 && any(q.ident$observed < 0.1)) {
+            warning(.cfe_q_identification_message(q.ident), call. = FALSE)
         }
     }
 
@@ -199,23 +196,10 @@ fect_cfe <- function(
 
     ## Convergence check for est.best
     if (!is.null(est.best$niter) && est.best$niter >= max.iteration) {
-        if (is.null(q.ident)) {
-            advice <- "Consider increasing max.iteration or checking data quality."
-        } else {
-            advice <- paste0(
-                "The loading on Q column",
-                if (length(q.ident$flagged) > 1) "s " else " ",
-                paste0("\"", q.ident$flagged, "\"", collapse = ", "),
-                " is nearly unidentified from the observed untreated periods",
-                " (EM rate ", sprintf("%.4f", q.ident$rate),
-                " per iteration; see the warning above). Use a trend",
-                " identified from the pre-treatment periods rather than",
-                " raising max.iteration."
-            )
-        }
         warning(paste0(
             "CFE optimization did not converge within ", max.iteration,
-            " iterations. Results may be unreliable. ", advice
+            " iterations. Results may be unreliable. ",
+            "Consider increasing max.iteration or checking data quality."
         ))
     }
 
@@ -362,7 +346,7 @@ fect_cfe <- function(
     # balance effect
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         denom.balance <- sum(D[complete.index2])
         att.avg.balance <- if (denom.balance > 0) {
             sum(eff[complete.index2] * D[complete.index2]) / denom.balance
@@ -616,11 +600,7 @@ fect_cfe <- function(
                     balance.time >= placebo.period[1] &
                         balance.time <= placebo.period[2]
                 )
-                balance.att.placebo <- sum(
-                    balance.att[balance.placebo.pos] *
-                        balance.count[balance.placebo.pos]
-                ) /
-                    sum(balance.count[balance.placebo.pos])
+                balance.att.placebo <- .range_average(balance.att[balance.placebo.pos], balance.count[balance.placebo.pos])
             }
         }
     }
@@ -634,8 +614,7 @@ fect_cfe <- function(
             placebo.pos <- which(
                 time.on >= placebo.period[1] & time.on <= placebo.period[2]
             )
-            att.placebo <- sum(att.on[placebo.pos] * count.on[placebo.pos]) /
-                sum(count.on[placebo.pos])
+            att.placebo <- .range_average(att.on[placebo.pos], count.on[placebo.pos])
         }
 
         if (!is.null(W)) {
@@ -647,8 +626,7 @@ fect_cfe <- function(
                     time.on.W >= placebo.period[1] &
                         time.on.W <= placebo.period[2]
                 )
-                att.placebo.W <- sum(att.on.sum.W[placebo.pos.W]) /
-                    sum(W.on.sum[placebo.pos.W])
+                att.placebo.W <- .range_ratio(att.on.sum.W[placebo.pos.W], W.on.sum[placebo.pos.W])
             }
         }
     }
@@ -766,10 +744,7 @@ fect_cfe <- function(
                 time.off >= carryover.period[1] &
                     time.off <= carryover.period[2]
             )
-            att.carryover <- sum(
-                att.off[carryover.pos] * count.off[carryover.pos]
-            ) /
-                sum(count.off[carryover.pos])
+            att.carryover <- .range_average(att.off[carryover.pos], count.off[carryover.pos])
         }
 
         if (!is.null(W)) {
@@ -781,8 +756,7 @@ fect_cfe <- function(
                     time.off.W >= carryover.period[1] &
                         time.off.W <= carryover.period[2]
                 )
-                att.carryover.W <- sum(att.off.sum.W[carryover.pos.W]) /
-                    sum(W.off.sum[carryover.pos.W])
+                att.carryover.W <- .range_ratio(att.off.sum.W[carryover.pos.W], W.off.sum[carryover.pos.W])
             }
         }
     }
@@ -917,11 +891,7 @@ fect_cfe <- function(
                             time.on.sub <= placebo.period[2]
                     )
                     if (length(placebo.pos.sub) > 0) {
-                        att.placebo.sub <- sum(
-                            att.on.sub[placebo.pos.sub] *
-                                count.on.sub[placebo.pos.sub]
-                        ) /
-                            sum(count.on.sub[placebo.pos.sub])
+                        att.placebo.sub <- .range_average(att.on.sub[placebo.pos.sub], count.on.sub[placebo.pos.sub])
                     } else {
                         att.placebo.sub <- NULL
                     }
@@ -1004,11 +974,7 @@ fect_cfe <- function(
                                 time.off.sub <= carryover.period[2]
                         )
                         if (length(carryover.pos.sub) > 0) {
-                            att.carryover.sub <- sum(
-                                att.off.sub[carryover.pos.sub] *
-                                    count.off.sub[carryover.pos.sub]
-                            ) /
-                                sum(count.off.sub[carryover.pos.sub])
+                            att.carryover.sub <- .range_average(att.off.sub[carryover.pos.sub], count.off.sub[carryover.pos.sub])
                         } else {
                             att.carryover.sub <- NULL
                         }
@@ -1097,6 +1063,9 @@ fect_cfe <- function(
 
     if (!is.null(T.on.carry)) {
         out <- c(out, list(carry.att = carry.att, carry.time = carry.time))
+        if (!is.null(W)) {
+            out$carry.att.W <- .weighted_by_time(eff, T.on.carry, W, carry.time)
+        }
     }
 
     if (!is.null(balance.period)) {
@@ -1220,30 +1189,27 @@ fect_cfe <- function(
 ## ---------------------------------------------------------------- ##
 ## Q identification diagnostic (#173)
 ## ---------------------------------------------------------------- ##
-## In the kappa step (Kappa() in src/cfe_sub.cpp) each kappa group's
-## mean residual is regressed on Q over all T periods, with the cells
-## fect does not observe (II == 0: treated, missing, placebo) filled by
-## the current fit. A Q column whose mass lies almost entirely in a
-## group's unobserved periods leaves that group's loading identified
-## only from imputed cells. The EM then contracts along that direction
-## at the missing-information rate, the largest eigenvalue of
+## Each kappa group's trends are fitted to the group's observed untreated
+## cells (TrendStep in src/cfe_sub.cpp). A Q column whose mass lies almost
+## entirely in the other periods (II == 0: treated, missing, placebo) rests
+## on a few observed values, and the counterfactual is an extrapolation.
+## The measure is the share of a direction of Q that the group does not
+## observe, at its worst: the largest eigenvalue of
 ##   I - (Q'Q)^{-1} Qobs'Qobs,
 ## where Qobs'Qobs is averaged over the group's units on their observed
-## periods (the largest eigenvalue of (Q'Q)^{-1} Qmis'Qmis). A rate r
-## needs about log(tol) / log(r) iterations to reach tol, and the
-## converged counterfactual is an extrapolation from the few observed
-## values. When force has unit effects the unit intercept, also fit per
-## unit, is added to Q for the rate; it is never reported as a column.
+## periods. When force has unit effects the unit intercept, also fit per
+## unit, is added to Q for it; it is never reported as a column.
 ##
 ## X.Q: T x N x p_q (the same for every unit, #168); X.kappa: T x N x
 ## p_kappa group labels (the same in every period); kappaQ.id: the Q
 ## columns each kappa loads on; II: T x N, 1 at observed untreated
 ## cells; force: 0 none, 1 unit, 2 time, 3 two-way. Cost: N x p_q^2 x T.
 ##
-## Returns NULL without Q, else the worst group: rate, kappa (index and
-## name), units, observed (each Q column's share of squared mass that
-## falls in the group's observed periods, averaged over its units), and
-## flagged (the columns with under 10% observed, or the least observed).
+## Returns NULL without Q, else the worst group (among those with a column
+## under 10% observed, if there are any): rate, kappa (index and name),
+## units, observed (each Q column's share of squared mass that falls in the
+## group's observed periods, averaged over its units), few (is a column under
+## 10%?), and flagged (these columns, or the least observed).
 .cfe_q_identification <- function(X.Q, X.kappa, kappaQ.id, II, force) {
     if (is.null(X.Q) || is.null(X.kappa) || length(dim(X.Q)) != 3 ||
         length(dim(X.kappa)) != 3) {
@@ -1279,6 +1245,19 @@ fect_cfe <- function(
             next
         }
         Qk <- Q[, cols, drop = FALSE]
+        share.of <- colSums(Qk^2)
+        raw <- Qk
+        ## the rate does not depend on the basis; around the mean and with
+        ## columns of length one, trends in calendar years can be inverted
+        if (has.intercept) {
+            Qk <- sweep(Qk, 2, colMeans(Qk))
+        }
+        Qk <- sweep(Qk, 2, pmax(sqrt(colSums(Qk^2)), 1e-9 * sqrt(share.of)), "/")
+        dec <- svd(Qk)
+        Qk <- dec$u[, dec$d > 1e-10, drop = FALSE]
+        if (ncol(Qk) == 0) {
+            next
+        }
         if (has.intercept) {
             Qk <- cbind(Qk, 1)
         }
@@ -1298,12 +1277,14 @@ fect_cfe <- function(
             Ag <- matrix(colMeans(A[g, , drop = FALSE]), p, p)
             M <- diag(p) - QtQ.inv %*% Ag
             rate <- max(Re(eigen(M, only.values = TRUE)$values))
-            if (is.null(worst) || rate > worst$rate) {
-                share <- (diag(Ag) / diag(QtQ))[seq_along(cols)]
-                names(share) <- q.names[cols]
+            share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
+            names(share) <- q.names[cols]
+            ## a group that is hardly observed on one of its columns goes first
+            few <- any(share < 0.1)
+            if (is.null(worst) || few > worst$few || (few == worst$few && rate > worst$rate)) {
                 worst <- list(rate = rate, kappa = k,
                               kappa.name = kappa.names[k],
-                              units = unit.names[g], observed = share)
+                              units = unit.names[g], observed = share, few = few)
             }
         }
     }
@@ -1318,21 +1299,8 @@ fect_cfe <- function(
     worst
 }
 
-## The warning for .cfe_q_identification()'s result at tolerance tol.
-.cfe_q_identification_message <- function(diag, tol) {
-    ## the loop stops when the relative change per iteration, about
-    ## (1 - rate) times the distance to the fixed point, is below tol
-    gap <- 1 - diag$rate
-    iters <- if (gap > 0 && tol < gap) log(tol / gap) / log(diag$rate) else if (gap > 0) 0 else Inf
-    iter.txt <- if (is.finite(iters) && iters > 0) {
-        paste0("about ", format(signif(iters, 2), big.mark = ",",
-                                scientific = FALSE), " iterations")
-    } else if (is.finite(iters)) {
-        paste0("no iterations at all: the change per iteration is already ",
-               "below tol, so the loop stops far from the fixed point")
-    } else {
-        "an unbounded number of iterations"
-    }
+## The warning for .cfe_q_identification()'s result.
+.cfe_q_identification_message <- function(diag) {
     n.flag <- length(diag$flagged)
     col.txt <- paste0("\"", diag$flagged, "\"", collapse = ", ")
     share.txt <- paste0(sprintf("%.1f%%", 100 * diag$observed[diag$flagged]),
@@ -1350,11 +1318,8 @@ fect_cfe <- function(
         col.txt, " is nearly unidentified for ", unit.txt, ": only ",
         share.txt, " of the column's squared mass falls in ",
         if (n.u == 1) "its" else "their", " observed untreated periods, ",
-        "so the loading is fit from imputed cells. The EM contracts by ",
-        sprintf("%.4f", diag$rate), " per iteration along that direction; ",
-        "tol = ", format(tol), " needs ", iter.txt, ", and the ",
-        "counterfactual for those cells is an extrapolation from a few ",
-        "observed values. Use a trend identified from the pre-treatment ",
-        "periods, e.g. Q.type = c(\"linear\", \"quadratic\"), or supply Q."
+        "so the counterfactual for the other periods is an extrapolation from ",
+        "a few observed values. Use fewer trend terms (Q.type), or leave out ",
+        "units with few untreated periods."
     )
 }

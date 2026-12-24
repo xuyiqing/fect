@@ -19,7 +19,9 @@ att.cumu <- function(x, ## a fect object
     end <- catt <- CI.lower <- CI.upper <- NULL
     no.window <- is.null(period)
     if (no.window) {
-        period <- c(1, max(x$time))
+        times <- if (type == "off") x$time.off else x$time
+        if (is.null(times)) stop("No switch-off effect.")
+        period <- c(1, max(times))
     }
 
     if (length(period) != 2) {
@@ -40,7 +42,7 @@ att.cumu <- function(x, ## a fect object
     att <- x$att
     est.att <- x$est.att
 
-    if (!is.null(est.att) && sum(abs(c(x$att.boot)),na.rm = TRUE) != 0) {
+    if (!is.null(est.att)) {
         se <- 1
     }
 
@@ -284,6 +286,7 @@ att.cumu.sub <- function(x, ## a fect object
 
 ## function to get two-sided p-values
 get.pvalue <- function(vec) {
+  if (all(is.na(vec))) return(NA_real_)
   if (NaN%in%vec|NA%in%vec) {
     nan.pos <- is.nan(vec)
     na.pos <- is.na(vec)

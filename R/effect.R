@@ -184,6 +184,17 @@ effect <- function(x, ## a fect object
     }
   }
 
+  # An average with a cell whose effect rests on one untreated unit has no
+  # standard error: no draw shows that unit's error. These are the averages that
+  # change when the effects of such cells do.
+  if (!is.null(catt.boot) && !is.null(x$lone.cells)) {
+    lone <- x$lone.cells[, mask, drop = FALSE]
+    shifted <- getEffect(D, I, eff + lone * (1 + max(abs(eff), na.rm = TRUE)), cumu, period,
+                         W = if (is.null(W.agg)) NULL else W.agg[, mask, drop = FALSE],
+                         T.on = if (is.null(T.on)) NULL else T.on[, mask, drop = FALSE])
+    catt.boot[which(shifted != catt), ] <- NA_real_
+  }
+
   # Function to calculate p-values for non-parametric test
   get.pvalue <- function(vec) {
     if (NaN %in% vec | NA %in% vec) {

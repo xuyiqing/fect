@@ -331,7 +331,7 @@
     W.use,
     W,
     beta0CV.co,
-    X.extra.FE.co.B,
+    X.extra.FE.co.fit,
     X.Z.co,
     X.Q.co,
     X.gamma.co,
@@ -354,13 +354,14 @@
     }
     est.cv.co <- complex_fe_ub(
         YY.co.cv, as.matrix(Y0CV.co[, , ii]), X.co,
-        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
         Zgamma.id, kappaQ.id,
         II.co.cv, W.cv, as.matrix(beta0CV.co[, , ii]),
         r, force = force, cv_tol, max.iteration
     )
     resid_ii <- YY.co[estCV[[ii]]] - est.cv.co$fit[estCV[[ii]]]
     list(
+        capped   = est.cv.co$niter > max.iteration, # stopped before it converged
         resid    = resid_ii,
         time_idx = rep("Control", length(resid_ii)),
         obs_w    = if (!is.null(W)) W.use[estCV[[ii]]] else NULL
@@ -387,10 +388,17 @@
     T.on,
     tr,
     TT,
-    Ntr
+    Ntr,
+    trends = NULL,
+    labels = NULL
 ) {
     pre.cv <- pre; pre.cv[rmCV.tr[[ii]]] <- 0
-    if (r == 0) {
+    if (length(trends) + length(labels) > 0) {
+        fitted.cv <- .fect_treated_fit(
+            U.tr, pre.cv == 1,
+            if (r != 0) F.hat else if (force %in% c(1, 3)) matrix(1, TT, 1),
+            trends, labels)$fit
+    } else if (r == 0) {
         if (force %in% c(1, 3)) {
             alpha.cv <- rep(0, Ntr)
             for (j in 1:Ntr) {
@@ -634,4 +642,67 @@
         "periods, which can judge ranks up to about %d."),
         what, need, train_floor, r.max, capacity, max(capacity %/% 2L - 1L, 0L)))
     capacity
+}
+
+
+## The held-out cells `est` whose prediction the outcomes left in the fold determine.
+## `held` are all cells the fold leaves out. A period effect or a group's effect
+## without another outcome, or without one that is connected to the unit, stays at
+## its starting value, so the error there says nothing about the model. The terms of
+## a cfe model (extra fixed effects, `Z` by blocks of periods, `Q` by groups of
+## units) are looked at together: two sets of groups can each be determined given
+## the other, and not both.
+.fect_cv_known <- function(est, held, II, force = 3, extra = NULL,
+                           X.Z = NULL, X.gamma = NULL, Zgamma.id = NULL,
+                           X.Q = NULL, X.kappa = NULL, kappaQ.id = NULL) {
+    TT <- nrow(II)
+    N  <- ncol(II)
+    left <- II
+    left[held] <- 0
+    known <- .fect_all_identified(.fect_levels(II, left, 0 * II, FALSE, TRUE), TRUE,
+                                  .fect_own_cells(left, 0 * II))
+    number <- function(v) match(v, unique(v), incomparables = NA)
+    unit <- force %in% c(1, 3)
+    period <- force %in% c(2, 3)
+    ## `x`, a matrix with a column for each coefficient of a level; `constant`: the
+    ## model has a constant within each level, so the means of `x` do not matter. An
+    ## orthonormal basis, since a trend in calendar years and its square, or a
+    ## regressor with a large mean, cannot be told apart as they are.
+    level <- value <- list()
+    add <- function(v, x, constant = FALSE) {
+        x <- as.matrix(x)
+        x[is.na(x)] <- 0
+        size <- sqrt(colSums(x^2))
+        if (constant) x <- sweep(x, 2, colMeans(x))
+        left.over <- sqrt(colSums(x^2))
+        x <- sweep(x, 2, left.over, "/")[, left.over > 1e-13 * size, drop = FALSE]
+        if (ncol(x) == 0) return(invisible())
+        x <- qr(x, tol = 1e-9)
+        x <- qr.Q(x)[, seq_len(x$rank), drop = FALSE]
+        v <- number(v)
+        same <- which(vapply(level, identical, logical(1), v))
+        if (length(same) > 0) {
+            value[[same[1]]] <<- cbind(value[[same[1]]], x)
+        } else {
+            level <<- c(level, list(v))
+            value <<- c(value, list(x))
+        }
+    }
+    one <- rep(1, TT * N)
+    for (k in seq_len(if (length(dim(extra)) == 3L) dim(extra)[3] else 0L)) {
+        add(c(extra[, , k]), one)
+    }
+    slices <- function(x, of) matrix(x[, , of], TT * N, length(of))
+    for (k in seq_along(Zgamma.id)) {
+        add(c(X.gamma[, , k]), slices(X.Z, Zgamma.id[[k]]), constant = period)
+    }
+    for (k in seq_along(kappaQ.id)) {
+        add(c(X.kappa[, , k]), slices(X.Q, kappaQ.id[[k]]), constant = unit)
+    }
+    if (length(level) > 0) {
+        if (unit) add(c(col(II)), one)
+        if (period) add(c(row(II)), one)
+        known <- known & determined_cells(c(left == 1), level, value)
+    }
+    est[known[est]]
 }
