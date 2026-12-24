@@ -66,7 +66,7 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
     niter = niter + 1;
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
 
   List result;
   mu = as<double>(Y_fe_ad["mu"]);
@@ -168,7 +168,7 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
     fit_old = fit;
     niter = niter + 1;
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
 
   List result;
   mu = as<double>(ife_inner["mu"]);
@@ -320,7 +320,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
       fit_old = fit;
     }
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
   FE_inter_use = as<arma::mat>(ife_inner["FE_inter_use"]);
   if (arma::accu(abs(FE_inter_use)) < 1e-10) {
     validF = 0;

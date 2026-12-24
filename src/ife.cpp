@@ -376,7 +376,8 @@ List inter_fe_ub(
   }
   arma::mat Y0_use = Y0;
   double mean_Y = 0;
-  if (p1 > 0 || force > 0 || r > 0) {
+  // (an unweighted fit without factors starts at its solution)
+  if (r > 0 || (use_weight == 1 && (p1 > 0 || force > 0))) {
     mean_Y = center_outcome(YY, Y0_use, I, fit_init);
   }
   const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
