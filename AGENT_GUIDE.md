@@ -302,6 +302,8 @@ estimate". The changelog (<https://yiqingxu.org/packages/fect/bb-updates>) has t
 
 - `force = "none"` when the data have unit and period effects: `"mc"` shrinks these effects, and its ATT is biased. `"cfe"` with
   factors can stop at `max.iteration`, with a warning; `"ife"` fits the same model quickly. Keep the unit and period effects.
+- `force = "none"` with `r` set above what the data need: some fits stop at `max.iteration`, with a warning, and their ATT
+  can be far off. Give a range, such as `r = c(0, 5)`, so that cross-validation chooses `r`.
 - `"cfe"` with trends (`Q`, `Q.type`) and factors can stop at `max.iteration`, with a warning, unless
   `force = "two-way"`. Raise `max.iteration` and compare the ATT.
 - `"cfe"` with trends and an extra fixed effect within units (one effect per unit and block of periods, say) needs
