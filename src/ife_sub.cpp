@@ -320,6 +320,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
     }
     if (start.mean_only && (dif <= tolerate || niter > max_iter)) {
       start = ConstantStart();
+      stop_burnin = 1; // (the warm-up of weighted fits belongs to the first stage)
       dif = 1.0;
       niter = 0;
     }
@@ -530,6 +531,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
     }
     if (start.mean_only && (dif <= tolerate || niter > max_iter)) {
       start = ConstantStart();
+      stop_burnin = 1; // (the warm-up of weighted fits belongs to the first stage)
       dif = 1.0;
       niter = 0;
     }
