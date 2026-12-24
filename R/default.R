@@ -246,6 +246,45 @@ fect <- function(
     FALSE
 }
 
+## Z.param and Q.param as a list with, for each grouping, the names of the
+## variables it applies to: list(block = c("Z1", "Z2")). The reverse,
+## list(Z1 = "block", Z2 = "block"), is read, too. (Before 2.5.4 only the reverse
+## was, although the documentation gave the first form, and of two variables with
+## the same grouping only the first entered the model.)
+.cfe_param <- function(param, vars, groups, arg, var.arg, group.arg) {
+    if (is.null(param)) return(NULL)
+    if (is.null(vars)) {
+        stop("\"", arg, "\" needs the variables in \"", var.arg, "\".", call. = FALSE)
+    }
+    form <- paste0(arg, " = list(", if (is.null(groups)) "grouping" else groups[1],
+                   " = \"", vars[1], "\")")
+    param <- lapply(as.list(param), as.character)
+    if (is.null(names(param)) || any(names(param) == "")) {
+        stop("\"", arg, "\" must be a list with names, such as ", form, ".", call. = FALSE)
+    }
+    if (all(names(param) %in% vars) && !all(unlist(param) %in% vars)) {
+        param <- split(rep(names(param), lengths(param)),
+                       factor(unlist(param), levels = unique(unlist(param))))
+    }
+    q <- function(x) paste0("\"", x, "\"", collapse = ", ")
+    unknown <- setdiff(unlist(param), vars)
+    if (length(unknown) > 0) {
+        stop("\"", arg, "\" names ", q(unknown), ", which is not in \"", var.arg,
+             "\" (", q(vars), "). Give the variables of each grouping, such as ",
+             form, ".", call. = FALSE)
+    }
+    if (!is.null(groups) && !setequal(names(param), groups)) {
+        stop("\"", arg, "\" and \"", group.arg, "\" must name the same groupings: ",
+             q(names(param)), " and ", q(groups), ".", call. = FALSE)
+    }
+    left <- setdiff(vars, unlist(param))
+    if (length(left) > 0) {
+        stop("\"", arg, "\" gives no grouping for ", q(left), ", so it would not ",
+             "enter the model. Add it, or remove it from \"", var.arg, "\".", call. = FALSE)
+    }
+    lapply(split(unlist(param, use.names = FALSE), factor(rep(names(param), lengths(param)), levels = unique(names(param)))), unique)
+}
+
 ## The covariates X (TT x N x p) at cells without an outcome (I == 0), where the
 ## array holds 0: put in the sum of the unit and period means. The cells enter no
 ## estimate, but the loops for incomplete panels run over the full matrix, and
@@ -1118,18 +1157,7 @@ fect.default <- function(
         )
     }
 
-    if (!is.null(Z.param)) {
-        Zgamma <- setNames(as.list(names(Z.param)), unlist(Z.param))
-    } else {
-        Zgamma <- NULL
-    }
-
-    if (!is.null(Q.param)) {
-        kappaQ <- setNames(as.list(names(Q.param)), unlist(Q.param))
-    } else {
-        kappaQ <- NULL
-    }
-
+    Zgamma <- kappaQ <- NULL
     id <- index[1]
     time <- index[2]
 
@@ -2146,24 +2174,12 @@ fect.default <- function(
             }
         }
 
-        if (!is.null(Zgamma)) {
-            if (is.null(Z)) {
-                stop("\"Z\" is not specified while \"Zgamma\" is specified.")
-                # Z = unique(unname(unlist(Zgamma)))
-            }
-            if (is.null(gamma)) {
-                gamma = names(Zgamma)
-            }
-        }
-        if (!is.null(kappaQ)) {
-            if (is.null(Q)) {
-                stop("\"Q\" is not specified while \"kappaQ\" is specified.")
-                # Q = unique(unname(unlist(kappaQ)))
-            }
-            if (is.null(kappa)) {
-                kappa = names(kappaQ)
-            }
-        }
+        ## Zgamma: for each grouping in gamma, the variables in Z whose
+        ## coefficients it groups; kappaQ: the same for kappa and Q
+        Zgamma <- .cfe_param(Z.param, Z, gamma, "Z.param", "Z", "gamma")
+        kappaQ <- .cfe_param(Q.param, Q, kappa, "Q.param", "Q", "kappa")
+        if (is.null(gamma)) gamma <- names(Zgamma)
+        if (is.null(kappa)) kappa <- names(kappaQ)
     }
 
     if (method != "cfe") {
@@ -2654,7 +2670,7 @@ fect.default <- function(
             X.gamma <- array(0, dim = c(TT, N, 1))
             if (is.null(Zgamma)) {
                 Zgamma <- list()
-                Zgamma[[gamma]] <- Z
+                Zgamma[gamma] <- list(Z)
             }
         } else {
             gamma <- NULL # Explicitly set gamma to NULL when Z is NULL
@@ -2670,7 +2686,7 @@ fect.default <- function(
             X.gamma <- array(0, dim = c(TT, N, length(gamma)))
             if (is.null(Zgamma)) {
                 Zgamma <- list()
-                Zgamma[[gamma]] <- Z
+                Zgamma[gamma] <- list(Z)
             }
         }
     }
@@ -2682,7 +2698,7 @@ fect.default <- function(
             X.kappa <- array(0, dim = c(TT, N, 1))
             if (is.null(kappaQ)) {
                 kappaQ <- list()
-                kappaQ[[kappa]] <- Q
+                kappaQ[kappa] <- list(Q)
             }
         } else {
             kappa <- NULL # Explicitly set kappa to NULL when Q is NULL
@@ -2698,7 +2714,7 @@ fect.default <- function(
             X.kappa <- array(0, dim = c(TT, N, length(kappa)))
             if (is.null(kappaQ)) {
                 kappaQ <- list()
-                kappaQ[[kappa]] <- Q
+                kappaQ[kappa] <- list(Q)
             }
         }
     }
@@ -3005,7 +3021,11 @@ fect.default <- function(
         stop("No treated observation in the data has a counterfactual: the ",
              "message above says why.", call. = FALSE)
     }
-    if (length(time.dropped) == 0 && sum(D == 1 & I == 1, na.rm = TRUE) == 0) {
+    ## Effects after treatment ends can still be estimated then, but the overall
+    ## ATT is missing, and the jackknife needs it.
+    after <- apply(D == 1, 2, cummax) == 1 & D == 0 & I == 1
+    if (length(time.dropped) == 0 && sum(D == 1 & I == 1, na.rm = TRUE) == 0 &&
+        (!any(after, na.rm = TRUE) || (se && vartype == "jackknife"))) {
         stop("No treated observation is left: none of the treated units that ",
              "are kept has an outcome while it is treated.",
              if (length(rm.id) > 0) paste0(

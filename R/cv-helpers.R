@@ -387,10 +387,17 @@
     T.on,
     tr,
     TT,
-    Ntr
+    Ntr,
+    trends = NULL,
+    labels = NULL
 ) {
     pre.cv <- pre; pre.cv[rmCV.tr[[ii]]] <- 0
-    if (r == 0) {
+    if (length(trends) + length(labels) > 0) {
+        fitted.cv <- .fect_treated_fit(
+            U.tr, pre.cv == 1,
+            if (r != 0) F.hat else if (force %in% c(1, 3)) matrix(1, TT, 1),
+            trends, labels)$fit
+    } else if (r == 0) {
         if (force %in% c(1, 3)) {
             alpha.cv <- rep(0, Ntr)
             for (j in 1:Ntr) {

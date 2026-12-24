@@ -1264,6 +1264,19 @@ fect_cfe <- function(
             next
         }
         Qk <- Q[, cols, drop = FALSE]
+        share.of <- colSums(Qk^2)
+        raw <- Qk
+        ## the rate does not depend on the basis; around the mean and with
+        ## columns of length one, trends in calendar years can be inverted
+        if (has.intercept) {
+            Qk <- sweep(Qk, 2, colMeans(Qk))
+        }
+        Qk <- sweep(Qk, 2, pmax(sqrt(colSums(Qk^2)), 1e-9 * sqrt(share.of)), "/")
+        dec <- svd(Qk)
+        Qk <- dec$u[, dec$d > 1e-10, drop = FALSE]
+        if (ncol(Qk) == 0) {
+            next
+        }
         if (has.intercept) {
             Qk <- cbind(Qk, 1)
         }
@@ -1284,7 +1297,7 @@ fect_cfe <- function(
             M <- diag(p) - QtQ.inv %*% Ag
             rate <- max(Re(eigen(M, only.values = TRUE)$values))
             if (is.null(worst) || rate > worst$rate) {
-                share <- (diag(Ag) / diag(QtQ))[seq_along(cols)]
+                share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
                 names(share) <- q.names[cols]
                 worst <- list(rate = rate, kappa = k,
                               kappa.name = kappa.names[k],
