@@ -54,6 +54,8 @@ List complex_fe_ub(
   /* duplicate data */
   arma::mat YY = Y;
   arma::cube XX = X_covariates;
+  arma::mat Y0_use = Y0;
+  const double mean_Y = center_outcome(YY, Y0_use, I, fit_init);
   /* check if XX has enough variation */
   int p1 = p;
   arma::mat X_invar(p, 1, arma::fill::zeros); // =1 if invar
@@ -79,6 +81,8 @@ List complex_fe_ub(
   if (p1 == 0) {
     validX = 0;
   }
+  const CovarMeans means = covar_center(XX, force);
+
   /* Main Algorithm */
 
   /* starting value:  the OLS estimator */
@@ -98,7 +102,7 @@ List complex_fe_ub(
 
   List cfe =
       cfe_iter(XX, invXX, X_extra_FE, Z, Q, gamma_labels, kappa_labels,
-                Zgamma_id, kappaQ_id, YY, Y0, I, W, beta0, force, r, tol,
+                Zgamma_id, kappaQ_id, YY, Y0_use, I, W, beta0, force, r, tol,
                 max_iter, fit_init);
 
   mu = as<double>(cfe["mu"]);
@@ -119,6 +123,9 @@ List complex_fe_ub(
     xi = as<arma::mat>(cfe["xi"]);
   }
   niter = as<int>(cfe["niter"]);
+  covar_restore(means, beta, force, mu, alpha, xi);
+  mu += mean_Y;
+  fit += mean_Y;
 
   /* sigma2 and IC */
   // number of estimated parameters

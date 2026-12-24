@@ -369,6 +369,47 @@ arma::mat cfe_period_level(const arma::cube& X, const char* name) {
   return out;
 }
 
+/* A basis for the variables V (n x p: Z by unit, or Q by period) that a set of
+ * coefficients loads on: orthogonal columns of length one, around the mean of V
+ * when the period (Z) or unit (Q) effects absorb a constant. The model is the
+ * same as with V itself. With V itself the coefficients and the effects undo
+ * each other's steps when V has a large mean, as a trend in calendar years has,
+ * and the loop stops far from the fit (before 2.5.4, often without a message).
+ * `back` turns the coefficients on the basis into those on V. */
+struct CfeBasis {
+  arma::mat use;     // n x m
+  arma::mat back;    // p x m
+  arma::rowvec mean; // 1 x p
+};
+
+static CfeBasis cfe_basis(arma::mat V, bool center) {
+  CfeBasis b;
+  b.mean.zeros(V.n_cols);
+  arma::rowvec scale(V.n_cols, arma::fill::ones);
+  for (arma::uword j = 0; j < V.n_cols; j++) {
+    const double size = arma::norm(V.col(j));
+    if (center) {
+      b.mean(j) = arma::mean(V.col(j));
+      V.col(j) -= b.mean(j);
+    }
+    const double left = arma::norm(V.col(j));
+    if (left > 1e-9 * size) {
+      scale(j) = left;
+      V.col(j) /= left;
+    } else {
+      V.col(j).zeros(); // constant, so the effects absorb it
+    }
+  }
+  arma::mat U, R;
+  arma::vec s;
+  arma::svd_econ(U, s, R, V);
+  arma::uvec keep = arma::find(s > 1e-10);
+  b.use = U.cols(keep);
+  b.back = arma::diagmat(1 / scale.t()) * R.cols(keep) *
+           arma::diagmat(1 / arma::vec(s.elem(keep)));
+  return b;
+}
+
 /* Obtain cfe;
  *
  * Z: N x p_z, one row per unit (time-invariant covariates); Q: p_q x T, one
@@ -479,7 +520,7 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
 
   std::vector<arma::uvec> gamma_t_group(p_gamma);
   std::vector<arma::uvec> Zgamma_id_raw(p_gamma);
-  std::vector<arma::mat> zzinv(p_gamma);
+  std::vector<CfeBasis> z_basis(p_gamma);
   for (int k = 0; k < p_gamma; ++k) {
     arma::uvec raw_labels(T);
     for (int t = 0; t < T; ++t) {
@@ -501,13 +542,12 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     raw.transform([](arma::uword x) { return x > 0 ? x - 1 : 0; });
     Zgamma_id_raw[k] = std::move(raw);
 
-    zzinv[k] = arma::inv_sympd(Z.cols(Zgamma_id_raw[k]).t() *
-                               Z.cols(Zgamma_id_raw[k]));
+    z_basis[k] = cfe_basis(Z.cols(Zgamma_id_raw[k]), force == 2 || force == 3);
   }
 
   std::vector<arma::uvec> kappa_i_group(p_kappa);
   std::vector<arma::uvec> kappaQ_id_raw(p_kappa);
-  std::vector<arma::mat> qqinv(p_kappa);
+  std::vector<CfeBasis> q_basis(p_kappa);
   for (int k = 0; k < p_kappa; ++k) {
     arma::uvec raw_labels(N);
     for (int i = 0; i < N; ++i) {
@@ -529,9 +569,7 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     raw.transform([](arma::uword x) { return x > 0 ? x - 1 : 0; });
     kappaQ_id_raw[k] = std::move(raw);
 
-    // qqinv should be (Q Q^T)^{-1} with Q having shape (q x T)
-    qqinv[k] = arma::inv_sympd(Q.rows(kappaQ_id_raw[k]) *
-                               Q.rows(kappaQ_id_raw[k]).t());
+    q_basis[k] = cfe_basis(Q.rows(kappaQ_id_raw[k]).t(), force == 1 || force == 3);
   }
 
   int p_extra_FE = X_extra_FE.n_slices;
@@ -573,8 +611,8 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       fit2leftsum = fit2sum - fit2.slice(k);
       YY = YY_adj(YYY - fit1 - fit3sum - FE - fit2leftsum, fit2.slice(k), I,
                   use_weight, W);
-      result2[k] =
-          gamma_part(YY, Z.cols(Zgamma_id_raw[k]), zzinv[k], gamma_t_group[k]);
+      const arma::mat& z = z_basis[k].use;
+      result2[k] = gamma_part(YY, z, arma::eye(z.n_cols, z.n_cols), gamma_t_group[k]);
       fit2.slice(k) = as<arma::mat>(result2[k]["fit"]);
       fit2sum = arma::sum(fit2, 2);
     }
@@ -583,8 +621,8 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       fit3leftsum = fit3sum - fit3.slice(k);
       YY = YY_adj(YYY - fit1 - fit3leftsum - FE - fit2sum, fit3.slice(k), I,
                   use_weight, W);
-      result3[k] =
-          kappa_part(YY, Q.rows(kappaQ_id_raw[k]), qqinv[k], kappa_i_group[k]);
+      const arma::mat q = q_basis[k].use.t();
+      result3[k] = kappa_part(YY, q, arma::eye(q.n_rows, q.n_rows), kappa_i_group[k]);
       fit3.slice(k) = as<arma::mat>(result3[k]["fit"]);
       fit3sum = arma::sum(fit3, 2);
     }
@@ -661,13 +699,31 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     validF = 0;
   }
 
+  // the coefficients on Z (T x p) and Q (q x N) as given: the constants that
+  // the bases left out go back into the period and unit effects
+  double mu = as<double>(result4["mu"]);
+  arma::vec alpha_shift(N, arma::fill::zeros), xi_shift(T, arma::fill::zeros);
+  List gamma_list(p_gamma);
+  for (int k = 0; k < p_gamma; ++k) {
+    arma::mat gamma = as<arma::mat>(result2[k]["gamma"]) * z_basis[k].back.t();
+    xi_shift += gamma * z_basis[k].mean.t();
+    gamma_list[k] = gamma;
+  }
+  List kappa_list(p_kappa);
+  for (int k = 0; k < p_kappa; ++k) {
+    arma::mat kappa = q_basis[k].back * as<arma::mat>(result3[k]["kappa"]);
+    alpha_shift += (q_basis[k].mean * kappa).t();
+    kappa_list[k] = kappa;
+  }
+  mu -= arma::mean(alpha_shift) + arma::mean(xi_shift);
+
   List result;
-  result["mu"] = result4["mu"];
+  result["mu"] = mu;
   if (force == 1 || force == 3) {
-    result["alpha"] = result4["alpha"];
+    result["alpha"] = arma::mat(as<arma::mat>(result4["alpha"]) - (alpha_shift - arma::mean(alpha_shift)));
   }
   if (force == 2 || force == 3) {
-    result["xi"] = result4["xi"];
+    result["xi"] = arma::mat(as<arma::mat>(result4["xi"]) - (xi_shift - arma::mean(xi_shift)));
   }
   result["niter"] = niter;
   result["e"] = e;
@@ -683,14 +739,7 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     result["burn_in"] = abs(1 - stop_burnin);
   }
 
-  List gamma_list(p_gamma);
-  for (int k = 0; k < p_gamma; ++k)
-    gamma_list[k] = result2[k]["gamma"];
   result["gamma"] = gamma_list;
-
-  List kappa_list(p_kappa);
-  for (int k = 0; k < p_kappa; ++k)
-    kappa_list[k] = result3[k]["kappa"];
   result["kappa"] = kappa_list;
   return (result);
 }

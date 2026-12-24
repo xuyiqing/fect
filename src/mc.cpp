@@ -50,6 +50,8 @@ List inter_fe_mc(
   /* duplicate data */
   arma::mat YY = Y;
   arma::cube XX = X;
+  arma::mat Y0_use = Y0;
+  const double mean_Y = center_outcome(YY, Y0_use, I, fit_init);
 
   /* check if XX has enough variation */
   int p1 = p;
@@ -88,6 +90,8 @@ List inter_fe_mc(
     }
   }
 
+  const CovarMeans means = covar_center(XX, force);
+
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
@@ -95,7 +99,7 @@ List inter_fe_mc(
 
       // soft impute as starting value
       List fe_ad_inter =
-          fe_ad_inter_iter(YY, Y0, I, W, force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+          fe_ad_inter_iter(YY, Y0_use, I, W, force, 1, 1, 0, lambda, tol, max_iter, fit_init);
 
       // fit = as<arma::mat>(fe_ad_inter["fit"]) ;
       // hard impute
@@ -120,7 +124,7 @@ List inter_fe_mc(
         validF = 0;
       } else {
         // add fe; iteration
-        List fe_ad = fe_ad_iter(YY, Y0, I, W, force, tol, max_iter);
+        List fe_ad = fe_ad_iter(YY, Y0_use, I, W, force, tol, max_iter);
         mu = as<double>(fe_ad["mu"]);
         U = as<arma::mat>(fe_ad["e"]);
         fit = as<arma::mat>(fe_ad["fit"]);
@@ -143,7 +147,7 @@ List inter_fe_mc(
     }
     if (r == 0) {
       // add fe, covar; iteration
-      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0, I, beta0, W, force, tol,
+      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force, tol,
                                     max_iter);
       mu = as<double>(fe_ad["mu"]);
       beta = as<arma::mat>(fe_ad["beta"]);
@@ -161,7 +165,7 @@ List inter_fe_mc(
       // add, covar, interactive, iteration
       // soft impute as starting value
       List fe_ad_inter_covar =
-          fe_ad_inter_covar_iter(XX, invXX, YY, Y0, I, W, beta0, force, 1, 1, 0,
+          fe_ad_inter_covar_iter(XX, invXX, YY, Y0_use, I, W, beta0, force, 1, 1, 0,
                                  lambda, tol, max_iter, fit_init);
       beta = as<arma::mat>(fe_ad_inter_covar["beta"]);
       fit = as<arma::mat>(fe_ad_inter_covar["fit"]);
@@ -185,6 +189,10 @@ List inter_fe_mc(
       validF = as<int>(fe_ad_inter_covar["validF"]);
     }
   }
+
+  covar_restore(means, beta, force, mu, alpha, xi);
+  mu += mean_Y;
+  fit += mean_Y;
 
   //-------------------------------#
   // Storage

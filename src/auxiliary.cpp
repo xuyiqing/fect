@@ -402,6 +402,75 @@ arma::mat wXXinv (const arma::cube& X, const arma::mat& w) {
 }
 
 
+/* The loops for incomplete panels estimate the coefficients of the covariates and
+ * the fixed effects in turn. When a covariate has a large mean, or differs much
+ * more between units than within them, each step mostly undoes the other: the
+ * changes fall below `tol` long before the fit is right. (Before 2.5.4 this gave
+ * wrong estimates without a message; inter_fe() always took the means out.)
+ *
+ * covar_center() takes out of each covariate the constant and the unit and
+ * period means that the fixed effects (force) can absorb, so the model stays the
+ * same. covar_restore() turns the effects into those of the covariates as given.
+ * A covariate that the fixed effects absorb altogether stays as it is. */
+CovarMeans covar_center(arma::cube& XX, int force) {
+  const int T = XX.n_rows, N = XX.n_cols, p = XX.n_slices;
+  CovarMeans m;
+  m.mu.zeros(p, 1);
+  m.unit.zeros(N, p);
+  m.period.zeros(T, p);
+  for (int k = 0; k < p && force > 0; k++) {
+    arma::mat x = XX.slice(k);
+    const double mu = arma::accu(x) / (double(T) * N);
+    arma::vec unit(N, arma::fill::zeros), period(T, arma::fill::zeros);
+    x -= mu;
+    if (force == 1 || force == 3) {
+      unit = arma::mean(x, 0).t();
+      x.each_row() -= unit.t();
+    }
+    if (force == 2 || force == 3) {
+      period = arma::mean(x, 1);
+      x.each_col() -= period;
+    }
+    if (arma::abs(x).max() > 1e-9 * arma::abs(XX.slice(k)).max()) {
+      XX.slice(k) = x;
+      m.mu(k, 0) = mu;
+      m.unit.col(k) = unit;
+      m.period.col(k) = period;
+    }
+  }
+  return m;
+}
+
+void covar_restore(const CovarMeans& m, const arma::mat& beta, int force,
+                   double& mu, arma::mat& alpha, arma::mat& xi) {
+  if (m.mu.n_rows == 0) {
+    return;
+  }
+  mu -= arma::accu(m.mu % beta);
+  if (force == 1 || force == 3) {
+    alpha -= m.unit * beta;
+  }
+  if (force == 2 || force == 3) {
+    xi -= m.period * beta;
+  }
+}
+
+/* The loops stop when the fit changes little relative to its size, so a large
+ * mean of the outcome stops them early. Takes the mean of the observed cells out
+ * of the outcome and the starting values and returns it. */
+double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I,
+                      Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init) {
+  const double m = arma::accu(YY % I) / arma::accu(I);
+  YY -= m * I;
+  Y0 -= m;
+  if (fit_init.isNotNull()) {
+    arma::mat fi = Rcpp::as<arma::mat>(fit_init);
+    fi -= m;
+    fit_init = Rcpp::Nullable<Rcpp::NumericMatrix>(Rcpp::wrap(fi));
+  }
+  return m;
+}
+
 /* Obtain beta given interactive fe */
 // [[Rcpp::export]]
 arma::mat panel_beta (const arma::cube& X, const arma::mat& xxinv,

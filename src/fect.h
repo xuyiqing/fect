@@ -27,6 +27,15 @@ double loglh_ub(const arma::mat& Y_fit, const arma::mat& Y, const arma::mat& I);
 arma::mat data_ub_adj(const arma::mat& I_data, const arma::mat& data);
 arma::mat XXinv(const arma::cube& X);
 arma::mat wXXinv(const arma::cube& X, const arma::mat& w); 
+/* The means taken out of the covariates before a fit (see covar_center()). */
+struct CovarMeans {
+  arma::mat mu;     // p x 1
+  arma::mat unit;   // N x p
+  arma::mat period; // T x p
+};
+CovarMeans covar_center(arma::cube& XX, int force);
+void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double& mu, arma::mat& alpha, arma::mat& xi);
+double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
 arma::mat panel_beta(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& FE);
 arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma::mat& w, const arma::mat& Y, const arma::mat& FE);
 List Y_demean(const arma::mat& Y, int force);

@@ -246,6 +246,28 @@ fect <- function(
     FALSE
 }
 
+## The covariates X (TT x N x p) at cells without an outcome (I == 0), where the
+## array holds 0: put in the sum of the unit and period means. The cells enter no
+## estimate, but the loops for incomplete panels run over the full matrix, and
+## a 0 far from the other values slows them down so much that they stop early.
+.covar_fill <- function(X, I) {
+    gone <- I == 0
+    if (!any(gone)) return(X)
+    or0 <- function(m) ifelse(is.finite(m), m, 0)
+    for (k in seq_len(dim(X)[3])) {
+        x <- matrix(X[, , k], nrow(I), ncol(I))
+        x[gone] <- NA
+        fill <- matrix(mean(x, na.rm = TRUE), nrow(I), ncol(I))
+        for (pass in 1:5) {
+            fill <- fill + matrix(or0(colMeans(x - fill, na.rm = TRUE)), nrow(I), ncol(I), byrow = TRUE)
+            fill <- fill + or0(rowMeans(x - fill, na.rm = TRUE))
+        }
+        x[gone] <- fill[gone]
+        X[, , k] <- x
+    }
+    X
+}
+
 ## Z and the kappa labels belong to a unit, Q and the gamma labels to a
 ## period (#168). Read them from the long data, one value per unit or
 ## period, and stop when a variable varies within a unit or a period.
@@ -2616,6 +2638,7 @@ fect.default <- function(
         for (i in 1:p) {
             X[,, i] <- matrix(data[, Xname[i]], TT, N)
         }
+        X <- .covar_fill(X, I)
     }
 
     index.matrix <- list()
@@ -4647,6 +4670,10 @@ fect.default <- function(
     ## the covariate array the estimator stores (the fit's second `X`) on
     ## the covariates' own scale: with normalize = TRUE they were divided by
     ## sd(Y) for fitting (before 2.4.7 it stayed divided)
+    ## the covariate array holds 0 where the data have no row (see .covar_fill())
+    if (is.numeric(out[["X", exact = TRUE]]) && 0 %in% out$I) {
+        out[["X"]][rep(out$I == 0, length.out = length(out[["X"]]))] <- 0
+    }
     if (!is.null(norm.para) && is.numeric(out[["X", exact = TRUE]])) {
         out[["X"]] <- .fect_given_values(
             out[["X"]], lapply(Xname, function(v) data.old[[v]]), norm.para[1])

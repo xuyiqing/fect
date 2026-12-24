@@ -374,6 +374,8 @@ List inter_fe_ub(
       }
     }
   }
+  const CovarMeans means = covar_center(XX, force);
+
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
@@ -471,6 +473,8 @@ List inter_fe_ub(
       iter_cap = as<int>(fe_ad_inter_covar["max_iter"]);
     }
   }
+  covar_restore(means, beta, force, mu, alpha, xi);
+
   /* sigma2 and IC */
   // number of estimated parameters
   double np = r * (N + T) - pow(double(r), 2) + p1 + 1;
