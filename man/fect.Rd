@@ -204,6 +204,8 @@ On slowly converging real panels the estimate at \code{1e-5} can still sit up to
 \item{max.iteration}{the maximal number of EM iterations. Default raised
 from \code{1000} to \code{5000} in v2.4.3 to accommodate the tighter tol;
 canonical IFE/CFE fits converge in 700-2000 iters at \code{tol = 1e-5}.
+With factors and \code{force = "none"}, a fit runs in two stages and the cap
+holds for each.
 A \code{warning()} is emitted when the EM hits this cap without
 satisfying the tol gate (under-convergence diagnostic). The cap applies to every EM loop, including the one for models with neither factors nor covariates (before 2.4.8 that loop stopped at 500 rounds).}
 \item{seed}{an integer seed for random number generation. When supplied, it fixes the cross-validation folds and the bootstrap and permutation draws, so repeating a call gives the same results; the same \code{seed} also gives the same cross-validation folds, and so the same \code{r}, with and without \code{se}. Default \code{NULL}: the cross-validation folds and the serial bootstrap (\code{parallel = FALSE}) follow the current state of R's random number generator (see \code{\link{set.seed}}), but the parallel bootstrap draws do not, so calling \code{set.seed()} before \code{fect()} does not make them reproducible. For reproducible bootstrap draws, pass \code{seed}.}
