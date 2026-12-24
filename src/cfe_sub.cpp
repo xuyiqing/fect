@@ -200,55 +200,6 @@ List gamma_part(arma::mat E, arma::mat Z, arma::mat zzinv,
   return (result);
 }
 
-// [[Rcpp::export]]
-arma::mat Kappa(const arma::mat E, const arma::mat Q, const arma::mat qqinv,
-                arma::uvec kappa_i_group) {
-  const int T = E.n_rows;
-  const int N = E.n_cols;
-  const int q = Q.n_rows;
-  const arma::uvec uniq = arma::unique(kappa_i_group);
-  const int G = uniq.n_elem;
-
-  arma::mat sumE(T, G, arma::fill::zeros);
-  arma::ivec cnt(G, arma::fill::zeros);
-  for (int i = 0; i < N; ++i) {
-    int g = static_cast<int>(kappa_i_group(i));
-    sumE.col(g) += E.col(i);
-    cnt(g)++;
-  }
-
-  arma::mat kappa_group(G, q, arma::fill::zeros);
-  for (int g = 0; g < G; ++g) {
-    if (cnt(g) == 0)
-      continue;
-    arma::vec ybar = sumE.col(g) / double(cnt(g));   // T x 1
-    kappa_group.row(g) = (ybar.t() * Q.t()) * qqinv; // 1 x q
-  }
-
-  arma::mat kappa(N, q, arma::fill::zeros);
-  for (int i = 0; i < N; ++i) {
-    int g = static_cast<int>(kappa_i_group(i));
-    kappa.row(i) = kappa_group.row(g);
-  }
-  return kappa;
-}
-
-// [[Rcpp::export]]
-List kappa_part(arma::mat E, arma::mat Q, arma::mat qqinv,
-                arma::uvec kappa_i_group) {
-  arma::mat kappa = Kappa(E, Q, qqinv, kappa_i_group);
-
-  arma::mat fit = (kappa * Q).t();
-
-  E = E - fit;
-
-  List result;
-  result["E"] = E;
-  result["fit"] = fit;
-  result["kappa"] = kappa.t();
-  return (result);
-}
-
 /* Obtain beta */
 // [[Rcpp::export]]
 arma::mat Beta(arma::cube X, arma::mat xxinv, arma::mat E) {
@@ -494,6 +445,11 @@ static TrendStep trend_step(const arma::mat& q, const arma::vec& rest, bool effe
       const arma::vec y = arma::vectorise(r);
       s.on_rest.each_col(units) = arma::vec(inverse * y);
       s.left.cols(units) = arma::reshape(y - U.cols(keep) * (U.cols(keep).t() * y), T, units.n_elem);
+      for (arma::uword i : units) { // the trends leave nothing but rounding error
+        if (arma::norm(s.left.col(i)) <= 1e-12 * arma::norm(s.root.col(i))) {
+          s.left.col(i).zeros();
+        }
+      }
     }
   }
   return s;
@@ -532,7 +488,10 @@ struct RestStep {
   bool on = false;
   CfeBasis span;   // of the terms' values, one column each
   arma::ivec term; // the constant: -1; column j of Z or Q: j; an extra effect: -2
-  arma::vec coef;  // the last step's coefficients of `rest`, one for each unit (period)
+  arma::vec coef;  // the coefficients of `rest`, one for each unit (period)
+  // for trends: the regression of the units on the span is to * (from' * y)
+  arma::vec size;  // N: the length of a unit's column in `left` of the trends' step
+  arma::mat from, to;
 };
 
 static RestStep rest_step(const CfeBasis& basis, const arma::mat& V,
@@ -607,10 +566,23 @@ static void rest_update(RestStep& s, const CfeBasis& basis, const arma::vec& on_
   s.coef = s.span.use * (s.span.use.t() * on_rest) / arma::dot(basis.rest, basis.rest);
 }
 
-/* One step of the trends in a model without unit effects, given the residuals: the
- * regression on the trends of each group and on `rest` times the terms of the span.
+/* The step of the trends in a model without unit effects is the regression of the
+ * residuals on the trends of each group and on `rest` times the terms of the span.
  * The span's values are the same for the units of a group. So this is a regression of
  * the units on the span, of what the trends leave of `rest` and of the residuals. */
+static void trend_rest_solve(RestStep& rest, const TrendStep& s) {
+  rest.size = arma::sqrt(arma::sum(arma::square(s.left), 0).t());
+  arma::mat X = rest.span.use;
+  X.each_col() %= rest.size;
+  arma::mat U, V;
+  arma::vec d;
+  arma::svd_econ(U, d, V, X);
+  const arma::uvec keep = arma::find(d > 1e-9 * d.max());
+  rest.from = U.cols(keep);
+  rest.to = rest.span.use * V.cols(keep) * arma::diagmat(1 / d.elem(keep));
+}
+
+/* One step, given the residuals */
 static void trend_rest_update(TrendStep& s, RestStep& rest, const arma::uvec& group,
                               const arma::mat& e) {
   const arma::mat we = s.root % e;
@@ -618,19 +590,11 @@ static void trend_rest_update(TrendStep& s, RestStep& rest, const arma::uvec& gr
   if (!rest.on) {
     return;
   }
-  const arma::vec size = arma::sqrt(arma::sum(arma::square(s.left), 0).t());
   arma::vec y = arma::sum(s.left % we, 0).t();
-  arma::mat X = rest.span.use;
-  for (arma::uword i = 0; i < size.n_elem; i++) {
-    y(i) = size(i) > 0 ? y(i) / size(i) : 0.0;
-    X.row(i) *= size(i);
+  for (arma::uword i = 0; i < y.n_elem; i++) {
+    y(i) = rest.size(i) > 0 ? y(i) / rest.size(i) : 0.0;
   }
-  arma::mat U, V;
-  arma::vec d;
-  arma::svd_econ(U, d, V, X);
-  const arma::uvec keep = arma::find(d > 1e-9 * d.max());
-  const arma::vec add = rest.span.use *
-      (V.cols(keep) * ((U.cols(keep).t() * y) / d.elem(keep)));
+  const arma::vec add = rest.to * (rest.from.t() * y);
   rest.coef += add;
   s.coef -= s.on_rest.each_row() % add.t();
 }
@@ -899,6 +863,9 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     q_step[k] = trend_step(q_basis[k].use, q_basis[k].rest, force == 1 || force == 3,
                            kappa_i_group[k], I, W, use_weight);
     q_step[k].coef.zeros(q_basis[k].use.n_cols, N);
+    if (q_rest[k].on) {
+      trend_rest_solve(q_rest[k], q_step[k]);
+    }
   }
 
   const bool one_pass =

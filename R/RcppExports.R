@@ -109,14 +109,6 @@ gamma_part <- function(E, Z, zzinv, gamma_t_group) {
     .Call(`_fect_gamma_part`, E, Z, zzinv, gamma_t_group)
 }
 
-Kappa <- function(E, Q, qqinv, kappa_i_group) {
-    .Call(`_fect_Kappa`, E, Q, qqinv, kappa_i_group)
-}
-
-kappa_part <- function(E, Q, qqinv, kappa_i_group) {
-    .Call(`_fect_kappa_part`, E, Q, qqinv, kappa_i_group)
-}
-
 Beta <- function(X, xxinv, E) {
     .Call(`_fect_Beta`, X, xxinv, E)
 }

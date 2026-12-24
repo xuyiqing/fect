@@ -420,34 +420,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// Kappa
-arma::mat Kappa(const arma::mat E, const arma::mat Q, const arma::mat qqinv, arma::uvec kappa_i_group);
-RcppExport SEXP _fect_Kappa(SEXP ESEXP, SEXP QSEXP, SEXP qqinvSEXP, SEXP kappa_i_groupSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat >::type E(ESEXP);
-    Rcpp::traits::input_parameter< const arma::mat >::type Q(QSEXP);
-    Rcpp::traits::input_parameter< const arma::mat >::type qqinv(qqinvSEXP);
-    Rcpp::traits::input_parameter< arma::uvec >::type kappa_i_group(kappa_i_groupSEXP);
-    rcpp_result_gen = Rcpp::wrap(Kappa(E, Q, qqinv, kappa_i_group));
-    return rcpp_result_gen;
-END_RCPP
-}
-// kappa_part
-List kappa_part(arma::mat E, arma::mat Q, arma::mat qqinv, arma::uvec kappa_i_group);
-RcppExport SEXP _fect_kappa_part(SEXP ESEXP, SEXP QSEXP, SEXP qqinvSEXP, SEXP kappa_i_groupSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type E(ESEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type Q(QSEXP);
-    Rcpp::traits::input_parameter< arma::mat >::type qqinv(qqinvSEXP);
-    Rcpp::traits::input_parameter< arma::uvec >::type kappa_i_group(kappa_i_groupSEXP);
-    rcpp_result_gen = Rcpp::wrap(kappa_part(E, Q, qqinv, kappa_i_group));
-    return rcpp_result_gen;
-END_RCPP
-}
 // Beta
 arma::mat Beta(arma::cube X, arma::mat xxinv, arma::mat E);
 RcppExport SEXP _fect_Beta(SEXP XSEXP, SEXP xxinvSEXP, SEXP ESEXP) {
@@ -803,8 +775,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_Demean", (DL_FUNC) &_fect_Demean, 6},
     {"_fect_Gamma", (DL_FUNC) &_fect_Gamma, 4},
     {"_fect_gamma_part", (DL_FUNC) &_fect_gamma_part, 4},
-    {"_fect_Kappa", (DL_FUNC) &_fect_Kappa, 4},
-    {"_fect_kappa_part", (DL_FUNC) &_fect_kappa_part, 4},
     {"_fect_Beta", (DL_FUNC) &_fect_Beta, 3},
     {"_fect_WBeta", (DL_FUNC) &_fect_WBeta, 4},
     {"_fect_beta_part", (DL_FUNC) &_fect_beta_part, 5},

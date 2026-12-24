@@ -3665,13 +3665,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 }
 
 ## Reconstruct kappa fitted values
-## kappa_coef: coefficient matrix from C++ Kappa()
+## kappa_coef: coefficient matrix of the trends (`kappa` in the C++ fit)
 ## X.Q: TT x N x n_q array
 ## kappa_groups_mat: from X.kappa[,,k] -- unit-level grouping
 ## q_cols: integer vector
 ## Returns: TT x N matrix
 .reconstruct_kappa_fit <- function(kappa_coef, X.Q, kappa_groups_mat, q_cols, TT, N) {
-    ## kappa_coef: q x N matrix from C++ Kappa().t() — each column is a unit's
+    ## kappa_coef: q x N matrix: each column is a unit's
     ## kappa coefficients (q basis dimensions); units in the same group share
     ## identical columns.
     ## kappa_groups_mat may be a TT x N x 1 array (from X.kappa[,,k,drop=FALSE])
