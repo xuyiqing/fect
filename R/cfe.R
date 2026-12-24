@@ -164,17 +164,12 @@ fect_cfe <- function(
 
     ## Q identification (#173): once, before iterating, and not in the
     ## bootstrap replicates. When a Q column is nearly unobserved in a
-    ## kappa group's untreated periods, the answer is an extrapolation
-    ## (and, without unit effects, the EM crawls along that direction);
+    ## kappa group's untreated periods, the answer is an extrapolation;
     ## say so now.
-    q.ident <- NULL
     if (!boot) {
         q.ident <- .cfe_q_identification(X.Q, X.kappa, kappaQ.id, II, force)
-        if (!is.null(q.ident) && q.ident$rate > 0.9 &&
-            (q.ident$imputed || any(q.ident$observed < 0.1))) {
-            warning(.cfe_q_identification_message(q.ident, tol), call. = FALSE)
-        } else {
-            q.ident <- NULL
+        if (!is.null(q.ident) && q.ident$rate > 0.9 && any(q.ident$observed < 0.1)) {
+            warning(.cfe_q_identification_message(q.ident), call. = FALSE)
         }
     }
 
@@ -201,23 +196,10 @@ fect_cfe <- function(
 
     ## Convergence check for est.best
     if (!is.null(est.best$niter) && est.best$niter >= max.iteration) {
-        if (is.null(q.ident) || !q.ident$imputed) {
-            advice <- "Consider increasing max.iteration or checking data quality."
-        } else {
-            advice <- paste0(
-                "The loading on Q column",
-                if (length(q.ident$flagged) > 1) "s " else " ",
-                paste0("\"", q.ident$flagged, "\"", collapse = ", "),
-                " is nearly unidentified from the observed untreated periods",
-                " (EM rate ", sprintf("%.4f", q.ident$rate),
-                " per iteration; see the warning above). Use a trend",
-                " identified from the pre-treatment periods rather than",
-                " raising max.iteration."
-            )
-        }
         warning(paste0(
             "CFE optimization did not converge within ", max.iteration,
-            " iterations. Results may be unreliable. ", advice
+            " iterations. Results may be unreliable. ",
+            "Consider increasing max.iteration or checking data quality."
         ))
     }
 
@@ -1207,30 +1189,23 @@ fect_cfe <- function(
 ## ---------------------------------------------------------------- ##
 ## Q identification diagnostic (#173)
 ## ---------------------------------------------------------------- ##
-## In the kappa step (Kappa() in src/cfe_sub.cpp) each kappa group's
-## mean residual is regressed on Q over all T periods, with the cells
-## fect does not observe (II == 0: treated, missing, placebo) filled by
-## the current fit. A Q column whose mass lies almost entirely in a
-## group's unobserved periods leaves that group's loading identified
-## only from imputed cells. The EM then contracts along that direction
-## at the missing-information rate, the largest eigenvalue of
+## Each kappa group's trends are fitted to the group's observed untreated
+## cells (TrendStep in src/cfe_sub.cpp). A Q column whose mass lies almost
+## entirely in the other periods (II == 0: treated, missing, placebo) rests
+## on a few observed values, and the counterfactual is an extrapolation.
+## The measure is the share of a direction of Q that the group does not
+## observe, at its worst: the largest eigenvalue of
 ##   I - (Q'Q)^{-1} Qobs'Qobs,
 ## where Qobs'Qobs is averaged over the group's units on their observed
-## periods (the largest eigenvalue of (Q'Q)^{-1} Qmis'Qmis). A rate r
-## needs about log(tol) / log(r) iterations to reach tol, and the
-## converged counterfactual is an extrapolation from the few observed
-## values. When force has unit effects the unit intercept, also fit per
-## unit, is added to Q for the rate; it is never reported as a column.
-## With unit effects the loop now fits the trends to the observed cells
-## alone (TrendStep in src/cfe_sub.cpp), so it is not slow (`imputed` is
-## FALSE), but the counterfactual is an extrapolation all the same.
+## periods. When force has unit effects the unit intercept, also fit per
+## unit, is added to Q for it; it is never reported as a column.
 ##
 ## X.Q: T x N x p_q (the same for every unit, #168); X.kappa: T x N x
 ## p_kappa group labels (the same in every period); kappaQ.id: the Q
 ## columns each kappa loads on; II: T x N, 1 at observed untreated
 ## cells; force: 0 none, 1 unit, 2 time, 3 two-way. Cost: N x p_q^2 x T.
 ##
-## Returns NULL without Q, else the worst group: rate, imputed, kappa (index
+## Returns NULL without Q, else the worst group: rate, kappa (index
 ## and name), units, observed (each Q column's share of squared mass that
 ## falls in the group's observed periods, averaged over its units), and
 ## flagged (the columns with under 10% observed, or the least observed).
@@ -1304,7 +1279,7 @@ fect_cfe <- function(
             if (is.null(worst) || rate > worst$rate) {
                 share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
                 names(share) <- q.names[cols]
-                worst <- list(rate = rate, imputed = !has.intercept, kappa = k,
+                worst <- list(rate = rate, kappa = k,
                               kappa.name = kappa.names[k],
                               units = unit.names[g], observed = share)
             }
@@ -1321,21 +1296,8 @@ fect_cfe <- function(
     worst
 }
 
-## The warning for .cfe_q_identification()'s result at tolerance tol.
-.cfe_q_identification_message <- function(diag, tol) {
-    ## the loop stops when the relative change per iteration, about
-    ## (1 - rate) times the distance to the fixed point, is below tol
-    gap <- 1 - diag$rate
-    iters <- if (gap > 0 && tol < gap) log(tol / gap) / log(diag$rate) else if (gap > 0) 0 else Inf
-    iter.txt <- if (is.finite(iters) && iters > 0) {
-        paste0("about ", format(signif(iters, 2), big.mark = ",",
-                                scientific = FALSE), " iterations")
-    } else if (is.finite(iters)) {
-        paste0("no iterations at all: the change per iteration is already ",
-               "below tol, so the loop stops far from the fixed point")
-    } else {
-        "an unbounded number of iterations"
-    }
+## The warning for .cfe_q_identification()'s result.
+.cfe_q_identification_message <- function(diag) {
     n.flag <- length(diag$flagged)
     col.txt <- paste0("\"", diag$flagged, "\"", collapse = ", ")
     share.txt <- paste0(sprintf("%.1f%%", 100 * diag$observed[diag$flagged]),
@@ -1353,20 +1315,8 @@ fect_cfe <- function(
         col.txt, " is nearly unidentified for ", unit.txt, ": only ",
         share.txt, " of the column's squared mass falls in ",
         if (n.u == 1) "its" else "their", " observed untreated periods, ",
-        if (diag$imputed) {
-            paste0("so the loading is fit from imputed cells. The EM contracts by ",
-                   sprintf("%.4f", diag$rate), " per iteration along that direction; ",
-                   "tol = ", format(tol), " needs ", iter.txt, ", and the ")
-        } else {
-            "so the "
-        },
-        "counterfactual for the other periods is an extrapolation from a few ",
-        "observed values. ",
-        if (diag$imputed) {
-            paste0("Use a trend identified from the pre-treatment ",
-                   "periods, e.g. Q.type = c(\"linear\", \"quadratic\"), or supply Q.")
-        } else {
-            "Use fewer trend terms (Q.type), or leave out units with few untreated periods."
-        }
+        "so the counterfactual for the other periods is an extrapolation from ",
+        "a few observed values. Use fewer trend terms (Q.type), or leave out ",
+        "units with few untreated periods."
     )
 }
