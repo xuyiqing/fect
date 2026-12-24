@@ -1205,10 +1205,11 @@ fect_cfe <- function(
 ## columns each kappa loads on; II: T x N, 1 at observed untreated
 ## cells; force: 0 none, 1 unit, 2 time, 3 two-way. Cost: N x p_q^2 x T.
 ##
-## Returns NULL without Q, else the worst group: rate, kappa (index
-## and name), units, observed (each Q column's share of squared mass that
-## falls in the group's observed periods, averaged over its units), and
-## flagged (the columns with under 10% observed, or the least observed).
+## Returns NULL without Q, else the worst group (among those with a column
+## under 10% observed, if there are any): rate, kappa (index and name),
+## units, observed (each Q column's share of squared mass that falls in the
+## group's observed periods, averaged over its units), few (is a column under
+## 10%?), and flagged (these columns, or the least observed).
 .cfe_q_identification <- function(X.Q, X.kappa, kappaQ.id, II, force) {
     if (is.null(X.Q) || is.null(X.kappa) || length(dim(X.Q)) != 3 ||
         length(dim(X.kappa)) != 3) {
@@ -1276,12 +1277,14 @@ fect_cfe <- function(
             Ag <- matrix(colMeans(A[g, , drop = FALSE]), p, p)
             M <- diag(p) - QtQ.inv %*% Ag
             rate <- max(Re(eigen(M, only.values = TRUE)$values))
-            if (is.null(worst) || rate > worst$rate) {
-                share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
-                names(share) <- q.names[cols]
+            share <- drop(rowMeans(obs[, g, drop = FALSE]) %*% raw^2) / share.of
+            names(share) <- q.names[cols]
+            ## a group that is hardly observed on one of its columns goes first
+            few <- any(share < 0.1)
+            if (is.null(worst) || few > worst$few || (few == worst$few && rate > worst$rate)) {
                 worst <- list(rate = rate, kappa = k,
                               kappa.name = kappa.names[k],
-                              units = unit.names[g], observed = share)
+                              units = unit.names[g], observed = share, few = few)
             }
         }
     }

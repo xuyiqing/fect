@@ -371,7 +371,9 @@ static CfeBasis cfe_basis(arma::mat V, bool center) {
       b.one += on;
       rest -= b.use * on;
     }
-    if (arma::norm(rest) > 1e-8 * std::sqrt(double(V.n_rows))) {
+    // t, t^2 and t^3 in calendar years leave about 1e-9 of a constant over a dozen
+    // periods, and rounding error is about 1e-16
+    if (arma::norm(rest) > 1e-13 * std::sqrt(double(V.n_rows))) {
       b.rest = rest;
     }
   }
@@ -446,7 +448,7 @@ static TrendStep trend_step(const arma::mat& q, const arma::vec& rest, bool effe
       s.on_rest.each_col(units) = arma::vec(inverse * y);
       s.left.cols(units) = arma::reshape(y - U.cols(keep) * (U.cols(keep).t() * y), T, units.n_elem);
       for (arma::uword i : units) { // the trends leave nothing but rounding error
-        if (arma::norm(s.left.col(i)) <= 1e-12 * arma::norm(s.root.col(i))) {
+        if (arma::norm(s.left.col(i)) <= 1e-14 * arma::norm(s.root.col(i))) {
           s.left.col(i).zeros();
         }
       }
