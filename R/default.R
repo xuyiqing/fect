@@ -2782,8 +2782,7 @@ fect.default <- function(
     from.never <- method == "gsynth" || time.component.from == "nevertreated"
     has.factors <- method == "mc" || max(r) > 0 || isTRUE(CV)
     has.unit <- force %in% c(1, 3) || has.factors
-    has.period <- force %in% c(2, 3) || has.factors ||
-        (method == "cfe" && isTRUE(dim(X.Z)[3] > 0))
+    has.period <- force %in% c(2, 3) || has.factors
     in.fit <- n.missing <= max.missing & colSums(II) >= min.T0
     no.support <- matrix(0L, TT, N)
     groups <- method == "cfe" && isTRUE(dim(X.extra.FE)[3] > 0)
@@ -2792,7 +2791,8 @@ fect.default <- function(
             I[, in.fit, drop = FALSE], II[, in.fit, drop = FALSE],
             D[, in.fit, drop = FALSE], from.never, period = has.period,
             extra = if (method == "cfe") X.extra.FE[, in.fit, , drop = FALSE],
-            unit = has.unit, empty = from.never
+            unit = has.unit, empty = from.never,
+            gamma = if (method == "cfe") X.gamma[, in.fit, , drop = FALSE]
         )
     }
     ## a period without any untreated outcome is dropped below, and named there
@@ -3166,7 +3166,8 @@ fect.default <- function(
                 I[, keep, drop = FALSE], II[, keep, drop = FALSE],
                 D[, keep, drop = FALSE], from.never, period = has.period,
                 extra = if (method == "cfe") X.extra.FE[, keep, , drop = FALSE],
-                unit = has.unit
+                unit = has.unit,
+                gamma = if (method == "cfe") X.gamma[, keep, , drop = FALSE]
             )
         }
         .no_support_message(out, D, .time_label(time.uni), from.never, groups,
@@ -3229,6 +3230,7 @@ fect.default <- function(
             II <- as.matrix(II[, -rm.id.2.pos])
             II.origin <- as.matrix(II.origin[, -rm.id.2.pos])
             T.on <- as.matrix(T.on[, -rm.id.2.pos])
+            T.on.balance <- T.on.balance[, -rm.id.2.pos, drop = FALSE]
             if (hasCarryover) {
                 T.on.carry <- as.matrix(T.on.carry[, -rm.id.2.pos])
             }
@@ -3336,6 +3338,7 @@ fect.default <- function(
             II <- as.matrix(II[, -rm.id.3.pos])
             II.origin <- as.matrix(II.origin[, -rm.id.3.pos])
             T.on <- as.matrix(T.on[, -rm.id.3.pos])
+            T.on.balance <- T.on.balance[, -rm.id.3.pos, drop = FALSE]
             if (hasCarryover) {
                 T.on.carry <- as.matrix(T.on.carry[, -rm.id.3.pos])
             }
@@ -5019,6 +5022,9 @@ fect.default <- function(
         output$lone.period, setdiff(output$lone.period.loo, output$lone.period),
         output$lone.link, setdiff(output$lone.link.loo, output$lone.link)
     )
+    ## is there an effect of treatment that does not rest on one unit?
+    others <- is.null(output$lone.cells) ||
+        any(output$D.dat == 1 & !is.na(output$eff) & !output$lone.cells, na.rm = TRUE)
     for (k.lone in which(lengths(lone.all) > 0L)) {
         lone <- as.character(.time_label(time.uni[sort(lone.all[[k.lone]])]))
         message(
@@ -5035,9 +5041,11 @@ fect.default <- function(
             ". The error of an effect that rests on it cannot be measured, so ",
             "these effects, the averages that include them (often the overall ",
             "ATT) and the tests that use them have no standard error or ",
-            "p-value. The estimates are still reported. Without ",
-            if (length(lone) > 1L) "these periods" else "this period",
-            " in the data, the other averages have one.",
+            "p-value. The estimates are still reported.",
+            if (others) paste0(
+                " Without ", if (length(lone) > 1L) "these periods" else "this period",
+                " in the data, the other averages have one."
+            ),
             if (method == "cfe" && length(index) > 2L && is.null(cl)) paste0(
                 " If the groups are pairs or other matched sets of treated and ",
                 "untreated units, use vartype = \"bootstrap\" with `cl` set to the ",

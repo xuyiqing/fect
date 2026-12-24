@@ -780,11 +780,12 @@
 
 ## The statistics (names of `pt`, the result of .mod_pass()) with a gap that rests
 ## on one untreated unit (or cluster) in its period, or in its period and moderator
-## group (.fect_lone_cells()). No draw and no refit shows that unit's error. Its
-## error is the same in all gaps of that period effect, so these are the statistics
-## that change when the period effect is shifted. Also the periods (and groups),
-## and `why` as in .fect_lone_cells(). Effects linear in the moderator need two
-## units.
+## group (.fect_lone_cells()). No draw and no refit shows that unit's error. These
+## are the statistics that change when each such gap is moved by its own amount. A
+## contrast in which a common period effect cancels is among them: the draws
+## without that unit have no gap there and compare other cells. Also the periods
+## (and groups), and `why` as in .fect_lone_cells(). Effects linear in the
+## moderator need two units.
 .mod_lone <- function(mo, cells, opt, pt, cluster = NULL) {
     if (opt$period.fx == "linear") return(NULL)
     by <- if (!is.null(cluster)) .mod_unit_vec(mo, cluster, "cl") else mo$cluster
@@ -798,7 +799,7 @@
         why[l$use[l$at]] <- 0L
         at <- why > 0L & is.finite(gaps)
         found <<- rbind(found, cbind(lev, why)[at, , drop = FALSE])
-        gaps + (why > 0L) * size * (1 + lev / max(lev))
+        gaps + (why > 0L) * size * (1 + (sqrt(2) * seq_along(gaps)) %% 1)
     }
     shifted <- .mod_pass(cells, opt)[names(pt)]
     nm <- names(pt)[which(abs(shifted - pt) > 1e-8 * size)]

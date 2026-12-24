@@ -421,19 +421,35 @@ trim_closure_env <- function(fun) {
   use
 }
 
+## Internal: the cells that a unit's own effect (and loadings) come from: its
+## untreated cells; in a never-treated fit only those before its first treatment.
+.fect_own_cells <- function(II, D, never.treated = FALSE) {
+  use <- .fect_use_cells(II, D)
+  if (never.treated) use <- use & apply(!is.na(D) & D != 0, 2, cumsum) == 0
+  use
+}
+
 ## Internal: the effects shared by several units, as a list with, for each, the
 ## TT x N matrix of levels `v` and the cells `use` that identify it: the period
-## effect (`period`) and the extra fixed effects of cfe (`extra`), with `varying`
-## only those that vary within a unit, such as region by period. With never-treated
+## effect (`period`), or, in a cfe fit without one, the coefficients on `Z`, by the
+## blocks of periods in `gamma`; and the extra fixed effects of cfe (`extra`), with
+## `varying` only those that vary within a unit, such as region by period. `whole`
+## marks a level that covers whole periods. With never-treated
 ## units as the comparison group only their outcomes count, except for an extra
 ## fixed effect whose groups contain no never-treated unit: it is estimated from
 ## the pre-treatment outcomes.
 .fect_levels <- function(I, II, D, never.treated, period, extra = NULL,
-                         varying = FALSE) {
+                         varying = FALSE, gamma = NULL) {
   TT <- nrow(II)
   N  <- ncol(II)
   use <- .fect_use_cells(II, D, never.treated)
-  levels <- if (period) list(list(v = matrix(seq_len(TT), TT, N), use = use)) else list()
+  whole <- function(v) list(v = matrix(v, TT, N), use = use, whole = TRUE)
+  levels <- if (period) list(whole(seq_len(TT))) else list()
+  if (!period && length(dim(gamma)) == 3L) {
+    for (k in seq_len(dim(gamma)[3])) {
+      levels <- c(levels, list(whole(match(gamma[, 1, k], unique(gamma[, 1, k])))))
+    }
+  }
   if (length(dim(extra)) == 3L) {
     has.treated <- !is.na(I) & I == 1 & colSums(D != 0, na.rm = TRUE)[col(D)] > 0
     for (k in seq_len(dim(extra)[3])) {
@@ -441,7 +457,9 @@ trim_closure_env <- function(fun) {
       if (varying &&
           !any(apply(v, 2, function(z) length(unique(z[!is.na(z)])) > 1L))) next
       own <- never.treated && !any(v[has.treated] %in% v[use])
-      levels <- c(levels, list(list(v = v, use = if (own) .fect_use_cells(II, D) else use)))
+      levels <- c(levels, list(list(
+        v = v, use = if (own) .fect_own_cells(II, D, TRUE) else use, whole = FALSE
+      )))
     }
   }
   levels
@@ -452,17 +470,19 @@ trim_closure_env <- function(fun) {
 ## the cells of `use` must also connect the level to the unit: a unit whose only
 ## untreated outcome is in one period says nothing about that period, because the
 ## unit's own effect takes it up. -1: they do not. `untreated` are the cells that
-## the unit's own effect is estimated from. In a never-treated fit they can fall
-## into sets of levels that are not connected; the largest one counts. 1: yes.
+## the unit's own effect is estimated from (.fect_own_cells()). In a never-treated
+## fit they can fall into sets of levels that are not connected; the largest one
+## counts. A unit without any such cell is dealt with elsewhere. 1: yes.
 .fect_identified <- function(use, v, unit, untreated) {
   set <- connected_levels(use, v, max(v, 0L, na.rm = TRUE))$level
   at  <- matrix(set[v], nrow(v), ncol(v))
   yes <- matrix(1L, nrow(v), ncol(v))
   yes[which(at == 0L)] <- 0L
-  if (unit && any(set > 1L)) {
+  if (unit && any(set != 1L)) {
     own <- at
     own[!untreated | yes == 0L] <- NA
-    own <- apply(own, 2, function(s) if (all(is.na(s))) NA else which.max(tabulate(s)))
+    own <- apply(own, 2, function(s) if (all(is.na(s))) 0L else which.max(tabulate(s)))
+    own[colSums(untreated) == 0] <- NA
     yes[which(at > 0L & at != own[col(at)])] <- -1L
   }
   yes
@@ -481,15 +501,15 @@ trim_closure_env <- function(fun) {
 
 ## Internal: the observed cells without a counterfactual. 1: no untreated outcome
 ## identifies the period effect or an extra fixed effect there (`empty = FALSE`:
-## without looking at the period effect); 2: there is one, but not from a unit
+## without looking at the effects of whole periods); 2: there is one, but not from a unit
 ## that connects it to this unit (.fect_identified()); 0: all others.
 .fect_no_support <- function(I, II, D, never.treated, period, extra = NULL,
-                             unit = FALSE, empty = TRUE) {
+                             unit = FALSE, empty = TRUE, gamma = NULL) {
   why <- matrix(0L, nrow(II), ncol(II))
-  levels <- .fect_levels(I, II, D, never.treated, period, extra)
-  for (k in seq_along(levels)) {
-    yes <- .fect_identified(levels[[k]]$use, levels[[k]]$v, unit, .fect_use_cells(II, D))
-    if (k > 1L || !period || empty) why[yes == 0L] <- 1L
+  own <- .fect_own_cells(II, D, never.treated)
+  for (l in .fect_levels(I, II, D, never.treated, period, extra, gamma = gamma)) {
+    yes <- .fect_identified(l$use, l$v, unit, own)
+    if (!l$whole || empty) why[yes == 0L] <- 1L
     why[yes == -1L & why == 0L] <- 2L
   }
   why[is.na(I) | I != 1] <- 0L
@@ -520,22 +540,35 @@ trim_closure_env <- function(fun) {
     lone[one] <- 1L
     on <- on | colSums(one & l$use) > 0
     if (!unit) next
-    joins <- connected_levels(l$use, l$v, max(l$v, 0L, na.rm = TRUE))$joins
-    before <- .fect_identified(l$use, l$v, unit, untreated) == 1L
-    for (b in unique(by[joins])) {
+    con <- connected_levels(l$use, l$v, max(l$v, 0L, na.rm = TRUE))
+    if (!any(con$joins)) next
+    set <- matrix(con$level[l$v], nrow(I), ncol(I))
+    set[which(set == 0L)] <- NA
+    before <- has & .fect_identified(l$use, l$v, unit, untreated) == 1L
+    ## without a unit, only the sets of levels that it is in can fall apart: look
+    ## at the units in these sets, and at those in the other sets of these units
+    units <- lapply(split(col(set), set), unique)
+    sets  <- lapply(seq_len(ncol(set)), function(i) as.character(unique(set[!is.na(set[, i]), i])))
+    in.sets <- function(i) unlist(units[unique(unlist(sets[i]))])
+    for (b in unique(by[con$joins])) {
       out  <- by == b
-      kept <- l$use
-      kept[, out] <- FALSE
-      apart <- has & before & .fect_identified(kept, l$v, unit, untreated) == -1L
+      near <- sort(unique(in.sets(in.sets(which(out)))))
+      v    <- l$v[, near, drop = FALSE]
+      own  <- untreated[, near, drop = FALSE]
+      full <- kept <- l$use[, near, drop = FALSE]
+      apart <- function(kept) {
+        before[, near, drop = FALSE] & .fect_identified(kept, v, unit, own) == -1L
+      }
+      kept[, out[near]] <- FALSE
+      cells <- apart(kept)
       ## for the units left out themselves, with their own outcomes
-      for (j in which(out)) {
-        kept[, j] <- l$use[, j]
-        apart[, j] <- (has & before &
-          .fect_identified(kept, l$v, unit, untreated) == -1L)[, j]
+      for (j in which(out[near])) {
+        kept[, j] <- full[, j]
+        cells[, j] <- apart(kept)[, j]
         kept[, j] <- FALSE
       }
-      if (any(apart)) {
-        lone[apart & lone == 0L] <- 2L
+      if (any(cells)) {
+        lone[, near][cells & lone[, near] == 0L] <- 2L
         on <- on | out
       }
     }
@@ -1379,12 +1412,12 @@ fect_boot <- function(
   has.unit <- force %in% c(1, 3) || has.factors
   time.levels <- .fect_levels(
     I, II, D, never.treated,
-    period = force %in% c(2, 3) || has.factors ||
-      (method == "cfe" && !is.null(X.Z) && isTRUE(dim(X.Z)[3] > 0)),
-    extra = if (method == "cfe") X.extra.FE else NULL, varying = TRUE
+    period = force %in% c(2, 3) || has.factors,
+    extra = if (method == "cfe") X.extra.FE else NULL, varying = TRUE,
+    gamma = if (method == "cfe") X.gamma
   )
   if (binary == TRUE && vartype == "parametric") time.levels <- list()
-  untreated <- .fect_use_cells(II, D)
+  untreated <- .fect_own_cells(II, D, never.treated)
   fit.identified <- .fect_all_identified(time.levels, has.unit, untreated)
   lone.by <- if (vartype == "bootstrap" && !is.null(cl)) {
     match(c(apply(cl, 2, mean)), cl.unique)
@@ -2991,86 +3024,75 @@ fect_boot <- function(
   if (length(boot.rm) > 0) {
     n.fail <- length(boot.rm)
     boot.niter <- boot.niter[-boot.rm]
-    att.avg.boot <- t(as.matrix(att.avg.boot[, -boot.rm]))
-    att.avg.unit.boot <- t(as.matrix(att.avg.unit.boot[, -boot.rm]))
-    att.boot <- as.matrix(att.boot[, -boot.rm])
-    att.count.boot <- as.matrix(att.count.boot[, -boot.rm])
+    att.avg.boot <- att.avg.boot[, -boot.rm, drop = FALSE]
+    att.avg.unit.boot <- att.avg.unit.boot[, -boot.rm, drop = FALSE]
+    att.boot <- att.boot[, -boot.rm, drop = FALSE]
+    att.count.boot <- att.count.boot[, -boot.rm, drop = FALSE]
     if (dloo) {
       pre.att.boot <- matrix(pre.att.boot[, -boot.rm], nrow = dloo.npre)
       if (dloo.ng > 0)
         pre.att.group.boot <- pre.att.group.boot[, , -boot.rm, drop = FALSE]
     }
-    calendar.eff.boot <- as.matrix(calendar.eff.boot[, -boot.rm])
-    calendar.eff.fit.boot <- as.matrix(calendar.eff.fit.boot[, -boot.rm])
+    calendar.eff.boot <- calendar.eff.boot[, -boot.rm, drop = FALSE]
+    calendar.eff.fit.boot <- calendar.eff.fit.boot[, -boot.rm, drop = FALSE]
     if (p > 0) {
-      beta.boot <- as.matrix(beta.boot[, -boot.rm])
-      if (dim(beta.boot)[2] == 1) {
-        beta.boot <- t(beta.boot)
-      }
+      beta.boot <- beta.boot[, -boot.rm, drop = FALSE]
     }
     if (hasRevs == 1) {
-      att.off.boot <- as.matrix(att.off.boot[, -boot.rm])
-      att.off.count.boot <- as.matrix(att.off.count.boot[, -boot.rm])
+      att.off.boot <- att.off.boot[, -boot.rm, drop = FALSE]
+      att.off.count.boot <- att.off.count.boot[, -boot.rm, drop = FALSE]
     }
     if (!is.null(T.on.carry)) {
-      carry.att.boot <- as.matrix(carry.att.boot[, -boot.rm])
+      carry.att.boot <- carry.att.boot[, -boot.rm, drop = FALSE]
     }
     if (!is.null(balance.period)) {
-      balance.att.boot <- as.matrix(balance.att.boot[, -boot.rm])
-      balance.count.boot <- as.matrix(balance.count.boot[, -boot.rm])
-      balance.avg.att.boot <- t(as.matrix(balance.avg.att.boot[, -boot.rm]))
+      balance.att.boot <- balance.att.boot[, -boot.rm, drop = FALSE]
+      balance.count.boot <- balance.count.boot[, -boot.rm, drop = FALSE]
+      balance.avg.att.boot <- balance.avg.att.boot[, -boot.rm, drop = FALSE]
       if (!is.null(placebo.period) & placeboTest == TRUE) {
-        balance.att.placebo.boot <- t(as.matrix(balance.att.placebo.boot[,
-          -boot.rm
-        ]))
+        balance.att.placebo.boot <- balance.att.placebo.boot[, -boot.rm, drop = FALSE]
       }
     }
     if (!is.null(W)) {
-      att.avg.W.boot <- t(as.matrix(att.avg.W.boot[, -boot.rm]))
-      att.on.W.boot <- as.matrix(att.on.W.boot[, -boot.rm])
-      att.on.count.W.boot <- as.matrix(att.on.count.W.boot[, -boot.rm])
+      att.avg.W.boot <- att.avg.W.boot[, -boot.rm, drop = FALSE]
+      att.on.W.boot <- att.on.W.boot[, -boot.rm, drop = FALSE]
+      att.on.count.W.boot <- att.on.count.W.boot[, -boot.rm, drop = FALSE]
       if (!is.null(placebo.period) & placeboTest == TRUE) {
-        att.placebo.W.boot <- t(as.matrix(att.placebo.W.boot[, -boot.rm]))
+        att.placebo.W.boot <- att.placebo.W.boot[, -boot.rm, drop = FALSE]
       }
       if (hasRevs == 1) {
-        att.off.W.boot <- as.matrix(att.off.W.boot[, -boot.rm])
-        att.off.count.W.boot <- as.matrix(att.off.count.W.boot[, -boot.rm])
+        att.off.W.boot <- att.off.W.boot[, -boot.rm, drop = FALSE]
+        att.off.count.W.boot <- att.off.count.W.boot[, -boot.rm, drop = FALSE]
         if (!is.null(carryover.period) & carryoverTest == TRUE) {
-          att.carryover.W.boot <- t(as.matrix(att.carryover.W.boot[, -boot.rm]))
+          att.carryover.W.boot <- att.carryover.W.boot[, -boot.rm, drop = FALSE]
         }
       }
     }
     if (!is.null(placebo.period) & placeboTest == TRUE) {
-      att.placebo.boot <- t(as.matrix(att.placebo.boot[, -boot.rm]))
+      att.placebo.boot <- att.placebo.boot[, -boot.rm, drop = FALSE]
     }
     if (!is.null(carryover.period) & carryoverTest == TRUE) {
-      att.carryover.boot <- t(as.matrix(att.carryover.boot[, -boot.rm]))
+      att.carryover.boot <- att.carryover.boot[, -boot.rm, drop = FALSE]
     }
     if (!is.null(group)) {
-      if (dim(group.att.boot)[1] == 1) {
-        group.att.boot <- t(as.matrix(group.att.boot[, -boot.rm]))
-      } else {
-        group.att.boot <- as.matrix(group.att.boot[, -boot.rm])
-      }
+      group.att.boot <- group.att.boot[, -boot.rm, drop = FALSE]
 
       for (sub.name in group.output.name) {
-        group.atts.boot[[sub.name]] <- as.matrix(group.atts.boot[[sub.name]][,
-          -boot.rm
-        ])
+        group.atts.boot[[sub.name]] <- group.atts.boot[[sub.name]][, -boot.rm, drop = FALSE]
         if (hasRevs == 1) {
-          group.atts.off.boot[[sub.name]] <- as.matrix(group.atts.off.boot[[
+          group.atts.off.boot[[sub.name]] <- group.atts.off.boot[[
             sub.name
-          ]][, -boot.rm])
+          ]][, -boot.rm, drop = FALSE]
         }
         if (placeboTest) {
           group.att.placebo.boot[[
             sub.name
-          ]] <- t(as.matrix(group.att.placebo.boot[[sub.name]][, -boot.rm]))
+          ]] <- group.att.placebo.boot[[sub.name]][, -boot.rm, drop = FALSE]
         }
         if (carryoverTest) {
           group.att.carryover.boot[[
             sub.name
-          ]] <- t(as.matrix(group.att.carryover.boot[[sub.name]][, -boot.rm]))
+          ]] <- group.att.carryover.boot[[sub.name]][, -boot.rm, drop = FALSE]
         }
       }
     }

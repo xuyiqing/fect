@@ -42,7 +42,7 @@ att.cumu <- function(x, ## a fect object
     att <- x$att
     est.att <- x$est.att
 
-    if (!is.null(est.att) && sum(abs(c(x$att.boot)),na.rm = TRUE) != 0) {
+    if (!is.null(est.att)) {
         se <- 1
     }
 
