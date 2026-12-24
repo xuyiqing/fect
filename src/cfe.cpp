@@ -81,7 +81,7 @@ List complex_fe_ub(
   if (p1 == 0) {
     validX = 0;
   }
-  const CovarMeans means = covar_center(XX, force);
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
 
   /* Main Algorithm */
 
@@ -123,7 +123,7 @@ List complex_fe_ub(
     xi = as<arma::mat>(cfe["xi"]);
   }
   niter = as<int>(cfe["niter"]);
-  covar_restore(means, beta, force, mu, alpha, xi);
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
   mu += mean_Y;
   fit += mean_Y;
 

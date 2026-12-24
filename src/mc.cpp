@@ -90,7 +90,7 @@ List inter_fe_mc(
     }
   }
 
-  const CovarMeans means = covar_center(XX, force);
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
 
   /* Main Algorithm */
   if (p1 == 0) {
@@ -190,7 +190,7 @@ List inter_fe_mc(
     }
   }
 
-  covar_restore(means, beta, force, mu, alpha, xi);
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
   mu += mean_Y;
   fit += mean_Y;
 

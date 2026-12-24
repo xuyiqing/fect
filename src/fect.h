@@ -32,9 +32,11 @@ struct CovarMeans {
   arma::mat mu;     // p x 1
   arma::mat unit;   // N x p
   arma::mat period; // T x p
+  arma::uvec gone;  // the cells with I = 0
+  arma::mat shift;  // their covariates as given minus those used in the loop
 };
-CovarMeans covar_center(arma::cube& XX, int force);
-void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double& mu, arma::mat& alpha, arma::mat& xi);
+CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force, const arma::mat& beta0, arma::mat& Y0, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double& mu, arma::mat& alpha, arma::mat& xi, arma::mat& fit);
 double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
 arma::mat panel_beta(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& FE);
 arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma::mat& w, const arma::mat& Y, const arma::mat& FE);

@@ -374,14 +374,15 @@ List inter_fe_ub(
       }
     }
   }
-  const CovarMeans means = covar_center(XX, force);
+  arma::mat Y0_use = Y0;
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
 
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
       // add fe ; inter fe ; iteration
       List fe_ad_inter =
-          fe_ad_inter_iter(YY, Y0, I, W, force, 0, r, 0, 0, tol, max_iter, fit_init);
+          fe_ad_inter_iter(YY, Y0_use, I, W, force, 0, r, 0, 0, tol, max_iter, fit_init);
       mu = as<double>(fe_ad_inter["mu"]);
       U = as<arma::mat>(fe_ad_inter["e"]);
       fit = as<arma::mat>(fe_ad_inter["fit"]);
@@ -407,7 +408,7 @@ List inter_fe_ub(
         fit.fill(mu);
       } else {
         // add fe; iteration
-        List fe_ad = fe_ad_iter(YY, Y0, I, W, force, tol, max_iter);
+        List fe_ad = fe_ad_iter(YY, Y0_use, I, W, force, tol, max_iter);
         mu = as<double>(fe_ad["mu"]);
         U = as<arma::mat>(fe_ad["e"]);
         fit = as<arma::mat>(fe_ad["fit"]);
@@ -432,7 +433,7 @@ List inter_fe_ub(
 
     if (r == 0) {
       // add fe, covar; iteration
-      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0, I, beta0, W, force, tol,
+      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force, tol,
                                     max_iter);
       mu = as<double>(fe_ad["mu"]);
       beta = as<arma::mat>(fe_ad["beta"]);
@@ -450,7 +451,7 @@ List inter_fe_ub(
     } else if (r > 0) {
       // add, covar, interactive, iteration
       List fe_ad_inter_covar = fe_ad_inter_covar_iter(
-          XX, invXX, YY, Y0, I, W, beta0, force, 0, r, 0, 0, tol, max_iter, fit_init);
+          XX, invXX, YY, Y0_use, I, W, beta0, force, 0, r, 0, 0, tol, max_iter, fit_init);
       mu = as<double>(fe_ad_inter_covar["mu"]);
       beta = as<arma::mat>(fe_ad_inter_covar["beta"]);
       U = as<arma::mat>(fe_ad_inter_covar["e"]);
@@ -473,7 +474,7 @@ List inter_fe_ub(
       iter_cap = as<int>(fe_ad_inter_covar["max_iter"]);
     }
   }
-  covar_restore(means, beta, force, mu, alpha, xi);
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
 
   /* sigma2 and IC */
   // number of estimated parameters

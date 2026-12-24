@@ -410,39 +410,86 @@ arma::mat wXXinv (const arma::cube& X, const arma::mat& w) {
  *
  * covar_center() takes out of each covariate the constant and the unit and
  * period means that the fixed effects (force) can absorb, so the model stays the
- * same. covar_restore() turns the effects into those of the covariates as given.
+ * same. A cell that is not used in the fit (I = 0: no row in the data, or
+ * treated) has no say in the solution. While the loop runs it gets the covariate
+ * that its unit and period suggest instead of its own value, which is 0 when the
+ * data have no row; the starting values change with it. covar_restore() turns
+ * the effects, and the fit at those cells, into those of the covariates as given.
  * A covariate that the fixed effects absorb altogether stays as it is. */
-CovarMeans covar_center(arma::cube& XX, int force) {
+CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force,
+                        const arma::mat& beta0, arma::mat& Y0,
+                        Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init) {
   const int T = XX.n_rows, N = XX.n_cols, p = XX.n_slices;
+  const bool unit_fe = force == 1 || force == 3, period_fe = force == 2 || force == 3;
   CovarMeans m;
   m.mu.zeros(p, 1);
   m.unit.zeros(N, p);
   m.period.zeros(T, p);
+  m.gone = arma::find(I == 0);
+  m.shift.zeros(m.gone.n_elem, p);
+  arma::vec n_unit = arma::sum(I, 0).t(), n_period = arma::sum(I, 1);
+  n_unit.elem(arma::find(n_unit == 0)).ones();
+  n_period.elem(arma::find(n_period == 0)).ones();
   for (int k = 0; k < p && force > 0; k++) {
     arma::mat x = XX.slice(k);
-    const double mu = arma::accu(x) / (double(T) * N);
+    const double size = arma::abs(x).max();
+    double mu = arma::accu(x % I) / arma::accu(I);
     arma::vec unit(N, arma::fill::zeros), period(T, arma::fill::zeros);
     x -= mu;
-    if (force == 1 || force == 3) {
+    if (m.gone.n_elem > 0) {
+      arma::vec a(N, arma::fill::zeros), b(T, arma::fill::zeros);
+      arma::mat left = x % I;
+      for (int pass = 0; pass < 5; pass++) {
+        arma::vec d = arma::sum(left, 0).t() / n_unit;
+        a += d;
+        left.each_row() -= d.t();
+        left %= I;
+        d = arma::sum(left, 1) / n_period;
+        b += d;
+        left.each_col() -= d;
+        left %= I;
+      }
+      arma::mat fill(T, N);
+      fill.each_col() = b;
+      fill.each_row() += a.t();
+      x.elem(m.gone) = fill.elem(m.gone);
+    }
+    arma::vec used = x.elem(m.gone);
+    double rest = arma::accu(x) / (double(T) * N);
+    x -= rest;
+    if (unit_fe) {
       unit = arma::mean(x, 0).t();
       x.each_row() -= unit.t();
     }
-    if (force == 2 || force == 3) {
+    if (period_fe) {
       period = arma::mean(x, 1);
       x.each_col() -= period;
     }
-    if (arma::abs(x).max() > 1e-9 * arma::abs(XX.slice(k)).max()) {
+    if (arma::abs(x).max() > 1e-9 * size) {
+      arma::vec given = arma::mat(XX.slice(k)).elem(m.gone);
+      m.shift.col(k) = given - (used + mu);
       XX.slice(k) = x;
-      m.mu(k, 0) = mu;
+      m.mu(k, 0) = mu + rest;
       m.unit.col(k) = unit;
       m.period.col(k) = period;
+    }
+  }
+  if (m.gone.n_elem > 0 && p > 0 && beta0.n_rows == static_cast<arma::uword>(p)) {
+    const arma::vec move = m.shift * beta0.col(0);
+    Y0.elem(m.gone) -= move;
+    if (fit_init.isNotNull()) {
+      arma::mat fi = Rcpp::as<arma::mat>(fit_init);
+      if (arma::size(fi) == arma::size(I)) {
+        fi.elem(m.gone) -= move;
+        fit_init = Rcpp::Nullable<Rcpp::NumericMatrix>(Rcpp::wrap(fi));
+      }
     }
   }
   return m;
 }
 
 void covar_restore(const CovarMeans& m, const arma::mat& beta, int force,
-                   double& mu, arma::mat& alpha, arma::mat& xi) {
+                   double& mu, arma::mat& alpha, arma::mat& xi, arma::mat& fit) {
   if (m.mu.n_rows == 0) {
     return;
   }
@@ -452,6 +499,9 @@ void covar_restore(const CovarMeans& m, const arma::mat& beta, int force,
   }
   if (force == 2 || force == 3) {
     xi -= m.period * beta;
+  }
+  if (m.gone.n_elem > 0) {
+    fit.elem(m.gone) += m.shift * beta.col(0);
   }
 }
 

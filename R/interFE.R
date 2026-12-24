@@ -298,7 +298,6 @@ interFE.default <- function(formula = NULL, data, # a data frame
             X[, , i] <- matrix(data[, Xname[i]], T, N)
         }
     }
-    X.fit <- .covar_fill(X, I)
 
     ## -------------------------------#
     ## Estimation
@@ -351,7 +350,7 @@ interFE.default <- function(formula = NULL, data, # a data frame
             if (!use_weight) {
                 W <- as.matrix(0)
             }
-            out <- inter_fe_ub(Y = Y, Y0 = Y0, X = X.fit, I = I, W_in = W, beta0 = beta0, r = r, force = force, max_iter = max_iteration, tol = tol)
+            out <- inter_fe_ub(Y = Y, Y0 = Y0, X = X, I = I, W_in = W, beta0 = beta0, r = r, force = force, max_iter = max_iteration, tol = tol)
         }
     } else {
         if (QR == FALSE) {
@@ -423,7 +422,7 @@ interFE.default <- function(formula = NULL, data, # a data frame
         for (i in 1:nboots) {
             smp <- sample(1:N, N, replace = TRUE)
             Y.boot <- Y[, smp]
-            X.boot <- X.fit[, smp, , drop = FALSE]
+            X.boot <- X[, smp, , drop = FALSE]
             I.boot <- I[, smp]
             W.boot <- NULL
             if (use_weight) {
