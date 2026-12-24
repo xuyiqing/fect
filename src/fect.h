@@ -6,6 +6,7 @@
 // [[Rcpp::plugins(cpp11)]]
 #include <RcppArmadillo.h>
 #include <cmath>
+#include <random>
 using namespace Rcpp ;
 
 arma::mat crossprod (const arma::mat& x, const arma::mat& y);

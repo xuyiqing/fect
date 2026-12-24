@@ -138,6 +138,12 @@ initialFit <- function(data, ## long form data
     x <- x.sub <- NULL
     if (p > 0) {
         x <- as.matrix(data[, 4:(dim(data)[2])])
+        ## feols() drops a covariate whose values are all very small, as they are
+        ## after normalize = TRUE divided them by a large sd(Y): fit it in a larger
+        ## unit (a power of two, so no digit changes)
+        top <- apply(abs(x[oci, , drop = FALSE]), 2, max)
+        unit <- ifelse(is.finite(top) & top > 0 & top < 1, 2^ceiling(-log2(top)), 1)
+        x <- sweep(x, 2, unit, "*")
         x.sub <- as.matrix(x[oci, ])
     }
     y <- as.matrix(data[, 1])
@@ -216,6 +222,10 @@ initialFit <- function(data, ## long form data
             mu.fill <- 0
         }
         Y0[bad.Y0] <- mu.fill
+    }
+
+    if (p > 0) {
+        beta0 <- beta0 * unit
     }
 
     result <- list(Y0 = Y0, beta0 = beta0)

@@ -140,6 +140,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// determined_cells
+LogicalVector determined_cells(const LogicalVector& use, const List& level, const List& value);
+RcppExport SEXP _fect_determined_cells(SEXP useSEXP, SEXP levelSEXP, SEXP valueSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const LogicalVector& >::type use(useSEXP);
+    Rcpp::traits::input_parameter< const List& >::type level(levelSEXP);
+    Rcpp::traits::input_parameter< const List& >::type value(valueSEXP);
+    rcpp_result_gen = Rcpp::wrap(determined_cells(use, level, value));
+    return rcpp_result_gen;
+END_RCPP
+}
 // inter_fe_d_qr
 List inter_fe_d_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::mat& factor0, const arma::mat& xi0, const arma::cube& X, int r, int force, int mniter, double w, double tol);
 RcppExport SEXP _fect_inter_fe_d_qr(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP factor0SEXP, SEXP xi0SEXP, SEXP XSEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
@@ -773,6 +786,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_wpanel_beta", (DL_FUNC) &_fect_wpanel_beta, 5},
     {"_fect_panel_est", (DL_FUNC) &_fect_panel_est, 3},
     {"_fect_connected_levels", (DL_FUNC) &_fect_connected_levels, 3},
+    {"_fect_determined_cells", (DL_FUNC) &_fect_determined_cells, 3},
     {"_fect_inter_fe_d_qr", (DL_FUNC) &_fect_inter_fe_d_qr, 11},
     {"_fect_inter_fe_d_qr_ub", (DL_FUNC) &_fect_inter_fe_d_qr_ub, 12},
     {"_fect_qr_factor", (DL_FUNC) &_fect_qr_factor, 2},

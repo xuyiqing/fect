@@ -41,6 +41,10 @@ connected_levels <- function(use, level, n) {
     .Call(`_fect_connected_levels`, use, level, n)
 }
 
+determined_cells <- function(use, level, value) {
+    .Call(`_fect_determined_cells`, use, level, value)
+}
+
 inter_fe_d_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
     .Call(`_fect_inter_fe_d_qr`, Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter, w, tol)
 }

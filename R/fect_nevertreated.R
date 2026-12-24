@@ -1650,7 +1650,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 estCV[[i.cv]] <- setdiff(get.cv$est.id, cv.diff)
                             }
                             estCV[[i.cv]] <- .fect_cv_known(estCV[[i.cv]], cv.id, II.co,
-                                                             X.extra.FE.co.fit)
+                                                             force, X.extra.FE.co.fit,
+                                                             X.Z.co, X.gamma.co, Zgamma.id,
+                                                             X.Q.co, X.kappa.co, kappaQ.id)
                             if (is.null(W) || !W.in.fit) {
                                 initialOutCv <- initialFit(data = data.ini, force = force, oci = ociCV[[i.cv]])
                             } else {
@@ -1667,6 +1669,12 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         }
                         if (flag.cv == 1) {
                             message("Some control units have too few observations. Removed automatically in CV.\n")
+                        }
+                        if (length(unlist(estCV)) == 0 && criterion != "pc") {
+                            stop("Cross-validation cannot score any held-out outcome: the other ",
+                                 "outcomes do not determine the effects of the groups (\"index\"), ",
+                                 "\"Z\" or \"Q\" there. Set the number of factors with r and ",
+                                 "CV = FALSE.", call. = FALSE)
                         }
                     }
                 } else if (cv.method == "treated_units") {
@@ -1734,7 +1742,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             ## With terms of the treated units' own, some held-out outcomes cannot be
             ## predicted: the other periods say nothing about the effect of a region
             ## of theirs in this period. Score those that can be, the same ones at
-            ## every number of factors: the largest number that leaves any decides.
+            ## every number of factors compared. More factors leave fewer; numbers that
+            ## leave less than half of what the smallest one does are not compared, so
+            ## that a few units with a long history do not decide.
             r.most <- Inf
             if (own.terms && cv.method %in% c("loo", "treated_units")) {
                 if (cv.method == "loo") {
@@ -1743,15 +1753,15 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         which(pre & row(pre) == which(time == lv))
                     })
                 }
-                for (r.most in rev(sort(unname(CV.out[, "r"])))) {
+                can.score <- function(r) {
                     own <- if (force %in% c(1, 3)) matrix(1, TT, 1)
-                    if (r.most > 0) {
+                    if (r > 0) {
                         own <- cbind(as.matrix(complex_fe_ub(YY.co, Y0.co, X.co,
                             X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
-                            Zgamma.id, kappaQ.id, II.co, W.use, beta0, r.most,
+                            Zgamma.id, kappaQ.id, II.co, W.use, beta0, r,
                             force = force, cv_tol, max.iteration)$factor), own)
                     }
-                    scored <- Map(function(out, at) {
+                    Map(function(out, at) {
                         left <- pre
                         left[out] <- FALSE
                         check <- pre & FALSE
@@ -1759,14 +1769,31 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         at[.fect_treated_fit(matrix(0, TT, Ntr), left, own, own.trends,
                                              own.labels, check = check)$known[at]]
                     }, rmCV.tr, estCV.tr)
-                    if (length(unlist(scored)) > 0) break
                 }
-                if (length(unlist(scored)) == 0) {
+                ranks <- sort(unname(CV.out[, "r"]))
+                r.most <- ranks[1]
+                scored <- can.score(r.most)
+                n.scored <- length(unlist(scored))
+                if (n.scored == 0 && criterion != "pc") {
                     stop("Cross-validation cannot score any held-out outcome: the other ",
                          "outcomes do not determine the effects of the treated units' ",
                          "own groups (\"index\") or their trends (\"Q\") there. Use ",
                          "cv.method = \"rolling\", or set the number of factors with r ",
                          "and CV = FALSE.", call. = FALSE)
+                }
+                for (r.try in rev(ranks[-1])) {
+                    more <- can.score(r.try)
+                    if (2 * length(unlist(more)) >= n.scored) {
+                        r.most <- r.try
+                        scored <- more
+                        break
+                    }
+                }
+                if (r.most < max(ranks) && criterion != "pc") {
+                    message("Cross-validation compares up to ", r.most, " factor(s): with more, ",
+                            "fewer than half of the held-out outcomes could be predicted, because ",
+                            "the treated units' own groups (\"index\") or trends (\"Q\") are ",
+                            "estimated from the same outcomes.")
                 }
                 estCV.tr <- scored
             }
@@ -3506,15 +3533,17 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## leave, for one set of units that share coefficients after the other.
     shared <- numeric(n)
     left <- function(i, x) if (is.null(dec[[i]]) || length(x) == 0) x else qr.resid(dec[[i]], x)
-    ## is each row of z a combination of the rows of x? (`size`: the length of the
+    ## spans(x)(z): is each row of z a combination of the rows of x? (`size`: the length of the
     ## columns before anything was taken out of them, so what is left can be
     ## rounding error)
-    spanned <- function(z, x, size) {
+    spans <- function(x, size) {
         size[size == 0] <- 1
-        z <- sweep(z, 2, size, "/")
         s <- svd(sweep(x, 2, size, "/"), nu = 0)
         v <- s$v[, s$d > 1e-7, drop = FALSE]
-        rowSums((z - z %*% v %*% t(v))^2) <= 1e-12 * pmax(rowSums(z^2), 1)
+        function(z) {
+            z <- sweep(z, 2, size, "/")
+            rowSums((z - tcrossprod(z %*% v, v))^2) <= 1e-12 * pmax(rowSums(z^2), 1)
+        }
     }
     ## what a unit's own regressors leave of its shared ones at its held-out cells
     if (!is.null(check)) {
@@ -3534,7 +3563,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 b[is.na(b)] <- 0
                 rest[[i]] <- rest[[i]] - a %*% b
             }
-            known[at.i, i] <- spanned(a, x, sqrt(colSums(x^2)))
+            known[at.i, i] <- spans(x, sqrt(colSums(x^2)))(a)
             rest[[i]] <- rest[[i]][known[at.i, i], , drop = FALSE]
         }
     }
@@ -3576,10 +3605,12 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         x <- do.call(rbind, x)
         y <- unlist(y)
         if (!is.null(check)) {
-            for (i in g[vapply(rest[g], NROW, integer(1)) > 0]) {
+            ask <- g[vapply(rest[g], NROW, integer(1)) > 0]
+            if (length(ask) > 0) spanned <- spans(x, full)
+            for (i in ask) {
                 z <- matrix(0, nrow(rest[[i]]), length(cols))
                 z[, match(at[[i]], cols)] <- rest[[i]]
-                known[which(known[, i]), i] <- spanned(z, x, full)
+                known[which(known[, i]), i] <- spanned(z)
             }
         }
         size <- sqrt(colSums(x^2))

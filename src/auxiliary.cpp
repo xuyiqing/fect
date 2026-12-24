@@ -638,3 +638,98 @@ List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level,
   }
   return List::create(Named("level") = set, Named("joins") = joins);
 }
+
+/* Which cells of a linear model's design do the cells of `use` determine? The
+ * model is a sum of terms: term k adds value[k](cell) times the coefficient of
+ * the cell's level in level[k] (1, 2, ...; NA: nothing). A cell is determined when
+ * its row of the design is a combination of the rows of `use`, that is, when it is
+ * orthogonal to every vector of coefficients that changes nothing in `use`. Such
+ * vectors are what is left of a random one after its projection on the rows of
+ * `use` (by conjugate gradients on the least-squares problem). */
+// [[Rcpp::export]]
+LogicalVector determined_cells(const LogicalVector& use, const List& level,
+                               const List& value) {
+  const int n = use.size(), K = level.size();
+  std::vector<std::vector<int>> at(K, std::vector<int>(n, -1));
+  std::vector<std::vector<double>> v(K, std::vector<double>(n, 0.0));
+  std::vector<double> size;
+  for (int k = 0; k < K; k++) {
+    const IntegerVector l = level[k];
+    const NumericVector x = value[k];
+    const int from = size.size();
+    int top = 0;
+    for (int i = 0; i < n; i++) if (l[i] != NA_INTEGER) top = std::max(top, l[i]);
+    size.resize(from + top, 0.0);
+    for (int i = 0; i < n; i++) {
+      if (l[i] == NA_INTEGER || l[i] < 1 || !(x[i] != 0) || ISNAN(x[i])) continue;
+      at[k][i] = from + l[i] - 1;
+      v[k][i] = x[i];
+      if (use[i] == 1) size[at[k][i]] += x[i] * x[i];
+    }
+  }
+  const int p = size.size();
+  LogicalVector known(n, true);
+  std::vector<int> rows;
+  for (int i = 0; i < n; i++) {
+    if (use[i] == 1) rows.push_back(i);
+    for (int k = 0; k < K; k++) {
+      if (at[k][i] < 0) continue;
+      if (size[at[k][i]] > 0) {
+        v[k][i] /= std::sqrt(size[at[k][i]]); // columns of length one
+      } else {
+        known[i] = false; // no cell of `use` has the level
+      }
+    }
+  }
+  auto fitted = [&](const std::vector<double>& b, int i) {
+    double s = 0;
+    for (int k = 0; k < K; k++) if (at[k][i] >= 0) s += v[k][i] * b[at[k][i]];
+    return s;
+  };
+  // a random vector, without touching the state of R's generator
+  std::mt19937 draw(1234567);
+  std::vector<double> null(p), g(p), d(p);
+  for (int j = 0; j < p; j++) {
+    null[j] = 2.0 * (draw() / 4294967295.0) - 1.0;
+    if (size[j] == 0) null[j] = 0;
+  }
+  const int m = rows.size();
+  std::vector<double> e(m), q(m);
+  for (int h = 0; h < m; h++) e[h] = fitted(null, rows[h]);
+  auto gradient = [&]() {
+    std::fill(g.begin(), g.end(), 0.0);
+    for (int h = 0; h < m; h++) {
+      const int i = rows[h];
+      for (int k = 0; k < K; k++) if (at[k][i] >= 0) g[at[k][i]] += v[k][i] * e[h];
+    }
+    double s = 0;
+    for (double x : g) s += x * x;
+    return s;
+  };
+  double now = gradient();
+  const double stop = 1e-28 * now;
+  d = g;
+  const int rounds = 20 * p + 100;
+  for (int it = 0; it < rounds && now > stop; it++) {
+    double qq = 0;
+    for (int h = 0; h < m; h++) {
+      q[h] = fitted(d, rows[h]);
+      qq += q[h] * q[h];
+    }
+    if (!(qq > 0)) break;
+    const double a = now / qq;
+    for (int j = 0; j < p; j++) null[j] -= a * d[j];
+    for (int h = 0; h < m; h++) e[h] -= a * q[h];
+    const double next = gradient(), b = next / now;
+    for (int j = 0; j < p; j++) d[j] = g[j] + b * d[j];
+    now = next;
+    if (it % 100 == 99) Rcpp::checkUserInterrupt();
+  }
+  for (int i = 0; i < n; i++) {
+    if (!known[i]) continue;
+    double length = 0;
+    for (int k = 0; k < K; k++) length += v[k][i] * v[k][i];
+    known[i] = std::abs(fitted(null, i)) <= 1e-6 * std::sqrt(length);
+  }
+  return known;
+}

@@ -82,7 +82,8 @@ List inter_fe(const arma::mat& Y, const arma::cube& X, int r, int force, const a
 
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (arma::accu(abs(XX.slice(i))) < 1e-5) {
+    // j: the covariate's place in X
+    if (arma::accu(abs(XX.slice(i))) <= 1e-10 * arma::accu(abs(X.slice(j)))) {
       XX.shed_slice(i);
       mu_X.shed_row(i);
       alpha_X.shed_col(i);
@@ -345,11 +346,7 @@ List inter_fe_ub(
   int flag_var;
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (use_weight == 1) {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    } else {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    }
+    flag_var = !XX.slice(i).is_zero() ? 0 : 1; // whatever its unit of measurement
     if (flag_var) {
       XX.shed_slice(i);
       X_invar(j, 0) = 1;

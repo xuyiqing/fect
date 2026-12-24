@@ -647,11 +647,46 @@
 ## The held-out cells `est` whose prediction the outcomes left in the fold determine.
 ## `held` are all cells the fold leaves out. A period effect or a group's effect
 ## without another outcome, or without one that is connected to the unit, stays at
-## its starting value, so the error there says nothing about the model.
-.fect_cv_known <- function(est, held, II, extra = NULL) {
+## its starting value, so the error there says nothing about the model. The terms of
+## a cfe model (extra fixed effects, `Z` by blocks of periods, `Q` by groups of
+## units) are looked at together: two sets of groups can each be determined given
+## the other, and not both.
+.fect_cv_known <- function(est, held, II, force = 3, extra = NULL,
+                           X.Z = NULL, X.gamma = NULL, Zgamma.id = NULL,
+                           X.Q = NULL, X.kappa = NULL, kappaQ.id = NULL) {
+    TT <- nrow(II)
+    N  <- ncol(II)
     left <- II
     left[held] <- 0
-    D <- 0 * II
-    levels <- .fect_levels(II, left, D, FALSE, TRUE, extra)
-    est[.fect_all_identified(levels, TRUE, .fect_own_cells(left, D))[est]]
+    known <- .fect_all_identified(.fect_levels(II, left, 0 * II, FALSE, TRUE), TRUE,
+                                  .fect_own_cells(left, 0 * II))
+    number <- function(v) match(v, unique(v), incomparables = NA)
+    one <- rep(1, TT * N)
+    level <- value <- list()
+    for (k in seq_len(if (length(dim(extra)) == 3L) dim(extra)[3] else 0L)) {
+        level <- c(level, list(number(c(extra[, , k]))))
+        value <- c(value, list(one))
+    }
+    add <- function(x, by, of) {
+        for (k in seq_along(of)) {
+            for (j in of[[k]]) {
+                level <<- c(level, list(number(c(by[, , k]))))
+                value <<- c(value, list(c(x[, , j])))
+            }
+        }
+    }
+    add(X.Z, X.gamma, Zgamma.id)
+    add(X.Q, X.kappa, kappaQ.id)
+    if (length(level) > 0) {
+        if (force %in% c(1, 3)) {
+            level <- c(level, list(c(col(II))))
+            value <- c(value, list(one))
+        }
+        if (force %in% c(2, 3)) {
+            level <- c(level, list(c(row(II))))
+            value <- c(value, list(one))
+        }
+        known <- known & determined_cells(c(left == 1), level, value)
+    }
+    est[known[est]]
 }

@@ -60,11 +60,7 @@ List inter_fe_mc(
   int flag_var;
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (use_weight == 1) {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    } else {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    }
+    flag_var = !XX.slice(i).is_zero() ? 0 : 1; // whatever its unit of measurement
     if (flag_var) {
       XX.shed_slice(i);
       X_invar(j, 0) = 1;
