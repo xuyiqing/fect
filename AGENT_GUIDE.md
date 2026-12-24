@@ -277,8 +277,9 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
 Version 2.5.4 corrects the estimates of some models. When the user has numbers or saved fits from an earlier version, refit
 and compare if one of these applies, and tell the user what moved:
 
-- Factors with `force = "none"` in `"ife"`, `"gsynth"`, `interFE()` or `binary = TRUE`. The number of factors that
-  cross-validation chooses can change too.
+- Factors with `force = "none"` in `"ife"`, `"gsynth"`, `interFE()` or `binary = TRUE`. Choose the number of factors again:
+  one fewer may now be enough.
+- `plot(type = "hte", cm = TRUE)` of an `"ife"` fit with factors.
 - `"cfe"` with trends (`Q`, `Q.type`), above all with calendar years as the time variable.
 - `"cfe"` with extra fixed effects and missing outcomes, with units that change group, or with factors when the outcome
   differs a lot between the groups.
