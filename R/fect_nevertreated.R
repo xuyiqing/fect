@@ -1899,9 +1899,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract gamma for treated (Layer 1)
                 if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
                     for (k_g in seq_along(est.co$gamma)) {
-                        gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                            est.co$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                            Zgamma.id[[k_g]], TT, Ntr)
+                        gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                            est.co$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
                         U.tr <- U.tr - gamma.fit.tr.k
                     }
                 }
@@ -2099,9 +2098,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract gamma for treated (Layer 1)
                 if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
                     for (k_g in seq_along(est.co$gamma)) {
-                        gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                            est.co$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                            Zgamma.id[[k_g]], TT, Ntr)
+                        gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                            est.co$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
                         U.tr <- U.tr - gamma.fit.tr.k
                     }
                 }
@@ -2301,9 +2299,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Subtract gamma for treated (Layer 1)
     if (!is.null(est.co.best$gamma) && length(est.co.best$gamma) > 0) {
         for (k_g in seq_along(est.co.best$gamma)) {
-            gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                est.co.best$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                Zgamma.id[[k_g]], TT, Ntr)
+            gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                est.co.best$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
             U.tr <- U.tr - gamma.fit.tr.k
         }
     }
@@ -3510,47 +3507,15 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 ## Helper functions for CFE nevertreated path
 ## ====================================================================
 
-## Reconstruct gamma fitted values for treated units using co-estimated gamma
-## gamma_coef: coefficient matrix from C++ Gamma(), n_groups x n_z_per_gamma
-## X.Z.tr: TT x Ntr x n_z array
-## gamma_groups_mat: TT x Ntr x 1 array (or TT x Ntr matrix via drop)
+## Reconstruct gamma fitted values from the co-estimated gamma
+## gamma_coef: TT x n_z_per_gamma matrix from C++ gamma_part(): one row per
+## period, equal within a block of periods. (Before 2.5.4 the rows were read as
+## one per block, so each block got the coefficients of an early period.)
+## X.Z: TT x N x n_z array, the same in every period
 ## z_cols: integer vector of which Z columns belong to this gamma
-## Returns: TT x Ntr matrix
-.reconstruct_gamma_fit_tr <- function(gamma_coef, X.Z.tr, gamma_groups_arr,
-                                       z_cols, TT, Ntr) {
-    ## gamma_groups_arr: TT x Ntr x 1 array (from X.gamma.tr[,,k,drop=FALSE])
-    ## extract the TT x Ntr matrix
-    if (length(dim(gamma_groups_arr)) == 3) {
-        gamma_groups_mat <- gamma_groups_arr[, , 1, drop = FALSE]
-        dim(gamma_groups_mat) <- dim(gamma_groups_mat)[1:2]
-    } else {
-        gamma_groups_mat <- gamma_groups_arr
-    }
-    if (is.null(dim(gamma_groups_mat))) {
-        gamma_groups_mat <- matrix(gamma_groups_mat, nrow = TT, ncol = Ntr)
-    }
-    gamma_groups <- gamma_groups_mat[, 1]  ## all units share same time grouping
-    unique_groups <- sort(unique(gamma_groups))
-
-    fit <- matrix(0, TT, Ntr)
-
-    ## Extract Z values for treated (time-invariant, take t=1)
-    Z.tr.sub <- matrix(0, Ntr, length(z_cols))
-    for (j in seq_along(z_cols)) {
-        Z.tr.sub[, j] <- X.Z.tr[1, , z_cols[j]]
-    }
-
-    for (g_idx in seq_along(unique_groups)) {
-        t_in_group <- which(gamma_groups == unique_groups[g_idx])
-        if (g_idx <= nrow(gamma_coef)) {
-            coef_g <- gamma_coef[g_idx, , drop = FALSE]  ## 1 x n_z
-            contribution <- Z.tr.sub %*% t(coef_g)  ## Ntr x 1
-            for (tt in t_in_group) {
-                fit[tt, ] <- c(contribution)
-            }
-        }
-    }
-    return(fit)
+## Returns: TT x N matrix
+.reconstruct_gamma_fit <- function(gamma_coef, X.Z, z_cols) {
+    as.matrix(gamma_coef) %*% matrix(X.Z[1, , z_cols], nrow = length(z_cols), byrow = TRUE)
 }
 
 ## Reconstruct kappa fitted values
@@ -3623,10 +3588,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Add gamma for co
     if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
         for (k_g in seq_along(est.co$gamma)) {
-            gamma.fit.co.k <- .reconstruct_gamma_fit_tr(
-                est.co$gamma[[k_g]], X.Z.co,
-                X.gamma.co[, , k_g, drop = FALSE],
-                Zgamma.id[[k_g]], TT, Nco)
+            gamma.fit.co.k <- .reconstruct_gamma_fit(
+                est.co$gamma[[k_g]], X.Z.co, Zgamma.id[[k_g]])
             fit_no_fe.co <- fit_no_fe.co + gamma.fit.co.k
         }
     }

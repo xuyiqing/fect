@@ -2701,7 +2701,7 @@ fect_boot <- function(
           "get_term",
           "fect_nevertreated",
           "initialFit",
-          ".reconstruct_gamma_fit_tr",
+          ".reconstruct_gamma_fit",
           ".reconstruct_kappa_fit",
           ".extract_and_apply_typeB_fe"
         ),
@@ -2725,7 +2725,7 @@ fect_boot <- function(
             "get_term",
             "fect_nevertreated",
             "initialFit",
-            ".reconstruct_gamma_fit_tr",
+            ".reconstruct_gamma_fit",
             ".reconstruct_kappa_fit",
             ".extract_and_apply_typeB_fe"
           ),
