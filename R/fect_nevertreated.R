@@ -1498,8 +1498,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (CV == TRUE) {
         ## Two-tier tolerance for CFE CV
         ## Unit trends (Q) are carried over the held-out periods, where a loose
-        ## fit is far off, so these folds use tol.
-        cv_tol <- if (length(kappaQ.id) > 0) tol else max(tol, 1e-3)
+        ## fit is far off, so these folds use a smaller one.
+        cv_tol <- max(tol, if (length(kappaQ.id) > 0) 1e-4 else 1e-3)
 
         ## starting r
         if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
@@ -1551,7 +1551,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             ## Pooled scores (as before) plus per-fold SEs for one r. Folds
             ## without residuals add nothing to the pooled score and are left
             ## out of the SEs.
+            n.trial <- n.capped <- 0
             .cfe_fold_scores <- function(fold_list, use_weight, np) {
+                n.trial <<- n.trial + length(fold_list)
+                n.capped <<- n.capped + sum(vapply(fold_list, function(fl) isTRUE(fl$capped), NA))
                 fold_list <- Filter(function(fl) length(fl$resid) > 0, fold_list)
                 if (length(fold_list) == 0L) {
                     return(list(pooled = c(MSPE = Inf, WMSPE = Inf, GMSPE = Inf,
@@ -2315,6 +2318,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
+            if (n.capped > 0) {
+                message(n.capped, " of the ", n.trial, " trial fits of the cross-validation ",
+                        "stopped at max.iteration = ", max.iteration, " rounds before they ",
+                        "converged, so their scores are approximate. Trends (\"Q\") that run on ",
+                        "over held-out periods converge slowly. Raise max.iteration, or compare ",
+                        "with cv.method = \"block\".")
+            }
             message("\n")
         }
     } else {

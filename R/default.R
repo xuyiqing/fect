@@ -413,8 +413,10 @@ fect <- function(
 ## effect alone absorbs it); a linear combination of the covariates before
 ## it after removing the fixed effects (lm()'s rule: the earlier column of a
 ## collinear set is kept). Returns list(drop = <covariate positions>,
-## message = <warning text or NULL>).
-.fect_check_covariates <- function(X, M, force, Xname, extra.fe = NULL) {
+## message = <warning text or NULL>). scale: what normalize = TRUE divided the
+## covariates by. The first check uses the values as the user gave them, so
+## that it drops a covariate that is rounding error alone.
+.fect_check_covariates <- function(X, M, force, Xname, extra.fe = NULL, scale = 1) {
     none <- list(drop = integer(0), message = NULL)
     p <- dim(X)[3]
     cells <- which(M)
@@ -423,9 +425,8 @@ fect <- function(
     }
     Xm <- matrix(NA_real_, length(cells), p)
     for (j in seq_len(p)) {
-        Xm[, j] <- X[, , j][cells]
+        Xm[, j] <- X[, , j][cells] * scale
     }
-    Xm <- sweep(Xm, 2L, .fect_small_unit(Xm), "*")
     nrm <- function(v) sqrt(sum(v^2))
     reason <- rep(NA_character_, p)
     finite <- apply(Xm, 2L, function(v) all(is.finite(v)))
@@ -439,6 +440,9 @@ fect <- function(
 
     rest <- which(finite & !novar)
     if (length(rest) > 0L) {
+        small <- .fect_small_unit(Xm)
+        Xm <- sweep(Xm, 2L, small, "*")
+        c0 <- c0 * small
         unit <- col(M)[cells]
         time <- row(M)[cells]
         fe <- list()
@@ -3477,7 +3481,8 @@ fect.default <- function(
         }
         X.check <- .fect_check_covariates(
             X, M.est, force, Xname,
-            extra.fe = if (method == "cfe" && dim(X.extra.FE)[3] > 0) X.extra.FE else NULL
+            extra.fe = if (method == "cfe" && dim(X.extra.FE)[3] > 0) X.extra.FE else NULL,
+            scale = if (is.null(norm.para)) 1 else norm.para[1]
         )
         if (length(X.check$drop) > 0) {
             warning(X.check$message, call. = FALSE)

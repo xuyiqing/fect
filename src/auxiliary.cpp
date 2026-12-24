@@ -465,7 +465,7 @@ CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force,
       period = arma::mean(x, 1);
       x.each_col() -= period;
     }
-    if (arma::abs(x).max() > 1e-9 * size) {
+    if (arma::abs(x).max() > 1e-12 * size) {
       arma::vec given = arma::mat(XX.slice(k)).elem(m.gone);
       m.shift.col(k) = given - (used + mu);
       XX.slice(k) = x;
@@ -575,6 +575,21 @@ double fit_change(const arma::mat& now, const arma::mat& old, const arma::mat& W
     return 0;
   }
   return d / ((use_weight == 1 ? arma::norm(W % old, "fro") : arma::norm(old, "fro")) + plus);
+}
+
+/* The same, relative to the residuals: large effects that the model absorbs make the
+ * fit large, not the residuals. For models without factors. (The second term is for
+ * outcomes that the model fits almost perfectly.) */
+double fit_change_rest(const arma::mat& now, const arma::mat& old, const arma::mat& Y,
+                       const arma::mat& I, const arma::mat& W, int use_weight,
+                       double noise) {
+  const arma::mat w = use_weight == 1 ? arma::mat(W % I) : I;
+  const double d = use_weight == 1 ? arma::norm(W % (now - old), "fro")
+                                   : arma::norm(now - old, "fro");
+  if (d <= noise) {
+    return 0;
+  }
+  return d / std::max(arma::norm(w % (Y - now), "fro"), 1e-5 * arma::norm(w % now, "fro"));
 }
 
 /* Obtain beta given interactive fe */

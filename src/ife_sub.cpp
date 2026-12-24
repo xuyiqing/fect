@@ -56,7 +56,9 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
     fit = as<arma::mat>(Y_fe_ad["FE_ad"]);
 
-    dif = fit_change(fit, fit_old, W, use_weight, noise);
+    // (an unweighted fit starts at its solution)
+    dif = use_weight == 1 ? fit_change_rest(fit, fit_old, Y, I, W, use_weight, noise)
+                          : fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
 
@@ -155,7 +157,9 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
     FE = as<arma::mat>(ife_inner["FE"]); // overall fe
     fit = covar_fit + FE;
 
-    dif = fit_change(fit, fit_old, W, use_weight, noise);
+    // (an unweighted fit starts at its solution)
+    dif = use_weight == 1 ? fit_change_rest(fit, fit_old, Y, I, W, use_weight, noise)
+                          : fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
     niter = niter + 1;

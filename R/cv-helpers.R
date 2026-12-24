@@ -361,6 +361,7 @@
     )
     resid_ii <- YY.co[estCV[[ii]]] - est.cv.co$fit[estCV[[ii]]]
     list(
+        capped   = est.cv.co$niter > max.iteration, # stopped before it converged
         resid    = resid_ii,
         time_idx = rep("Control", length(resid_ii)),
         obs_w    = if (!is.null(W)) W.use[estCV[[ii]]] else NULL

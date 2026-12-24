@@ -829,7 +829,8 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
     FE = fit4 + fit5;
     fit = fit1 + fit2sum + fit3sum + fit4 + fit5;
 
-    dif = fit_change(fit, fit_old, W, use_weight, noise);
+    dif = r > 0 ? fit_change(fit, fit_old, W, use_weight, noise)
+                : fit_change_rest(fit, fit_old, Y, I, W, use_weight, noise);
 
     // the change of one part relative to its size; none when it is rounding error
     // of the whole fit, as for a part that is zero in the solution
@@ -838,7 +839,8 @@ List cfe_iter(const arma::cube& XX, const arma::mat& xxinv,
       const double d = arma::norm(now - old, "fro");
       return d > 0 && d <= part_noise ? 0.0 : d / arma::norm(old, "fro");
     };
-    dif1 = change(fit1, fit1_old);
+    dif1 = r > 0 ? change(fit1, fit1_old)
+                 : fit_change_rest(fit1, fit1_old, Y - fit + fit1, I, W, use_weight, noise);
 
     dif2_tol = 0.0;
     for (int k = 0; k < p_gamma; ++k) {

@@ -96,7 +96,7 @@ List inter_fe_mc(
       // soft impute as starting value
       List none; // the model without the low-rank part (see take_out())
       if (force > 0) {
-        none = fe_ad_iter(YY, Y0_use, I, W, force, std::min(tol, 1e-5), max_iter);
+        none = fe_ad_iter(YY, Y0_use, I, W, force, std::max(tol, 1e-3), max_iter);
         take_out(none, I, YY, Y0_use, fit_init);
       }
       List fe_ad_inter =
@@ -169,7 +169,7 @@ List inter_fe_mc(
       // add, covar, interactive, iteration
       // soft impute as starting value
       const List none = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force,
-                                         std::min(tol, 1e-5), max_iter);
+                                         std::max(tol, 1e-3), max_iter);
       take_out(none, I, YY, Y0_use, fit_init);
       List fe_ad_inter_covar =
           fe_ad_inter_covar_iter(XX, invXX, YY, Y0_use, I, W, arma::mat(p1, 1, arma::fill::zeros),
