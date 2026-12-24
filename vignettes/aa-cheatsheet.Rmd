@@ -86,6 +86,7 @@ Some combinations of options are changed by `fect()` before it fits, and some st
 | `vartype = "jackknife"` with `cl` | Ignores `cl`, since the jackknife leaves out one unit at a time. | warning |
 | `vartype = "jackknife"` with `ci.method = "basic"` | Stops. | error |
 | `se = TRUE` when only one untreated unit has an outcome in a period | Runs. The effects in that period, the averages that include them and the tests that use them have no standard error. `fit$lone.cells` marks the observations. | message |
+| Treated observations in a period without an untreated outcome to compare with, or without an untreated unit that links the period to the time before treatment | Left out, as if the outcome were missing. | message |
 | `estimand(fit, "aptt")` when an average untreated outcome is less than 5 standard errors from zero | Stops. Says whether dropping the units first treated in certain periods solves it. | error |
 | `vartype = "jackknife"` in `fect_moderate()`, `fect_pb()`, `fect_cm()` or `fect_carryover()` | Leaves out one unit at a time, or one cluster with `cl`, and refits every stage; normal intervals from jackknife standard errors. Ignores bootstrap strata (`strata`, or `boot.strata` in `fect_pb()`); stops with `boot.units` or with fewer than 3 units or clusters. | message for strata or for more than 1000 refits; error |
 | `cl` equal to the unit index (`index[1]`) | The same as no `cl`: the bootstrap resamples units. | nothing |

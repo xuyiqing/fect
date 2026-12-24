@@ -213,7 +213,8 @@ estimand(
       average near zero. The message proposes to drop them only when, in the
       same replicates, every event time that is left is then at least 5
       standard errors from zero. It looks for the fewest treatment dates that
-      do so, and gives the code. Run \code{fect()} again on these data. The
+      do so (with many dates, it tries the likely sets and takes the one with
+      the fewest units), and gives the code. Run \code{fect()} again on these data. The
       APTT is then about the treated units that are left, not about all of
       them, so say so when you report it.
     \item \emph{Use the ATT}, \code{estimand(fit, "att", "event.time")}, which

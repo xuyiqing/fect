@@ -88,6 +88,9 @@ Set `se = TRUE` to get standard errors, intervals and p-values. `vartype` choose
   (often the overall ATT) and the tests that use them have no standard error, whichever of the three you use. This is
   not a failure. `fect()` names the periods, and `fit$lone.cells` marks the observations. Tell the user. Leaving these
   periods out of the data gives the other averages a standard error, and changes what the overall ATT is about.
+  With matched pairs and pair-by-period effects, use the bootstrap with `cl` set to the pair instead.
+- A message "... observations have no counterfactual" means that no untreated outcome shows what would have happened
+  there. `fect()` leaves these observations out, also of the overall ATT. Tell the user how many and in which periods.
 - `"parametric"` simulates prediction errors from never-treated units. It is meant for few treated units. It needs
   `time.component.from = "nevertreated"` (as with `method = "gsynth"`), no treatment reversal, not `"mc"`, and at
   least two never-treated units.

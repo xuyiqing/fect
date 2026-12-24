@@ -4,7 +4,7 @@
 
 [Development version, not yet on CRAN.]{.text-muted}
 
-The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`", "Fixed: fits with never-treated units" and "Fixed: `method = "cfe"` and `moderator =`"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
+The estimates of `fect()` do not change, except in the fits named below (see "Fixed: dropped periods and `carryover.rm`", "Fixed: fits with never-treated units", "Fixed: `method = "cfe"` and `moderator =`" and "Fixed: effects that the data cannot show"). The intervals of the covariate plot do, for fits with stored bootstrap draws, and so do the results named under "Fixed".
 
 ### New
 
@@ -19,10 +19,11 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 ### Changed: no standard error where an effect rests on one untreated unit
 
 - **When only one untreated unit has an outcome in a period, the effects in that period rest on this unit.** No bootstrap draw and no jackknife refit shows its error, so the standard errors were too small. In simulations with one treatment date they were a third of the true spread or less.
-- `fect()` still reports the estimates of such effects, now without a standard error, interval or p-value. The same holds for every average that includes one, such as the overall ATT, and for every test that uses one. A message names the periods. All other numbers stay as they were.
+- `fect()` still reports the estimates of such effects, now without a standard error, interval or p-value. The same holds for every average that includes one, such as the overall ATT, and for every test that uses one. A message names the periods. The other numbers stay as they were, except some standard errors with never-treated units as the comparison group: a bootstrap draw without this unit used to give wrong effects in other periods too.
   - This covers the bootstrap, the jackknife and the parametric bootstrap. The parametric bootstrap used to stop in most of these panels; it now runs.
   - One unit means one never-treated unit when never-treated units are the comparison group, one untreated unit of the region with region-by-period effects in `"cfe"`, and one cluster with `cl`.
   - If you leave these periods out of the data, the other averages have a standard error. The overall ATT is then about the periods that are left.
+  - With pairs or other matched sets of treated and untreated units and set-by-period effects, every effect rests on few units. Use `vartype = "bootstrap"` with `cl` set to the matched sets, which are then drawn as a whole.
   - `fit$lone.cells`, new, marks these observations. `estimand()`, `effect()`, `att.cumu()`, `dloo`, the plots and `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` follow the same rule.
 - **The jackknife refit without such a unit** used 0 as the effect in that period, and a cluster bootstrap draw without it also reported a number there. Both now have no effect in that period.
 
@@ -49,11 +50,15 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 
 - **Estimates with extra fixed effects were not least squares in some panels.** This concerns region-by-period effects in a panel with missing outcomes, and units that change region over time. It also concerns `moderator =`, which has period effects by moderator group, in the same two cases. `fect()` took out the means of each set of effects once, which is enough only when the groups are balanced. In a simulated panel with units that change region, the ATT was 0.78, and the regression on the untreated observations gives 1.90. The two now agree. Panels without missing outcomes and with fixed regions keep their estimates.
 - **`force = "none"` without factors and covariates** left out the constant. `force = "none"`, `"unit"` and `"time"` with extra fixed effects could also differ from the regression. They now agree with it.
-- **Treated observations without a counterfactual.** With region-by-period effects, a region can have no untreated outcome in a period. The effects there cannot be estimated, but `fect()` reported a number. It now leaves these observations out, as if their outcome were missing, and says so.
-  - The other methods do the same with never-treated units as the comparison group, in a period in which none of them has an outcome.
-  - A placebo or carryover test can hold out the last untreated outcome of a region in a period. The observations it leaves without a counterfactual are left out of the test, with a message. If it holds out every untreated outcome of a period, the call stops, as before, and now names the period.
 - **Never-treated units as the comparison group:** a second set of extra fixed effects was counted twice, and a panel with one never-treated unit did not work.
 - **Standard errors of `"cfe"` fits with `W`, `W.est` or `W.agg`.** A bootstrap draw or jackknife refit without any observation at some event time was dropped as failed, whatever else it could estimate. It now counts for everything else, as with the other methods. In a simulated panel of 20 units with three treatment dates, 33 of 100 bootstrap draws had been dropped; the standard error of the overall ATT was 0.164 and is now 0.184. `carryover.rm` with weights no longer stops for `"cfe"`.
+
+### Fixed: effects that the data cannot show
+
+- **Treated observations without a counterfactual.** A region can have no untreated outcome in a period. With region-by-period effects in `"cfe"`, the effects there cannot be estimated, but `fect()` reported a number. It now leaves these observations out, as if their outcome were missing, and says so. The same goes for the other methods when never-treated units are the comparison group and none of them has an outcome in a period.
+- **Untreated outcomes must link a period to the time before treatment.** Say that the only untreated units with an outcome in period 7 have no outcome in the periods in which the treated units are untreated. Then nothing shows how untreated outcomes changed up to period 7, and the effects there cannot be estimated. `fect()` reported a number, with every method. In a simulated panel, the overall ATT included such effects and was 2.32. They are now left out, with a message, and it is 1.97. If only one untreated unit makes the link, the effects rest on this unit and have no standard error (see above).
+- **Placebo and carryover tests** can hold out the last untreated outcome of a period, or of a region in a period. The observations that lose their counterfactual are now left out of the test, with a message. If the test holds out every untreated outcome of a period, the call stops, as before, and now names the period.
+- **`loo = TRUE`** can do the same when it holds out an event time. The average of that event time included numbers for observations without a counterfactual. They are now left out, with a message. If none is left, the event time has no estimate.
 
 ### Fixed: averages, tests and cross-validation
 
