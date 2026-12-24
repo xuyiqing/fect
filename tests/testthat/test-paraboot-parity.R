@@ -110,9 +110,11 @@ test_that("PAR-3: bootstrap vartype parity — ife+notyettreated", {
     tol = 1e-3, max.iteration = 1000
   )))
 
-  expect_true(identical(out$att.avg, baseline$ife_nt_boot$att.avg))
-  expect_true(identical(out$att,     baseline$ife_nt_boot$att))
-  expect_true(identical(out$est.att, baseline$ife_nt_boot$est.att))
+  ## not identical(): the outcome's mean is now taken out before the first
+  ## round, which changes the last digits (about 1e-15)
+  expect_equal(out$att.avg, baseline$ife_nt_boot$att.avg, tolerance = 1e-10)
+  expect_equal(out$att,     baseline$ife_nt_boot$att, tolerance = 1e-10)
+  expect_equal(out$est.att, baseline$ife_nt_boot$est.att, tolerance = 1e-10)
 })
 
 ## ---- PAR-4: bootstrap parity — ife+nevertreated -----------------------------
@@ -172,9 +174,11 @@ test_that("PAR-6: jackknife parity — ife+notyettreated", {
     tol = 1e-3, max.iteration = 1000
   )))
 
-  expect_true(identical(out$att.avg, baseline$ife_jk$att.avg))
-  expect_true(identical(out$att,     baseline$ife_jk$att))
-  expect_true(identical(out$est.att, baseline$ife_jk$est.att))
+  ## not identical(): the outcome's mean is now taken out before the first
+  ## round, which changes the last digits (about 1e-15)
+  expect_equal(out$att.avg, baseline$ife_jk$att.avg, tolerance = 1e-10)
+  expect_equal(out$att,     baseline$ife_jk$att, tolerance = 1e-10)
+  expect_equal(out$est.att, baseline$ife_jk$est.att, tolerance = 1e-10)
 })
 
 ## ---- PAR-7: jackknife parity — gsynth ----------------------------------------

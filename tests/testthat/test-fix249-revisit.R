@@ -1,13 +1,18 @@
 ## fect 2.4.8 fixes from the gsynth-revisit reanalysis (2026-10-27).
 ##
-## B1. Exploding parametric-bootstrap draws. In 02 Gilens "tort" (r = 2, 26
-##     controls, 18 of them with a constant outcome) 5 of 1,000 simulated-error
-##     draws (Step 1) came from refits whose pre-treatment factors were nearly
-##     collinear with the unit intercept (condition number 1e11-1e13). Their
-##     prediction errors were 5-19 million, and the 94 of 1,000 replicates that
-##     reused one of them gave an SE of 158,668 for an ATT of -3.24. fect now
-##     reports a robust spread and the count of extreme draws in boot.diag and
-##     warns when SD > 5 * IQR/1.349. The reported SE does not change.
+## B1. Exploding parametric-bootstrap draws. fect reports a robust spread and
+##     the count of extreme draws in boot.diag and warns when
+##     SD > 5 * IQR/1.349. The reported SE does not change. The case behind it
+##     was 02 Gilens "tort" (r = 2, 26 controls, 18 of them with a constant
+##     outcome): 5 of 1,000 simulated-error draws (Step 1) had prediction errors
+##     of 5-19 million, and the 94 of 1,000 replicates that reused one of them
+##     gave an SE of 158,668 for an ATT of -3.24. At the solution of these 5
+##     refits the pre-treatment factors are collinear with the unit intercept,
+##     so they fail and are left out. Stopped too early, they were only nearly
+##     collinear and gave these errors. Fits now stop closer to the solution.
+##     The SE is 1.48, as with a strict tol before, and no final draw is
+##     extreme; one draw of Step 1 still is, and fect warns about it. Made-up
+##     draws test the breakdown check itself.
 ## B3. IFE-EM: print() and summary() report the rounds and the final relative
 ##     change (fit$convergence); the C++ EM loops return the final change.
 
@@ -32,7 +37,10 @@ test_that(".fect_boot_diag flags a heavy-tailed set of draws and leaves a normal
   expect_identical(bd$n.failed, 2L)
   expect_gt(bd$sd.ratio, 1000)
   expect_lt(abs(bd$iqr.sd - 1), 0.15)   # the robust spread ignores the 30 draws
-  expect_match(fect:::.fect_boot_diag_message(bd), "break down")
+  m <- fect:::.fect_boot_diag_message(bd)
+  expect_match(m, "The bootstrap draws of the average effect break down")
+  expect_match(m, "30 of 1000 draws lie more than 20 IQRs from the median")
+  expect_true(any(grepl("the bootstrap has broken down", capture.output(fect:::.print_boot_diag(bd)))))
 
   ## non-finite draws are counted and left out of the spread
   bd <- fect:::.fect_boot_diag(c(ok, Inf, -Inf), nboots = 1002)
@@ -76,6 +84,27 @@ test_that("parametric bootstrap: boot.diag sits beside an unchanged S.E.", {
   expect_true(any(grepl("Bootstrap draws of the average effect", capture.output(print(summary(out))))))
 })
 
+test_that("fect() warns and print() says so when the bootstrap breaks down", {
+  data(simgsynth, package = "fect")
+  ## 5 of the 100 draws of the average effect explode
+  check <- fect:::.fect_boot_diag
+  testthat::local_mocked_bindings(
+    .fect_boot_diag = function(att.avg.boot, ...) check(replace(att.avg.boot, 1:5, 2e5), ...),
+    .package = "fect")
+  w <- character(0)
+  out <- withCallingHandlers(
+    suppressMessages(fect(Y ~ D, data = simgsynth, index = c("id", "time"), method = "gsynth",
+                          r = 1, CV = FALSE, se = TRUE, vartype = "parametric", nboots = 100,
+                          parallel = FALSE, seed = 11)),
+    warning = function(cnd) { w <<- c(w, conditionMessage(cnd)); invokeRestart("muffleWarning") })
+  expect_length(w, 1L)
+  expect_match(w, "The bootstrap draws of the average effect break down")
+  expect_match(w, "5 of 100 draws lie more than 20 IQRs from the median")
+  expect_true(out$boot.diag$breakdown)
+  expect_identical(out$boot.diag$n.extreme, 5L)
+  expect_true(any(grepl("the bootstrap has broken down", capture.output(print(out)))))
+})
+
 test_that("case bootstrap gets boot.diag too; jackknife and se = FALSE do not", {
   data(simdata, package = "fect")
   d <- simdata[simdata$id %in% unique(simdata$id)[1:60], ]
@@ -93,21 +122,27 @@ test_that("case bootstrap gets boot.diag too; jackknife and se = FALSE do not", 
 ## The real case: Gilens, Patterson and Haines (2021), tort reform, as the
 ## gsynth-revisit reanalysis fitted it (fixtures/gilens-tort.rds: the panel
 ## and the fect() arguments).
-test_that("Gilens tort (r = 2): the breakdown warning fires and the S.E. stays 158,668", {
+test_that("Gilens tort (r = 2): the S.E. is that of a strict tolerance and no final draw is extreme", {
   x <- readRDS(test_path("fixtures", "gilens-tort.rds"))
   w <- character(0)
   out <- withCallingHandlers(
     suppressMessages(do.call(fect, c(list(data = x$data), x$args))),
     warning = function(cnd) { w <<- c(w, conditionMessage(cnd)); invokeRestart("muffleWarning") })
-  expect_true(any(grepl("break down", w)))
-  expect_equal(unname(out$est.avg[1, "S.E."]), 158667.8, tolerance = 1e-6)   # unchanged (bb435b9)
-  expect_equal(out$att.avg, -3.244229, tolerance = 1e-6)
+  ## the version before the change gives these at tol = 1e-9 (158,668 at its
+  ## default). Its S.E. is between 1.4829 and 1.4841 for tol from 1e-8 to 1e-12:
+  ## one draw of the first step is close to singular
+  expect_equal(out$att.avg, -3.244236, tolerance = 1e-5)
+  expect_equal(unname(out$est.avg[1, "S.E."]), 1.4829, tolerance = 1e-3)
   bd <- out$boot.diag
-  expect_true(bd$breakdown)
-  expect_identical(bd$n.extreme, 94L)
-  expect_gt(bd$n.sim.extreme, 0L)
+  expect_false(bd$breakdown)
+  expect_identical(bd$n.extreme, 0L)
   expect_lt(bd$iqr.sd, 2)
-  expect_true(any(grepl("the bootstrap has broken down", capture.output(print(out)))))
+  expect_false(any(grepl("the bootstrap has broken down", capture.output(print(out)))))
+  ## that draw is extreme, and fect says so
+  expect_gt(bd$n.sim.extreme, 0L)
+  expect_length(w, 1L)
+  expect_match(w, "The simulated-error draws of the first step of the parametric bootstrap break down")
+  expect_match(w, "The final draws of the average effect do not show it")
 })
 
 test_that("IFE-EM fits report how they stopped (convergence, print, summary)", {
