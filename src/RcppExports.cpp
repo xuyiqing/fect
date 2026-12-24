@@ -127,6 +127,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// connected_levels
+List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level, int n);
+RcppExport SEXP _fect_connected_levels(SEXP useSEXP, SEXP levelSEXP, SEXP nSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const LogicalMatrix& >::type use(useSEXP);
+    Rcpp::traits::input_parameter< const IntegerMatrix& >::type level(levelSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    rcpp_result_gen = Rcpp::wrap(connected_levels(use, level, n));
+    return rcpp_result_gen;
+END_RCPP
+}
 // inter_fe_d_qr
 List inter_fe_d_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::mat& factor0, const arma::mat& xi0, const arma::cube& X, int r, int force, int mniter, double w, double tol);
 RcppExport SEXP _fect_inter_fe_d_qr(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP factor0SEXP, SEXP xi0SEXP, SEXP XSEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
@@ -351,17 +364,18 @@ BEGIN_RCPP
 END_RCPP
 }
 // Demean
-List Demean(arma::mat E, int force, arma::cube X_extra_FE, std::vector<std::vector<arma::uvec>> extra_FE_index_cache, bool one_pass);
-RcppExport SEXP _fect_Demean(SEXP ESEXP, SEXP forceSEXP, SEXP X_extra_FESEXP, SEXP extra_FE_index_cacheSEXP, SEXP one_passSEXP) {
+List Demean(const arma::mat& E, int force, const arma::cube& X_extra_FE, const std::vector<std::vector<arma::uvec>>& extra_FE_index_cache, bool one_pass, double enough);
+RcppExport SEXP _fect_Demean(SEXP ESEXP, SEXP forceSEXP, SEXP X_extra_FESEXP, SEXP extra_FE_index_cacheSEXP, SEXP one_passSEXP, SEXP enoughSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< arma::mat >::type E(ESEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type E(ESEXP);
     Rcpp::traits::input_parameter< int >::type force(forceSEXP);
-    Rcpp::traits::input_parameter< arma::cube >::type X_extra_FE(X_extra_FESEXP);
-    Rcpp::traits::input_parameter< std::vector<std::vector<arma::uvec>> >::type extra_FE_index_cache(extra_FE_index_cacheSEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type X_extra_FE(X_extra_FESEXP);
+    Rcpp::traits::input_parameter< const std::vector<std::vector<arma::uvec>>& >::type extra_FE_index_cache(extra_FE_index_cacheSEXP);
     Rcpp::traits::input_parameter< bool >::type one_pass(one_passSEXP);
-    rcpp_result_gen = Rcpp::wrap(Demean(E, force, X_extra_FE, extra_FE_index_cache, one_pass));
+    Rcpp::traits::input_parameter< double >::type enough(enoughSEXP);
+    rcpp_result_gen = Rcpp::wrap(Demean(E, force, X_extra_FE, extra_FE_index_cache, one_pass, enough));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -758,6 +772,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_panel_beta", (DL_FUNC) &_fect_panel_beta, 4},
     {"_fect_wpanel_beta", (DL_FUNC) &_fect_wpanel_beta, 5},
     {"_fect_panel_est", (DL_FUNC) &_fect_panel_est, 3},
+    {"_fect_connected_levels", (DL_FUNC) &_fect_connected_levels, 3},
     {"_fect_inter_fe_d_qr", (DL_FUNC) &_fect_inter_fe_d_qr, 11},
     {"_fect_inter_fe_d_qr_ub", (DL_FUNC) &_fect_inter_fe_d_qr_ub, 12},
     {"_fect_qr_factor", (DL_FUNC) &_fect_qr_factor, 2},
@@ -771,7 +786,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_inter_fe_d_ub", (DL_FUNC) &_fect_inter_fe_d_ub, 10},
     {"_fect_complex_fe_ub", (DL_FUNC) &_fect_complex_fe_ub, 18},
     {"_fect_YY_adj", (DL_FUNC) &_fect_YY_adj, 5},
-    {"_fect_Demean", (DL_FUNC) &_fect_Demean, 5},
+    {"_fect_Demean", (DL_FUNC) &_fect_Demean, 6},
     {"_fect_Gamma", (DL_FUNC) &_fect_Gamma, 4},
     {"_fect_gamma_part", (DL_FUNC) &_fect_gamma_part, 4},
     {"_fect_Kappa", (DL_FUNC) &_fect_Kappa, 4},

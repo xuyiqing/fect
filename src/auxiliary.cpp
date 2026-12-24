@@ -453,3 +453,50 @@ arma::mat panel_est (const arma::cube& X, const arma::mat& Y, const arma::mat& M
   }
   return(xx.i() * xy) ;
 }
+
+/* The sets of levels (periods, or the groups of an extra fixed effect) that the
+ * cells of `use` connect: two levels are connected when a unit has a cell in
+ * both, or through other units and levels. The effects of a unit and of a level
+ * can be told apart only within a set. `level` is each cell's level, 1 to n, or
+ * NA. Returns the set of each level (0: no cell) and, by unit, whether it joins
+ * levels that the units before it leave apart: without the units that do not, the
+ * sets stay as they are. */
+// [[Rcpp::export]]
+List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level,
+                      int n) {
+  std::vector<int> root(n);
+  for (int j = 0; j < n; j++) root[j] = j;
+  auto find = [&root](int j) {
+    while (root[j] != j) {
+      root[j] = root[root[j]];
+      j = root[j];
+    }
+    return j;
+  };
+  std::vector<bool> seen(n, false);
+  LogicalVector joins(use.ncol());
+  for (int i = 0; i < use.ncol(); i++) {
+    int first = -1;
+    for (int t = 0; t < use.nrow(); t++) {
+      if (use(t, i) != 1 || level(t, i) < 1) continue; // NA is negative
+      int j = level(t, i) - 1;
+      seen[j] = true;
+      if (first < 0) first = j;
+      int a = find(first), b = find(j);
+      if (a != b) {
+        root[b] = a;
+        joins[i] = true;
+      }
+    }
+  }
+  IntegerVector set(n);
+  std::vector<int> number(n, 0);
+  int k = 0;
+  for (int j = 0; j < n; j++) {
+    if (!seen[j]) continue;
+    int a = find(j);
+    if (number[a] == 0) number[a] = ++k;
+    set[j] = number[a];
+  }
+  return List::create(Named("level") = set, Named("joins") = joins);
+}

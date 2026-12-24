@@ -421,69 +421,126 @@ trim_closure_env <- function(fun) {
   use
 }
 
-## Internal: the effects shared by several units that change over time, as a
-## list of TT x N matrices of levels: the period effect (`period`) and, for cfe,
-## each extra fixed effect that varies within a unit, such as region by period.
-.fect_time_levels <- function(TT, N, period = TRUE, extra = NULL) {
-  levels <- if (period) list(matrix(seq_len(TT), TT, N)) else list()
+## Internal: the effects shared by several units, as a list with, for each, the
+## TT x N matrix of levels `v` and the cells `use` that identify it: the period
+## effect (`period`) and the extra fixed effects of cfe (`extra`), with `varying`
+## only those that vary within a unit, such as region by period. With never-treated
+## units as the comparison group only their outcomes count, except for an extra
+## fixed effect whose groups contain no never-treated unit: it is estimated from
+## the pre-treatment outcomes.
+.fect_levels <- function(I, II, D, never.treated, period, extra = NULL,
+                         varying = FALSE) {
+  TT <- nrow(II)
+  N  <- ncol(II)
+  use <- .fect_use_cells(II, D, never.treated)
+  levels <- if (period) list(list(v = matrix(seq_len(TT), TT, N), use = use)) else list()
   if (length(dim(extra)) == 3L) {
+    has.treated <- !is.na(I) & I == 1 & colSums(D != 0, na.rm = TRUE)[col(D)] > 0
     for (k in seq_len(dim(extra)[3])) {
       v <- matrix(match(extra[, , k], unique(c(extra[, , k])), incomparables = NA), TT, N)
-      varies <- apply(v, 2, function(z) length(unique(z[!is.na(z)])) > 1L)
-      if (any(varies)) levels <- c(levels, list(v))
+      if (varying &&
+          !any(apply(v, 2, function(z) length(unique(z[!is.na(z)])) > 1L))) next
+      own <- never.treated && !any(v[has.treated] %in% v[use])
+      levels <- c(levels, list(list(v = v, use = if (own) .fect_use_cells(II, D) else use)))
     }
   }
   levels
 }
 
-## Internal: by how many units (or clusters, `by`) is each cell's level
-## identified? The smallest count over the effects in `levels`; Inf without any.
-.fect_support <- function(use, levels, by = seq_len(ncol(use))) {
-  n <- matrix(Inf, nrow(use), ncol(use))
-  for (v in levels) {
-    at <- which(use & !is.na(v))
-    pairs <- unique(cbind(v[at], by[col(use)[at]]))
-    counts <- tabulate(pairs[, 1], nbins = max(v, 0L, na.rm = TRUE))
-    n <- pmin(n, ifelse(is.na(v), Inf, counts[v]))
+## Internal: does each cell have a counterfactual, as far as the effect `v` goes?
+## 0: no, no cell of `use` has its level. With unit effects or factors (`unit`),
+## the cells of `use` must also connect the level to the unit: a unit whose only
+## untreated outcome is in one period says nothing about that period, because the
+## unit's own effect takes it up. -1: they do not. `untreated` are the cells that
+## the unit's own effect is estimated from. In a never-treated fit they can fall
+## into sets of levels that are not connected; the largest one counts. 1: yes.
+.fect_identified <- function(use, v, unit, untreated) {
+  set <- connected_levels(use, v, max(v, 0L, na.rm = TRUE))$level
+  at  <- matrix(set[v], nrow(v), ncol(v))
+  yes <- matrix(1L, nrow(v), ncol(v))
+  yes[which(at == 0L)] <- 0L
+  if (unit && any(set > 1L)) {
+    own <- at
+    own[!untreated | yes == 0L] <- NA
+    own <- apply(own, 2, function(s) if (all(is.na(s))) NA else which.max(tabulate(s)))
+    yes[which(at > 0L & at != own[col(at)])] <- -1L
   }
-  matrix(n, nrow(use), ncol(use))
+  yes
 }
 
-## Internal: the observed cells without a counterfactual, because no untreated
-## outcome identifies the period effect (`period`) or an extra fixed effect of
-## cfe (`extra`) there. With never-treated units as the comparison group only
-## their outcomes count, except for an extra fixed effect whose groups contain no
-## never-treated unit: it is estimated from the pre-treatment outcomes.
-.fect_no_support <- function(I, II, D, never.treated, period, extra = NULL) {
-  TT <- nrow(II)
-  N  <- ncol(II)
-  has  <- !is.na(I) & I == 1
-  use  <- .fect_use_cells(II, D, never.treated)
-  none <- matrix(FALSE, TT, N)
-  if (period) none <- none | rowSums(use) == 0
-  if (length(dim(extra)) == 3L) {
-    for (k in seq_len(dim(extra)[3])) {
-      v <- matrix(match(extra[, , k], unique(c(extra[, , k])), incomparables = NA), TT, N)
-      own <- never.treated && !any(v[has & colSums(D != 0, na.rm = TRUE)[col(D)] > 0] %in% v[use])
-      from <- if (own) .fect_use_cells(II, D) else use
-      none <- none | (!is.na(v) & .fect_support(from, list(v)) == 0)
-    }
+## Internal: the same for all effects in `levels` (.fect_levels()) and the units
+## `id` of a replicate
+.fect_all_identified <- function(levels, unit, untreated, id = seq_len(ncol(untreated))) {
+  yes <- matrix(TRUE, nrow(untreated), length(id))
+  for (l in levels) {
+    yes <- yes & .fect_identified(l$use[, id, drop = FALSE], l$v[, id, drop = FALSE],
+                                  unit, untreated[, id, drop = FALSE]) == 1L
   }
-  none & has
+  yes
+}
+
+## Internal: the observed cells without a counterfactual. 1: no untreated outcome
+## identifies the period effect or an extra fixed effect there (`empty = FALSE`:
+## without looking at the period effect); 2: there is one, but not from a unit
+## that connects it to this unit (.fect_identified()); 0: all others.
+.fect_no_support <- function(I, II, D, never.treated, period, extra = NULL,
+                             unit = FALSE, empty = TRUE) {
+  why <- matrix(0L, nrow(II), ncol(II))
+  levels <- .fect_levels(I, II, D, never.treated, period, extra)
+  for (k in seq_along(levels)) {
+    yes <- .fect_identified(levels[[k]]$use, levels[[k]]$v, unit, .fect_use_cells(II, D))
+    if (k > 1L || !period || empty) why[yes == 0L] <- 1L
+    why[yes == -1L & why == 0L] <- 2L
+  }
+  why[is.na(I) | I != 1] <- 0L
+  why
+}
+
+## Internal: by how many units (or clusters, `by`) is each cell's level observed
+## in `use`? Inf for a cell without a level.
+.fect_support <- function(use, v, by = seq_len(ncol(use))) {
+  at <- which(use & !is.na(v))
+  pairs <- unique(cbind(v[at], by[col(use)[at]]))
+  counts <- tabulate(pairs[, 1], nbins = max(v, 0L, na.rm = TRUE))
+  matrix(ifelse(is.na(v), Inf, counts[v]), nrow(use), ncol(use))
 }
 
 ## Internal: the cells whose effect rests on one untreated unit (or cluster).
 ## No draw and no refit shows the error of such a unit, so the effect has no
-## standard error. A level in which no other unit has an outcome does not count:
-## no effect depends on it.
-.fect_lone_cells <- function(I, use, levels, by = seq_len(ncol(use))) {
-  has <- !is.na(I) & I == 1
-  lone <- matrix(FALSE, nrow(use), ncol(use))
-  for (v in levels) {
-    lone <- lone | (.fect_support(use, list(v), by) == 1 & !is.na(v) &
-                    .fect_support(has, list(v), by) > 1)
+## standard error. 1: no other unit has an untreated outcome at the cell's level. A
+## level in which no other unit has an outcome does not count: no effect depends on
+## it. 2: others have one, but without that unit nothing connects the level to the
+## cell's unit. `on` says on which units an effect rests.
+.fect_lone_cells <- function(I, levels, by, unit, untreated) {
+  has  <- !is.na(I) & I == 1
+  lone <- matrix(0L, nrow(I), ncol(I))
+  on   <- logical(ncol(I))
+  for (l in levels) {
+    one <- has & .fect_support(l$use, l$v, by) == 1 & .fect_support(has, l$v, by) > 1
+    lone[one] <- 1L
+    on <- on | colSums(one & l$use) > 0
+    if (!unit) next
+    joins <- connected_levels(l$use, l$v, max(l$v, 0L, na.rm = TRUE))$joins
+    before <- .fect_identified(l$use, l$v, unit, untreated) == 1L
+    for (b in unique(by[joins])) {
+      out  <- by == b
+      kept <- l$use
+      kept[, out] <- FALSE
+      apart <- has & before & .fect_identified(kept, l$v, unit, untreated) == -1L
+      ## for the units left out themselves, with their own outcomes
+      for (j in which(out)) {
+        kept[, j] <- l$use[, j]
+        apart[, j] <- (has & before &
+          .fect_identified(kept, l$v, unit, untreated) == -1L)[, j]
+        kept[, j] <- FALSE
+      }
+      if (any(apart)) {
+        lone[apart & lone == 0L] <- 2L
+        on <- on | out
+      }
+    }
   }
-  lone & has
+  list(why = lone, on = on)
 }
 
 ## Internal: the averages of a replicate that include a cell of `lost` (a TT x
@@ -1318,21 +1375,24 @@ fect_boot <- function(
   ## of all units, so it measures every unit's error.
   never.treated <- method == "gsynth" ||
     (method == "cfe" && identical(time.component.from, "nevertreated"))
-  time.levels <- .fect_time_levels(
-    TT, N,
-    period = force %in% c(2, 3) || method == "mc" || isTRUE(out$r.cv[1] > 0) ||
+  has.factors <- method == "mc" || isTRUE(out$r.cv[1] > 0)
+  has.unit <- force %in% c(1, 3) || has.factors
+  time.levels <- .fect_levels(
+    I, II, D, never.treated,
+    period = force %in% c(2, 3) || has.factors ||
       (method == "cfe" && !is.null(X.Z) && isTRUE(dim(X.Z)[3] > 0)),
-    extra = if (method == "cfe") X.extra.FE else NULL
+    extra = if (method == "cfe") X.extra.FE else NULL, varying = TRUE
   )
   if (binary == TRUE && vartype == "parametric") time.levels <- list()
-  use.cells <- .fect_use_cells(II, D, never.treated)
-  fit.support <- .fect_support(use.cells, time.levels)
+  untreated <- .fect_use_cells(II, D)
+  fit.identified <- .fect_all_identified(time.levels, has.unit, untreated)
   lone.by <- if (vartype == "bootstrap" && !is.null(cl)) {
     match(c(apply(cl, 2, mean)), cl.unique)
   } else {
     seq_len(N)
   }
-  lone.all <- .fect_lone_cells(I, use.cells, time.levels, lone.by)
+  lone <- .fect_lone_cells(I, time.levels, lone.by, has.unit, untreated)
+  lone.all <- lone$why > 0L
   lone.fit <- lone.all & !is.na(out$eff)
   mark.lone <- function(boot) {
     if (!any(lone.fit)) return(boot)
@@ -1511,7 +1571,7 @@ fect_boot <- function(
 
     ## A period may rest on one never-treated unit. As the pseudo-treated unit it
     ## would leave no control there.
-    lone.co <- which(colSums(lone.all & use.cells) > 0)
+    lone.co <- which(lone$on)
 
     fit.out[which(out$I == 0)] <- 0
 
@@ -2053,16 +2113,11 @@ fect_boot <- function(
       D.boot <- D[, boot.id]
       I.boot <- I[, boot.id]
       II.boot <- II[, boot.id]
-      ## The period effects this replicate cannot estimate: no unit it holds has
-      ## an untreated outcome there. It does not use these cells, as fect()
-      ## drops a period without untreated outcomes.
-      no.support <- lone.all[, boot.id, drop = FALSE] & FALSE
-      if (length(time.levels) > 0L) {
-        no.support <- .fect_support(
-          use.cells[, boot.id, drop = FALSE],
-          lapply(time.levels, function(v) v[, boot.id, drop = FALSE])
-        ) == 0 & fit.support[, boot.id, drop = FALSE] > 0
-      }
+      ## The cells that have a counterfactual in the fit but not in this
+      ## replicate, because it lacks the units with an untreated outcome there.
+      ## It does not use these cells, as fect() leaves them out of a fit.
+      no.support <- fit.identified[, boot.id, drop = FALSE] &
+        !.fect_all_identified(time.levels, has.unit, untreated, boot.id)
       I.boot[no.support] <- 0
       II.boot[no.support] <- 0
       W.boot <- NULL
@@ -5663,7 +5718,8 @@ fect_boot <- function(
     n.boot.fail = n.fail,
     ## the periods with an effect that rests on one untreated unit (or
     ## cluster); fect.default() names them
-    lone.period = which(rowSums(lone.all) > 0),
+    lone.period = which(rowSums(lone$why == 1L) > 0),
+    lone.link = which(rowSums(lone$why == 2L) > 0),
     dloo.lone = dloo.tested$lone,
     boot.niter = boot.niter, # K4: per kept draw; read by fect.default(), then removed
     para.sim.check = if (vartype == "parametric" && exists("para.sim.check", inherits = FALSE)) para.sim.check else NULL

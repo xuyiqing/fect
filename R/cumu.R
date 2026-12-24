@@ -286,6 +286,7 @@ att.cumu.sub <- function(x, ## a fect object
 
 ## function to get two-sided p-values
 get.pvalue <- function(vec) {
+  if (all(is.na(vec))) return(NA_real_)
   if (NaN%in%vec|NA%in%vec) {
     nan.pos <- is.nan(vec)
     na.pos <- is.na(vec)

@@ -1901,7 +1901,8 @@ estimand <- function(fit,
 ## treated at certain dates? `mask` has the cells of the table. The draws of the
 ## fit answer this without a refit: the averages are taken again without the
 ## cells of those units. Returns the smallest set of dates that works, and among
-## these the one that keeps the most units: `first` (rows of the panel), `drop`
+## these the one that keeps the most units; with many dates, the best set of a
+## search (.aptt_drop_search()): `first` (rows of the panel), `drop`
 ## (columns), `level` (average untreated outcome of the dropped cells), `keep`
 ## (number of treated units left) and `et` (event times left). NULL if none works.
 .aptt_drop <- function(fit, mask, Tev, Wm, is_jack) {
@@ -1946,23 +1947,27 @@ estimand <- function(fit,
         den.b[, , b] <- sums((w[cells] * y0)[use], at[cells][use])
         wt.b[, , b]  <- sums(w[cells][use], at[cells][use])
     }
-    ## the smallest distance from zero over the event times left; NA if none is
-    min_z <- function(out) {
+    ## the distances from zero at the event times left without the dates `out`
+    den.b <- matrix(den.b, K)
+    wt.b  <- matrix(wt.b, K)
+    all_z <- function(out) {
         k <- setdiff(seq_len(K), out)
-        z <- unlist(lapply(which(colSums(wt[k, , drop = FALSE]) > 0), function(e) {
-            W <- sum(wt[k, e])
-            .aptt_z(sum(den[k, e]) / W,
-                    colSums(matrix(den.b[k, e, ], length(k))) /
-                        colSums(matrix(wt.b[k, e, ], length(k))),
-                    sum(num[k, e]) / W, is_jack)
+        W <- colSums(wt[k, , drop = FALSE])
+        draws <- matrix(colSums(den.b[k, , drop = FALSE]) /
+                            colSums(wt.b[k, , drop = FALSE]), E)
+        unlist(lapply(which(W > 0), function(e) {
+            .aptt_z(sum(den[k, e]) / W[e], draws[e, ], sum(num[k, e]) / W[e], is_jack)
         }))
+    }
+    min_z <- function(out) {
+        z <- all_z(out)
         if (length(z) == 0L) NA_real_ else min(z)
     }
     n.units <- tabulate(match(first[units], dates), K)
     best <- NULL
     for (m in seq_len(K - 1L)) {
         if (choose(K, m) > 2000) {
-            best <- .aptt_drop_by_step(K, min_z)
+            best <- .aptt_drop_search(rowSums(den) / rowSums(wt), n.units, all_z)
             break
         }
         sets <- utils::combn(K, m, simplify = FALSE)
@@ -1984,21 +1989,48 @@ estimand <- function(fit,
          et = ets[colSums(wt[k, , drop = FALSE]) > 0])
 }
 
-## With too many sets of dates to try them all: take out one date at a time, the
-## one that helps most, then put back each date that is not needed. `min_z` is the
-## smallest distance from zero without the dates given to it, of K dates.
-.aptt_drop_by_step <- function(K, min_z) {
-    out <- integer(0)
-    works <- function(s) isTRUE(min_z(s) >= .aptt_min_z)
-    while (length(out) < K - 1L && !works(out)) {
-        left <- setdiff(seq_len(K), out)
-        z <- vapply(left, function(k) min_z(c(out, k)), 0)
-        if (all(is.na(z))) return(NULL)
-        out <- c(out, left[which.max(z)])
+## With too many sets of dates to try them all, try the likely ones: the dates
+## with the lowest untreated averages (`level`, one per date), those with the
+## highest, and two searches that take out one date at a time: the one without
+## which the smallest distance from zero is largest, or the fewest event times are
+## too close to zero. Dates that are not needed are put back. Returns the set with
+## the fewest units (`n.units` per date) or NULL. `all_z` gives the distances from
+## zero without some of the dates.
+.aptt_drop_search <- function(level, n.units, all_z) {
+    K <- length(level)
+    works <- function(s) {
+        z <- all_z(s)
+        length(z) > 0L && min(z) >= .aptt_min_z
     }
-    if (!works(out)) return(NULL)
-    for (k in out) if (length(out) > 1L && works(setdiff(out, k))) out <- setdiff(out, k)
-    sort(out)
+    ends <- function(dates) {
+        for (m in seq_len(K - 1L)) if (works(dates[seq_len(m)])) return(dates[seq_len(m)])
+        NULL
+    }
+    steps <- function(count) {
+        out <- integer(0)
+        while (length(out) < K - 1L) {
+            left <- setdiff(seq_len(K), out)
+            z <- lapply(left, function(k) all_z(c(out, k)))
+            left <- left[lengths(z) > 0L]
+            z <- z[lengths(z) > 0L]
+            if (length(z) == 0L) return(NULL)
+            low  <- vapply(z, min, 0)
+            near <- if (count) vapply(z, function(v) sum(v < .aptt_min_z), 0) else 0 * low
+            out  <- c(out, left[order(near, -low)[1]])
+            if (max(low) >= .aptt_min_z) return(out)
+        }
+        NULL
+    }
+    found <- list(ends(order(level)), ends(order(-level)), steps(FALSE), steps(TRUE))
+    found <- lapply(Filter(length, found), function(out) {
+        repeat {
+            back <- Find(function(k) length(out) > 1L && works(setdiff(out, k)), out)
+            if (is.null(back)) return(sort(out))
+            out <- setdiff(out, back)
+        }
+    })
+    if (length(found) == 0L) return(NULL)
+    found[[which.min(vapply(found, function(s) sum(n.units[s]), 0))]]
 }
 
 ## Unit ids and a column name as R code

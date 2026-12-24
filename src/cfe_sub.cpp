@@ -13,81 +13,80 @@ arma::mat YY_adj(arma::mat YYYY, arma::mat EEE, arma::mat I, int use_weight,
 }
 
 /* The fixed effects of a full matrix: the constant, unit and period effects
- * (force) and the extra sets of groups.
+ * (force) and the extra sets of groups (extra_FE_index_cache: the cells of each).
  *
  * A pass takes the unit, period and group means one after the other. One pass is
  * the least-squares fit when the sets of effects are balanced against each other,
  * as unit, period and region-by-period effects are when no cell lacks a label.
  * Otherwise (units that change groups, cells without a label) the means of a
  * later set disturb those of an earlier one: with one_pass = false the passes
- * repeat on what is left until all means are zero, which is least squares. */
+ * repeat on what is left until all means are zero, which is least squares, or
+ * until they are at most `enough` times those of the first pass. */
 // [[Rcpp::export]]
-List Demean(arma::mat E, int force, arma::cube X_extra_FE,
-            std::vector<std::vector<arma::uvec>> extra_FE_index_cache,
-            bool one_pass = true) {
-  int T = E.n_rows;
-  int N = E.n_cols;
-  int p_extra_FE = X_extra_FE.n_slices;
+List Demean(const arma::mat& E, int force, const arma::cube& X_extra_FE,
+            const std::vector<std::vector<arma::uvec>>& extra_FE_index_cache,
+            bool one_pass = true, double enough = 0) {
+  const int T = E.n_rows;
+  const int N = E.n_cols;
   double mu = 0;
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
-  arma::mat fit(T, N, arma::fill::zeros);
-  const double small = 1e-10 * arma::abs(E).max();
+  arma::mat left = E; // what the effects taken so far leave
+  arma::vec row(T);
+  double small = one_pass ? 0 : 1e-10 * arma::abs(E).max();
   const int max_pass = one_pass ? 1 : 10000;
 
   for (int pass = 0; pass < max_pass; pass++) {
-    arma::mat step(T, N, arma::fill::zeros);
-    arma::mat alpha_E(N, 1, arma::fill::zeros);
-    arma::mat xi_E(T, 1, arma::fill::zeros);
-    double mu_E = accu(E) / (N * T);
-    if (force == 0) {
-      E = E - mu_E;
-    }
-    step = step + mu_E;
+    const double mu_E = arma::mean(arma::vectorise(left));
+    left -= mu_E;
+    mu += mu_E;
+    double step = std::abs(mu_E); // no cell changes by more in this pass
     /* unit fixed effects */
-    if (force == 1) {
-      alpha_E = mean(E, 0).t();
-      step = step + repmat((alpha_E - mu_E).t(), T, 1);
-      E = E - repmat(alpha_E.t(), T, 1);
+    if (force == 1 || force == 3) {
+      double most = 0;
+      for (int i = 0; i < N; i++) {
+        const double m = arma::mean(left.unsafe_col(i));
+        left.unsafe_col(i) -= m;
+        alpha(i) += m;
+        most = std::max(most, std::abs(m));
+      }
+      step += most;
     }
     /* time fixed effects  */
-    if (force == 2) {
-      xi_E = mean(E, 1);
-      step = step + repmat((xi_E - mu_E), 1, N);
-      E = E - repmat(xi_E, 1, N);
-    }
-    if (force == 3) {
-      alpha_E = mean(E, 0).t();
-      step = step + repmat((alpha_E - mu_E).t(), T, 1);
-
-      xi_E = mean(E, 1);
-      step = step + repmat((xi_E - mu_E), 1, N);
-      E = E - repmat(alpha_E.t(), T, 1) - repmat(xi_E, 1, N) + mu_E;
-    }
-
-    for (int i = 0; i < p_extra_FE; i++) {
-      arma::mat extra_FE_mean(T, N, arma::fill::zeros);
-      for (unsigned int g = 0; g < extra_FE_index_cache[i].size(); g++) {
-        arma::uvec idx = extra_FE_index_cache[i][g];
-        if (idx.n_elem == 0)
-          continue;
-        double m = arma::mean(E.elem(idx));
-        extra_FE_mean.elem(idx).fill(m);
-      }
-      step = step + extra_FE_mean;
-      E = E - extra_FE_mean;
-    }
-
-    fit = fit + step;
-    mu = mu + mu_E;
-    if (force == 1 || force == 3) {
-      alpha = alpha + (alpha_E - mu_E);
-    }
     if (force == 2 || force == 3) {
-      xi = xi + (xi_E - mu_E);
+      row.zeros();
+      for (int i = 0; i < N; i++) {
+        row += left.unsafe_col(i);
+      }
+      row /= N;
+      for (int i = 0; i < N; i++) {
+        left.unsafe_col(i) -= row;
+      }
+      xi += row;
+      step += arma::abs(row).max();
     }
-    if (one_pass || arma::abs(step).max() <= small) {
+    for (const std::vector<arma::uvec>& groups : extra_FE_index_cache) {
+      double most = 0;
+      for (const arma::uvec& cells : groups) {
+        if (cells.n_elem == 0)
+          continue;
+        double m = 0;
+        for (arma::uword k = 0; k < cells.n_elem; k++) {
+          m += left[cells[k]];
+        }
+        m /= cells.n_elem;
+        for (arma::uword k = 0; k < cells.n_elem; k++) {
+          left[cells[k]] -= m;
+        }
+        most = std::max(most, std::abs(m));
+      }
+      step += most;
+    }
+    if (step <= small) {
       break;
+    }
+    if (pass == 0) {
+      small = std::max(small, enough * step);
     }
     if (pass % 100 == 99) {
       Rcpp::checkUserInterrupt();
@@ -103,9 +102,9 @@ List Demean(arma::mat E, int force, arma::cube X_extra_FE,
     result["xi"] = xi;
   }
 
-  result["E"] = E;
+  result["E"] = left;
   result["mu"] = mu;
-  result["fit"] = fit;
+  result["fit"] = arma::mat(E - left);
   return (result);
 }
 
@@ -128,7 +127,8 @@ static bool one_pass_is_exact(int T, int N, int force,
 }
 
 /* The fixed-effects step of cfe_iter: `last` is the step's previous result. When
- * one pass is not enough, it starts from there, so few passes are needed. */
+ * one pass is not enough, it starts from there and leaves a tenth of the change
+ * to the next iteration of cfe_iter, which stops only when nothing changes. */
 static List fixed_effects_part(const arma::mat& E, int force,
                                const arma::cube& X_extra_FE,
                                const std::vector<std::vector<arma::uvec>>& cache,
@@ -137,7 +137,7 @@ static List fixed_effects_part(const arma::mat& E, int force,
     return Demean(E, force, X_extra_FE, cache, one_pass);
   }
   List add = Demean(E - as<arma::mat>(last["fit"]), force, X_extra_FE, cache,
-                    false);
+                    false, 0.1);
   add["fit"] = as<arma::mat>(add["fit"]) + as<arma::mat>(last["fit"]);
   add["mu"] = as<double>(add["mu"]) + as<double>(last["mu"]);
   if (force == 1 || force == 3) {

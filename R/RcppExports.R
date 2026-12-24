@@ -37,6 +37,10 @@ panel_est <- function(X, Y, MF) {
     .Call(`_fect_panel_est`, X, Y, MF)
 }
 
+connected_levels <- function(use, level, n) {
+    .Call(`_fect_connected_levels`, use, level, n)
+}
+
 inter_fe_d_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
     .Call(`_fect_inter_fe_d_qr`, Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter, w, tol)
 }
@@ -89,8 +93,8 @@ YY_adj <- function(YYYY, EEE, I, use_weight, W) {
     .Call(`_fect_YY_adj`, YYYY, EEE, I, use_weight, W)
 }
 
-Demean <- function(E, force, X_extra_FE, extra_FE_index_cache, one_pass = TRUE) {
-    .Call(`_fect_Demean`, E, force, X_extra_FE, extra_FE_index_cache, one_pass)
+Demean <- function(E, force, X_extra_FE, extra_FE_index_cache, one_pass = TRUE, enough = 0) {
+    .Call(`_fect_Demean`, E, force, X_extra_FE, extra_FE_index_cache, one_pass, enough)
 }
 
 Gamma <- function(E, Z, zzinv, gamma_t_group) {

@@ -2775,30 +2775,31 @@ fect.default <- function(
     II.cm[which(D == 1)] <- 1
     II.cm[is.nan(Y.ind)] <- 0
 
-    ## A cell without a counterfactual (no untreated outcome identifies its
-    ## period effect or its extra fixed effect) is left out, as a missing
+    ## A cell without a counterfactual (the untreated outcomes do not identify
+    ## its period effect or its extra fixed effect) is left out, as a missing
     ## outcome is. The units dropped below for too few outcomes do not count.
     n.missing <- TT - colSums(I)
     from.never <- method == "gsynth" || time.component.from == "nevertreated"
-    has.period <- force %in% c(2, 3) || method == "mc" || max(r) > 0 ||
-        isTRUE(CV) || (method == "cfe" && isTRUE(dim(X.Z)[3] > 0))
+    has.factors <- method == "mc" || max(r) > 0 || isTRUE(CV)
+    has.unit <- force %in% c(1, 3) || has.factors
+    has.period <- force %in% c(2, 3) || has.factors ||
+        (method == "cfe" && isTRUE(dim(X.Z)[3] > 0))
     in.fit <- n.missing <= max.missing & colSums(II) >= min.T0
-    no.support <- matrix(FALSE, TT, N)
+    no.support <- matrix(0L, TT, N)
     groups <- method == "cfe" && isTRUE(dim(X.extra.FE)[3] > 0)
     if (any(in.fit)) {
         no.support[, in.fit] <- .fect_no_support(
             I[, in.fit, drop = FALSE], II[, in.fit, drop = FALSE],
-            D[, in.fit, drop = FALSE], from.never,
-            period = from.never && has.period,
-            extra = if (method == "cfe") X.extra.FE[, in.fit, , drop = FALSE]
+            D[, in.fit, drop = FALSE], from.never, period = has.period,
+            extra = if (method == "cfe") X.extra.FE[, in.fit, , drop = FALSE],
+            unit = has.unit, empty = from.never
         )
     }
-    if (any(no.support)) {
-        ## a period without any untreated outcome is dropped below, and named there
-        tell <- no.support & rowSums(II[, in.fit, drop = FALSE]) > 0
-        if (any(tell)) .no_support_message(tell, D, .time_label(time.uni), from.never, groups)
-        I[no.support] <- II[no.support] <- II.cm[no.support] <- Y[no.support] <- 0
-    }
+    ## a period without any untreated outcome is dropped below, and named there
+    .no_support_message(no.support * (rowSums(II[, in.fit, drop = FALSE]) > 0), D,
+                        .time_label(time.uni), from.never, groups)
+    no.support <- no.support > 0L
+    I[no.support] <- II[no.support] <- II.cm[no.support] <- Y[no.support] <- 0
 
     # Unbalance Check
     ## 1. remove units that have too control status
@@ -2976,6 +2977,11 @@ fect.default <- function(
     ## estimate. Before 2.4.7 fect went on and failed later with an unrelated
     ## error ("non-numeric argument to binary operator", "missing value where
     ## TRUE/FALSE needed").
+    if (length(time.dropped) == 0 && any(no.support) &&
+        sum(D == 1 & I == 1, na.rm = TRUE) == 0) {
+        stop("No treated observation in the data has a counterfactual: the ",
+             "message above says why.", call. = FALSE)
+    }
     if (length(time.dropped) > 0 && sum(D == 1 & I == 1, na.rm = TRUE) == 0) {
         stop(
             "No treated observations remain after dropping the periods in which ",
@@ -3142,24 +3148,21 @@ fect.default <- function(
     ## NULL when the fit keeps every period: rows are then positions
     period.pos <- if (nrow(full$D) > TT) kept else NULL
 
-    ## The cells that a placebo or carryover test leaves without a counterfactual:
-    ## the test takes the outcomes in its window away from the untreated ones
-    .test_no_support <- function(keep) {
-        out <- matrix(FALSE, nrow(I), ncol(I))
+    ## The cells that a test leaves without a counterfactual: it takes outcomes
+    ## away from the untreated ones, and `II` are those left
+    .test_no_support <- function(II, keep, without) {
+        out <- matrix(0L, nrow(I), ncol(I))
         if (any(keep)) {
             out[, keep] <- .fect_no_support(
                 I[, keep, drop = FALSE], II[, keep, drop = FALSE],
                 D[, keep, drop = FALSE], from.never, period = has.period,
-                extra = if (method == "cfe") X.extra.FE[, keep, , drop = FALSE]
+                extra = if (method == "cfe") X.extra.FE[, keep, , drop = FALSE],
+                unit = has.unit
             )
         }
-        ## a period without any untreated outcome left stops the call below
-        tell <- out & rowSums(II[, keep, drop = FALSE]) > 0
-        if (any(tell)) {
-            .no_support_message(tell, D, .time_label(time.uni), from.never, groups,
-                                "Without the window of the test, ")
-        }
-        out
+        .no_support_message(out, D, .time_label(time.uni), from.never, groups,
+                            paste0("Without ", without, ", "))
+        out > 0L
     }
 
     ## 6. regard placebo period as under treatment
@@ -3182,14 +3185,15 @@ fect.default <- function(
 
         ## remove treated units that have too few observations
         T0.2 <- apply(II, 2, sum)
+        no.support <- .test_no_support(II, T0.2 >= min.T0, "the window of the test")
+        I[no.support] <- II[no.support] <- Y[no.support] <- 0
+        T0.2 <- apply(II, 2, sum)
 
         if (sum(T0.2[which(apply(D, 2, sum) > 0)] >= min.T0) == 0) {
             stop("All treated units have been removed in placebo test.\n")
         }
 
         rm.id.2.pos <- sort(which(T0.2 < min.T0))
-        no.support <- .test_no_support(T0.2 >= min.T0)
-        if (any(no.support)) I[no.support] <- II[no.support] <- Y[no.support] <- 0
         rm.id.2 <- rem.id[rm.id.2.pos]
         rem.id.2 <- setdiff(rem.id, rm.id.2)
 
@@ -3288,14 +3292,15 @@ fect.default <- function(
         }
         ## remove treated units that have too few observations
         T0.3 <- apply(II, 2, sum)
+        no.support <- .test_no_support(II, T0.3 >= min.T0, "the window of the test")
+        I[no.support] <- II[no.support] <- Y[no.support] <- 0
+        T0.3 <- apply(II, 2, sum)
 
         if (sum(T0.3[which(apply(D, 2, sum) > 0)] >= min.T0) == 0) {
             stop("All treated units have been removed in carryover test.\n")
         }
 
         rm.id.3.pos <- sort(which(T0.3 < min.T0))
-        no.support <- .test_no_support(T0.3 >= min.T0)
-        if (any(no.support)) I[no.support] <- II[no.support] <- Y[no.support] <- 0
         rm.id.3 <- rem.id[rm.id.3.pos]
         rem.id.3 <- setdiff(rem.id, rm.id.3)
 
@@ -4106,7 +4111,7 @@ fect.default <- function(
 
         jj <- length(pre.term)
         pre.term <- sort(pre.term, decreasing = TRUE)
-        lone.loo <- integer(0)
+        lone.loo <- link.loo <- integer(0)
 
         for (kk in pre.term) {
             placebo.pos <- which(T.on == kk)
@@ -4136,6 +4141,11 @@ fect.default <- function(
 
             ## remove treated units that have too few observations
             T0.2 <- apply(pII, 2, sum)
+            ## without the held-out outcomes, some cells have no counterfactual:
+            ## the average leaves them out, and is missing without any other
+            no.support <- .test_no_support(pII, T0.2 >= min.T0, paste("event time", kk))
+            pI[no.support] <- pII[no.support] <- pY[no.support] <- 0
+            T0.2 <- apply(pII, 2, sum)
 
             if (sum(T0.2[which(apply(D, 2, sum) > 0)] >= min.T0) == 0) {
                 message("\n")
@@ -4145,6 +4155,10 @@ fect.default <- function(
                     sep = ""
                 ))
                 message("\n")
+                jj <- jj - 1
+                next
+            }
+            if (!any(pI[placebo.pos[T0.2[col(D)[placebo.pos]] >= min.T0]] == 1)) {
                 jj <- jj - 1
             } else {
                 te <- paste("Pre-period ", kk, sep = "")
@@ -4176,9 +4190,9 @@ fect.default <- function(
                     }
 
                     # N <- N - length(rm.id)
-                    pY <- as.matrix(Y[, -rm.id.2.pos])
+                    pY <- as.matrix(pY[, -rm.id.2.pos])
                     pD <- as.matrix(D[, -rm.id.2.pos])
-                    pI <- as.matrix(I[, -rm.id.2.pos]) ## after removing
+                    pI <- as.matrix(pI[, -rm.id.2.pos]) ## after removing
                     ## from pII, not II: II still has the held-out cells
                     pII <- as.matrix(pII[, -rm.id.2.pos])
                     pT.on <- as.matrix(T.on[, -rm.id.2.pos])
@@ -4287,6 +4301,7 @@ fect.default <- function(
                 p.est.att <- p.out$est.att
                 p.att.bound <- p.out$att.bound
                 lone.loo <- union(lone.loo, p.out$lone.period)
+                link.loo <- union(link.loo, p.out$lone.link)
                 p.pos <- which(as.numeric(rownames(p.est.att)) == kk)
                 pre.est.att[jj, ] <- p.est.att[p.pos, ]
                 pre.att.bound[jj, ] <- p.att.bound[p.pos, ]
@@ -4337,7 +4352,8 @@ fect.default <- function(
             }
         }
 
-        if (length(lone.loo) > 0L) out$lone.period.loo <- lone.loo
+        out$lone.period.loo <- lone.loo
+        out$lone.link.loo <- link.loo
 
         pre.est.group.output <- NULL
         if (!is.null(group)) {
@@ -4990,24 +5006,34 @@ fect.default <- function(
     ## An effect that rests on one untreated unit has no standard error: no draw
     ## and no refit shows that unit's error. The fits that hold out one
     ## pre-treatment period at a time (loo) can add such periods.
-    lone.all <- list(output$lone.period, setdiff(output$lone.period.loo, output$lone.period))
+    lone.all <- list(
+        output$lone.period, setdiff(output$lone.period.loo, output$lone.period),
+        output$lone.link, setdiff(output$lone.link.loo, output$lone.link)
+    )
     for (k.lone in which(lengths(lone.all) > 0L)) {
         lone <- as.character(.time_label(time.uni[sort(lone.all[[k.lone]])]))
         message(
-            if (k.lone == 2L) "In the leave-one-period-out fits (loo), only one " else "Only one ",
+            if (k.lone %% 2L == 0L) "In the leave-one-period-out fits (loo), only one " else "Only one ",
             if (identical(time.component.from, "nevertreated") || method == "gsynth") "never-treated" else "untreated",
             if (vartype == "bootstrap" && !is.null(cl)) " cluster" else " unit",
-            " has an outcome in ",
+            ## the third and fourth: others have an outcome there, but nowhere else
+            if (k.lone > 2L) " connects " else " has an outcome in ",
             if (method == "cfe" && length(index) > 2L) "some group of units in ",
             if (length(lone) > 1L) "each of the periods " else "period ",
             paste(utils::head(lone, 10), collapse = ", "),
             if (length(lone) > 10L) ", ...",
+            if (k.lone > 2L) " to the periods before treatment (no other has outcomes in both)",
             ". The error of an effect that rests on it cannot be measured, so ",
             "these effects, the averages that include them (often the overall ",
             "ATT) and the tests that use them have no standard error or ",
             "p-value. The estimates are still reported. Without ",
             if (length(lone) > 1L) "these periods" else "this period",
-            " in the data, the other averages have one."
+            " in the data, the other averages have one.",
+            if (method == "cfe" && length(index) > 2L && is.null(cl)) paste0(
+                " If the groups are pairs or other matched sets of treated and ",
+                "untreated units, use vartype = \"bootstrap\" with `cl` set to the ",
+                "matched sets, which are then drawn as a whole."
+            )
         )
     }
     if (length(output$dloo.lone) > 0L) {
@@ -5021,8 +5047,8 @@ fect.default <- function(
         )
     }
     output$dloo.lone <- NULL
-    output$lone.period.loo <- NULL
-    output$lone.period <- NULL
+    output$lone.period <- output$lone.period.loo <- NULL
+    output$lone.link <- output$lone.link.loo <- NULL
     ## The never-treated estimators fit a treated unit's own effect and loadings
     ## on its outcomes before the first treatment.
     if (identical(time.component.from, "nevertreated") || method == "gsynth") {
@@ -5051,21 +5077,33 @@ fect.default <- function(
     return(output)
 } ## Program fect ends
 
-## Internal: say which observations have no counterfactual (`cells`, TT x N) and
-## are left out like missing outcomes
-.no_support_message <- function(cells, D, periods, never.treated, groups, start = "") {
-    at <- which(rowSums(cells) > 0)
-    n <- sum(cells)
-    n.tr <- sum(cells & !is.na(D) & D == 1)
-    message(
-        "\n", start, n, " observation", if (n > 1) "s have" else " has",
-        " no counterfactual", if (n.tr > 0) paste0(" (", n.tr, " of them treated)"),
-        ", in period", if (length(at) > 1) "s", " ",
-        paste(utils::head(periods[at], 10), collapse = ", "),
-        if (length(at) > 10) paste(" and", length(at) - 10, "more"),
-        ": no ", if (never.treated) "never-treated" else "untreated",
-        " unit", if (groups) " of the same group (level of an extra fixed effect or of the moderator)",
-        " has an outcome there. ", if (n > 1) "They are" else "It is",
-        " left out, as if the outcome were missing.\n"
-    )
+## Internal: say which observations have no counterfactual and are left out like
+## missing outcomes. `why` (TT x N) gives the reason (.fect_no_support()).
+.no_support_message <- function(why, D, periods, never.treated, groups, start = "") {
+    for (k in 1:2) {
+        cells <- why == k
+        n <- sum(cells)
+        if (n == 0L) next
+        at <- which(rowSums(cells) > 0)
+        n.tr <- sum(cells & !is.na(D) & D == 1)
+        what <- paste0(
+            if (never.treated) "never-treated" else "untreated", " unit",
+            if (groups) " of the same group (level of an extra fixed effect or of the moderator)"
+        )
+        message(
+            "\n", start, n, " observation", if (n > 1) "s have" else " has",
+            " no counterfactual", if (n.tr > 0) paste0(" (", n.tr, " of them treated)"),
+            ", in period", if (length(at) > 1) "s", " ",
+            paste(utils::head(periods[at], 10), collapse = ", "),
+            if (length(at) > 10) paste(" and", length(at) - 10, "more"),
+            ": no ", what, " has an outcome ",
+            if (k == 1L) "there. " else {
+                paste0("both there and in the periods in which ",
+                       if (n > 1) "these units are" else "this unit is",
+                       " untreated, so the change between them is not known. ")
+            },
+            if (n > 1) "They are" else "It is",
+            " left out, as if the outcome were missing.\n"
+        )
+    }
 }
