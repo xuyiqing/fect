@@ -10,16 +10,13 @@
 ## diagnostic is, for each kappa group, the largest eigenvalue of
 ## I - (Q'Q)^{-1} Q_obs' Q_obs, where Q_obs' Q_obs is averaged over the
 ## group's units on their observed untreated periods. fect warns above
-## 0.9; with unit effects, only for a column that has less than a tenth
-## of its squared mass in these periods.
+## 0.9, for a column that has less than a tenth of its squared mass in
+## these periods. The warning is the same for every `force`: it speaks of
+## the extrapolation, not of the number of iterations.
 ##
-## With unit effects, the trends and the unit effects are fitted together
-## to the untreated observations, so the fit takes about a dozen rounds
-## and equals the regression. Without unit effects (force = "none" or
-## "time") the loading is fit from imputed cells and the EM contracts at
-## the rate above, 0.9996 here: tol = 1e-5 needs about 9,100 iterations.
-## Only then does the warning also name the rate and the number of
-## iterations, and the max.iteration warning repeats the cause.
+## The trends (and the unit effects, if any) are fitted to the untreated
+## observations in one step, so the fit takes about a dozen rounds and
+## equals the regression on the untreated observations.
 ## ---------------------------------------------------------
 
 cfe_fit <- function(data, ...) {
@@ -86,6 +83,28 @@ ls_spline_att <- local({
     }
 })
 
+## The ATT of sim_trend with the B-spline by unit and no unit effects. The
+## trends of a unit are taken out of its outcome and of the common columns (a
+## constant or the period effects), unit by unit; what is left gives the
+## common coefficients, and these give the unit's own.
+ls_spline_att_no_unit <- function(force) {
+    data("sim_trend", package = "fect", envir = environment())
+    d <- sim_trend[order(sim_trend$id, sim_trend$time), ]
+    Q <- splines::bs(d$time, df = 5, degree = 3)
+    common <- if (force == "none") matrix(1, nrow(d)) else ls_dummies(d$time)
+    use <- d$D == 0
+    own <- lapply(split(seq_len(nrow(d)), d$id), function(k) list(all = k, use = k[use[k]]))
+    rest <- do.call(rbind, lapply(own, function(k) qr.resid(qr(Q[k$use, ]), cbind(d$Y, common)[k$use, ])))
+    ## the trends span five combinations of the period effects; singular values
+    ## find these, where the pivoting in lm.fit() counts one too few
+    s <- svd(rest[, -1, drop = FALSE])
+    keep <- s$d > 1e-8 * s$d[1]
+    b <- s$v[, keep, drop = FALSE] %*% (crossprod(s$u[, keep, drop = FALSE], rest[, 1]) / s$d[keep])
+    y <- d$Y - drop(common %*% b)
+    gap <- unlist(lapply(own, function(k) y[k$all] - drop(Q[k$all, ] %*% qr.coef(qr(Q[k$use, ]), y[k$use]))))
+    mean(gap[d$D == 1])
+}
+
 test_that(".cfe_q_identification(): a fully observed unit has rate 0, an unobserved column rate 1", {
 
   skip_on_cran()
@@ -137,30 +156,24 @@ test_that(".cfe_q_identification(): sim_trend with the default B-spline has rate
     ## the worst group is a treated unit (1-80 are treated in 41-50)
     expect_true(all(as.integer(d$units) %in% 1:80))
 
-    ## with unit effects the message speaks of the extrapolation only, at any tol
-    for (tol in c(1e-5, 1e-3)) {
-        msg <- fect:::.cfe_q_identification_message(d, tol = tol)
-        expect_match(msg, "time.bs5")
-        expect_match(msg, "extrapolation")
-        expect_match(msg, "Use fewer trend terms \\(Q.type\\), or leave out units with few untreated periods\\.$")
-        expect_false(grepl("0.9996|iteration", msg))
-    }
-
-    ## without unit effects it also gives the rate and the number of iterations
+    ## without unit effects the rate is a little lower; same column, same units
     d0 <- fect:::.cfe_q_identification(a$X.Q, a$X.kappa, a$kappaQ.id, a$II,
                                        force = 0)
     expect_equal(d0$rate, 0.99959, tolerance = 1e-5)
     expect_equal(d0$flagged, "time.bs5")
-    msg <- fect:::.cfe_q_identification_message(d0, tol = 1e-5)
-    expect_match(msg, "time.bs5")
-    expect_match(msg, "extrapolation")
-    expect_match(msg, "0.9996")
-    expect_match(msg, "9,100 iterations")
-    expect_match(msg, "Q.type = c\\(\"linear\", \"quadratic\"\\)")
-    ## tol at or above 1 - rate: the loop stops at once
-    msg3 <- fect:::.cfe_q_identification_message(d0, tol = 1e-3)
-    expect_match(msg3, "no iterations at all")
-    expect_false(grepl("about [0-9,]+ iterations", msg3))
+    expect_true(all(as.integer(d0$units) %in% 1:80))
+
+    ## one text for every `force`: the extrapolation, no rate or iterations
+    expect_length(formals(fect:::.cfe_q_identification_message), 1L)
+    for (x in list(d, d0)) {
+        expect_false("imputed" %in% names(x))
+        msg <- fect:::.cfe_q_identification_message(x)
+        expect_match(msg, "nearly unidentified")
+        expect_match(msg, "time.bs5")
+        expect_match(msg, "extrapolation")
+        expect_match(msg, "Use fewer trend terms \\(Q.type\\), or leave out units with few untreated periods\\.$")
+        expect_false(grepl("0.9996|iteration|imputed", msg))
+    }
 })
 
 test_that("sim_trend, Q.type = 'bspline': the fit takes about a dozen rounds and equals the regression", {
@@ -196,7 +209,7 @@ test_that("sim_trend, Q.type = 'bspline': fect warns once before the fit, and ma
     expect_lt(abs(r$value$att.avg - ls_spline_att()), 1e-3)
 })
 
-test_that("sim_trend, Q.type = 'bspline', no unit effects: the warnings name the rate and the cause", {
+test_that("sim_trend, Q.type = 'bspline', no unit effects: one warning, and the fit equals the regression", {
 
   skip_on_cran()
 
@@ -207,16 +220,71 @@ test_that("sim_trend, Q.type = 'bspline', no unit effects: the warnings name the
                        method = "cfe", force = force, Q.type = "bspline",
                        max.iteration = 50, se = FALSE, parallel = FALSE))
         w <- r$warnings
-        pre <- grepl("nearly unidentified", w) & grepl("time.bs5", w) &
-            grepl("0.9996", w) & grepl("9,100 iterations", w)
-        ## the diagnostic comes before the convergence warnings
-        expect_equal(which(pre), 1L)
-        mi <- grepl("CFE optimization did not converge within 50", w)
-        expect_equal(sum(mi), 1L)
-        expect_match(w[mi], "time.bs5")
-        expect_match(w[mi], "identified from the pre-treatment periods")
-        expect_true(any(grepl("EM did not converge", w)))
-        expect_equal(r$value$niter, 51)
+        expect_length(w, 1L)
+        expect_match(w, "nearly unidentified")
+        expect_match(w, "time.bs5")
+        expect_match(w, "extrapolation")
+        expect_false(any(grepl("0.9996|iteration|imputed|converge", w)))
+        expect_lt(r$value$niter, 50)
+        expect_lt(abs(r$value$att.avg - ls_spline_att_no_unit(force)), 1e-3)
+    }
+})
+
+test_that("a fit that stops at max.iteration says so and suggests raising it or checking the data", {
+
+  skip_on_cran()
+
+    data("sim_trend", package = "fect")
+    for (force in c("time", "two-way")) {
+        r <- collect_warnings(
+            fect::fect(Y ~ D, data = sim_trend, index = c("id", "time"),
+                       method = "cfe", force = force, Q.type = "bspline",
+                       max.iteration = 3, se = FALSE, parallel = FALSE))
+        w <- gsub("\\s+", " ", r$warnings)
+        ## the warning about the extrapolation still comes first, unchanged
+        expect_equal(grep("nearly unidentified", w), 1L)
+        expect_false(grepl("iteration", w[1]))
+        cap <- grep("did not converge within 3 iterations", w, value = TRUE)
+        expect_true(any(grepl("increasing max.iteration or checking data", cap)))
+        expect_true(any(grepl("EM did not converge within max.iteration = 3 .*raising max.iteration", w)))
+        expect_false(any(grepl("nearly unidentified|0.9996|imputed", w[-1])))
+        expect_equal(r$value$niter, 4)
+    }
+})
+
+test_that("the warning names a unit with a weak column, also when another unit has the larger eigenvalue", {
+
+  skip_on_cran()
+
+    ## Unit 1 is treated in periods 9-15 and untreated again in 16, unit 2 is
+    ## treated from 11 on. Unit 1 keeps more than a tenth of both columns, but
+    ## its untreated periods hardly tell them apart. Unit 2 keeps 8.9% of
+    ## `growth`.
+    d <- expand.grid(time = 1:16, id = 1:12)
+    d$growth <- exp(d$time / 5)
+    d$step <- as.numeric(d$time > 8)
+    d$D <- as.numeric((d$id == 1 & d$time %in% 9:15) | (d$id == 2 & d$time > 10))
+    set.seed(1)
+    d$Y <- rnorm(12)[d$id] + d$D + rnorm(nrow(d), sd = 0.3)
+
+    Q <- as.matrix(d[d$id == 1, c("growth", "step")])
+    by_unit <- lapply(1:2, function(i) {
+        q <- Q[d$D[d$id == i] == 0, ]
+        list(share = colSums(q^2) / colSums(Q^2),
+             largest = max(Re(eigen(diag(2) - solve(crossprod(Q), crossprod(q)))$values)))
+    })
+    expect_true(all(by_unit[[1]]$share > 0.1))
+    expect_equal(unname(by_unit[[2]]$share < 0.1), c(TRUE, FALSE))
+    expect_gt(by_unit[[1]]$largest, by_unit[[2]]$largest)
+
+    for (force in c("none", "time", "two-way")) {
+        r <- collect_warnings(
+            fect::fect(Y ~ D, data = d, index = c("id", "time"), method = "cfe",
+                       force = force, Q = c("growth", "step"), se = FALSE, parallel = FALSE))
+        w <- grep("nearly unidentified", gsub("\\s+", " ", r$warnings), value = TRUE)
+        expect_length(w, 1L)
+        expect_match(paste(w, collapse = " "), "\"growth\" is nearly unidentified for unit 2:")
+        expect_false(any(grepl("\"step\"", w)))
     }
 })
 
