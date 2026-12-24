@@ -239,13 +239,20 @@ The manual's Alternative Estimands chapter (<https://yiqingxu.org/packages/fect/
   Keep the unit or period effects, or use `"cfe"`.
 - `"cfe"` with trends (`Q`, `Q.type`) and factors can stop at `max.iteration`, with a warning, unless
   `force = "two-way"`. Raise `max.iteration` and compare the ATT.
-- Weights that differ by a factor of 100 or more, `"mc"` with `force = "none"`, and `binary = TRUE` can stop early
-  without a message. Refit with `tol = 1e-9` and compare the ATT.
+- `"cfe"` with trends and an extra fixed effect within units (one effect per unit and block of periods, say) needs
+  `force = "unit"` or `"two-way"`. The model is the same, and without unit effects the fit can stop far from it.
+- Weights that differ by a factor of 100 or more, weights in `"cfe"` fits with trends and `Z` or extra fixed effects,
+  `"mc"` with `force = "none"`, and `binary = TRUE` can stop early without a message. Refit with `tol = 1e-9` and compare the ATT.
 - An effect that rests on two untreated units has a standard error, but its test rejects too often.
 - Parametric standard errors can change with the seed. When `fect()` warns about extreme draws, read `fit$boot.diag`,
   run other seeds, and report the range.
 - Models with factors, `Z` or `Q` can report an effect that is an extrapolation. `fect()` leaves out only the effects
   that no untreated outcome links to the time before treatment.
+- In `estimand()` tables by cohort or calendar time, rows of one or two treated units have intervals that are usually
+  too narrow.
+- `estimand(fit, "aptt")` stops when an average untreated outcome is close to zero. The rule is strict. Its message says
+  what the user can do. With `vartype = "parametric"` and a large effect, the intervals of the APTT and the log ATT cover
+  the ratio to the expected untreated outcome, not the realized one.
 - `na.rm = TRUE` removes the treatment along with a missing outcome, which can move the start of a treatment spell.
 
 ## Where to read more
