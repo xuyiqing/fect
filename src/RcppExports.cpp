@@ -207,8 +207,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // additive_ls
-List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bool unit, bool period);
-RcppExport SEXP _fect_additive_ls(SEXP YSEXP, SEXP XSEXP, SEXP ISEXP, SEXP unitSEXP, SEXP periodSEXP) {
+List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bool unit, bool period, int limit);
+RcppExport SEXP _fect_additive_ls(SEXP YSEXP, SEXP XSEXP, SEXP ISEXP, SEXP unitSEXP, SEXP periodSEXP, SEXP limitSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -217,7 +217,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< const arma::mat& >::type I(ISEXP);
     Rcpp::traits::input_parameter< bool >::type unit(unitSEXP);
     Rcpp::traits::input_parameter< bool >::type period(periodSEXP);
-    rcpp_result_gen = Rcpp::wrap(additive_ls(Y, X, I, unit, period));
+    Rcpp::traits::input_parameter< int >::type limit(limitSEXP);
+    rcpp_result_gen = Rcpp::wrap(additive_ls(Y, X, I, unit, period, limit));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -849,7 +850,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_probit_cells", (DL_FUNC) &_fect_probit_cells, 1},
     {"_fect_probit_ife", (DL_FUNC) &_fect_probit_ife, 10},
     {"_fect_probit_ife_qr", (DL_FUNC) &_fect_probit_ife_qr, 12},
-    {"_fect_additive_ls", (DL_FUNC) &_fect_additive_ls, 5},
+    {"_fect_additive_ls", (DL_FUNC) &_fect_additive_ls, 6},
     {"_fect_probit_additive", (DL_FUNC) &_fect_probit_additive, 8},
     {"_fect_inter_fe_d_qr", (DL_FUNC) &_fect_inter_fe_d_qr, 11},
     {"_fect_inter_fe_d_qr_ub", (DL_FUNC) &_fect_inter_fe_d_qr_ub, 12},

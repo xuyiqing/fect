@@ -23,6 +23,10 @@
     oci <- which(II == 1L)
     if (length(unique(Y[oci])) != 2L)
         stop("Binary training outcomes must contain both 0 and 1.")
+    if (p > 0L && any(is.infinite(X)))
+        stop("A covariate has infinite values, for example from log(0). ",
+             "Drop these observations or recode the covariate.", call. = FALSE)
+    if (max.iteration < 1) stop("max.iteration must be at least 1.", call. = FALSE)
     # Excluded outcomes cannot enter the fit.
     YY <- Y; YY[II == 0L] <- 0
     XX <- if (p > 0L) X else array(0, c(TT,N,0))

@@ -128,3 +128,74 @@ test_that("the starting regression is least squares with unit and period effects
         expect_equal(c(t(f$fit)), unname(predict(g, w)), tolerance = 1e-9)
     }
 })
+
+test_that("covariates that are collinear give finite coefficients that share the effect", {
+    d <- bf_panel(40, 20, 0, 91)
+    one <- .fect_binary_estimate(d$Y, d$X[, , 1, drop = FALSE], d$II, 0, 3, FALSE, 1e-5)
+    X <- d$X
+    X[, , 2] <- X[, , 1]
+    f <- .fect_binary_estimate(d$Y, X, d$II, 0, 3, FALSE, 1e-5)
+    expect_equal(c(f$beta), rep(one$beta[1] / 2, 2), tolerance = 1e-6)
+    expect_equal(f$fit, one$fit, tolerance = 1e-6)
+    ## a covariate equal to another except in one unit, which a jackknife refit leaves out
+    w <- bf_long(d)
+    w$X2 <- ifelse(w$id == 1, w$X2, w$X1)
+    j <- suppressMessages(fect(Y ~ D + X1 + X2, data = w, index = c("id", "time"), method = "ife", binary = TRUE, r = 0,
+                               CV = FALSE, se = TRUE, vartype = "jackknife", parallel = FALSE))
+    expect_lt(max(abs(j$beta.boot)), 5)
+})
+
+test_that("an infinite covariate value and max.iteration = 0 stop with a message", {
+    d <- bf_panel(30, 20, 0, 92)
+    for (r in 0:1) {
+        X <- d$X
+        X[5, 3, 1] <- -Inf
+        expect_error(.fect_binary_estimate(d$Y, X, d$II, r, 3, FALSE, 1e-5), "infinite values")
+        expect_error(.fect_binary_estimate(d$Y, d$X, d$II, r, 3, FALSE, 1e-5, 0), "max.iteration must be at least 1")
+    }
+})
+
+test_that("a sparse staggered panel converges when the likelihood is flat", {
+    set.seed(1)
+    n <- 100
+    from <- 1 + round((seq_len(n) - 1) / (n - 1) * (n - 6)) # each unit is seen in 6 periods
+    I <- vapply(from, function(s) as.numeric(seq_len(n) %in% s:(s + 5)), numeric(n))
+    X <- array(rnorm(n * n), c(n, n, 1))
+    Y <- (rep(1, n) %o% rnorm(n) + 0.5 * X[, , 1] + rnorm(n * n) > 0) * I
+    f <- .fect_binary_estimate(Y, X, I, 0, 3, FALSE, 1e-5)
+    expect_true(f$converged)
+    expect_lt(f$niter, 200)
+    more <- probit_additive(Y, X, I, 1 - I, 3L, FALSE, 5L * f$niter, 1e-16)
+    expect_equal(f$loglikelihood, more$loglikelihood, tolerance = 1e-9)
+})
+
+test_that("the starting regression is the same in a large panel", {
+    d <- bf_panel(40, 25, 1, 93, gaps = 0.2)
+    for (y in list(d, list(Y = t(d$Y), X = aperm(d$X, c(2, 1, 3)), II = t(d$II)))) {
+        a <- additive_ls(y$Y, y$X, y$II, TRUE, TRUE)
+        b <- additive_ls(y$Y, y$X, y$II, TRUE, TRUE, limit = 0L) # the route for more than 600 units and periods
+        expect_equal(a, b, tolerance = 1e-9)
+    }
+    ## each unit seen in 6 of 200 periods: slow for alternating means
+    n <- 200
+    from <- 1 + round((seq_len(n) - 1) / (n - 1) * (n - 6))
+    I <- vapply(from, function(s) as.numeric(seq_len(n) %in% s:(s + 5)), numeric(n))
+    set.seed(2)
+    Y <- matrix(as.numeric(rnorm(n * n) > 0), n) * I
+    none <- array(0, c(n, n, 0))
+    used <- I == 1
+    expect_equal(additive_ls(Y, none, I, TRUE, TRUE)$fit[used], additive_ls(Y, none, I, TRUE, TRUE, limit = 0L)$fit[used],
+                 tolerance = 1e-8)
+})
+
+test_that("a covariate that predicts the outcome perfectly gives a warning", {
+    d <- bf_panel(40, 20, 0, 94)
+    w <- bf_long(d)
+    rare <- w$D == 0 & w$id %in% 1:6 & w$time <= 3
+    w$X2 <- as.numeric(rare | (w$D == 1 & w$time %% 2 == 0))
+    fit <- function(dat) fect(Y ~ D + X1 + X2, data = dat, index = c("id", "time"), method = "ife", binary = TRUE, r = 0,
+                              CV = FALSE, se = FALSE)
+    expect_no_warning(suppressMessages(fit(w)))
+    w$Y[rare] <- 0
+    expect_warning(suppressMessages(fit(w)), "no finite value")
+})

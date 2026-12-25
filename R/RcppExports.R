@@ -57,8 +57,8 @@ probit_ife_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, I, r, force, mniter =
     .Call(`_fect_probit_ife_qr`, Y, Y_fit0, FE0, factor0, xi0, X, I, r, force, mniter, w, tol)
 }
 
-additive_ls <- function(Y, X, I, unit, period) {
-    .Call(`_fect_additive_ls`, Y, X, I, unit, period)
+additive_ls <- function(Y, X, I, unit, period, limit = 600L) {
+    .Call(`_fect_additive_ls`, Y, X, I, unit, period, limit)
 }
 
 probit_additive <- function(Y, X, I, target, force, first_zero, mniter = 1000L, tol = 1e-8) {

@@ -4,34 +4,51 @@
 
 bool top_eigen(double* A, int n, int r, double* val, double* vec); // top_eigen.cpp
 
-// log Phi(z) and phi(z)/Phi(z) in one pass; rational approximations of Cody (1969), the ones behind R's pnorm()
+// L(z) = log Phi(z) and m(z) = phi(z)/Phi(z), from the C library. Below -8, m(-y) = y + 1/(y + 2/(y + 3/(y + ...))).
+static void probit_exact(double z, double& logp, double& mills) {
+  const double root = 0.70710678118654752440, k = 0.39894228040143267794; // 1/sqrt(2), 1/sqrt(2 pi)
+  if (z < -8) {
+    const double y = -z;
+    double f = y;
+    for (int j = 20; j > 0; j--) f = y + j / f;
+    mills = f;
+    logp = -0.5 * y * y + std::log(k / f);
+    return;
+  }
+  const double tail = 0.5 * std::erfc(std::fabs(z) * root), P = z < 0 ? tail : 1 - tail;
+  logp = z < 0 ? std::log(tail) : std::log1p(-tail);
+  mills = k * std::exp(-0.5 * z * z) / P;
+}
+
+// Both functions between -8 and 8 from their Taylor series around the nearest of 1025 points. L' = m and
+// m' = -m (z + m) give the coefficients: row = L, m, m', m''/2, ... The error is below 1e-12 of the value.
+struct ProbitTable {
+  double row[1025][8];
+  ProbitTable() {
+    for (int i = 0; i < 1025; i++) {
+      const double z = i / 64.0 - 8;
+      double* g = row[i] + 1;
+      probit_exact(z, row[i][0], g[0]);
+      for (int n = 0; n < 6; n++) {
+        double s = g[n] * (z + g[0]);
+        for (int h = 1; h <= n; h++) s += g[n - h] * (g[h] + (h == 1));
+        g[n + 1] = -s / (n + 1);
+      }
+    }
+  }
+};
+static const ProbitTable probit_table;
+
 static inline void probit_cell(double z, double& logp, double& mills) {
-  static const double a[5] = {2.2352520354606839287, 161.02823106855587881, 1067.6894854603709582, 18154.981253343561249, .065682337918207449113};
-  static const double b[4] = {47.20258190468824187, 976.09855173777669322, 10260.932208618978205, 45507.789335026729956};
-  static const double c[9] = {.39894151208813466764, 8.8831497943883759412, 93.506656132177855979, 597.27027639480026226, 2494.5375852903726711, 6848.1904505362823326, 11602.651437647350124, 9842.7148383839780218, 1.0765576773720192317e-8};
-  static const double d[8] = {22.266688044328115691, 235.38790178262499861, 1519.377599407554805, 6485.558298266760755, 18615.571640885098091, 34900.952721145977266, 38912.003286093271411, 19685.429676859990727};
-  static const double p[6] = {.21589853405795699, .1274011611602473639, .022235277870649807, .001421619193227893466, 2.9112874951168792e-5, .02307344176494017303};
-  static const double q[5] = {1.28426009614491121, .468238212480865118, .0659881378689285515, .00378239633202758244, 7.29751555083966205e-5};
-  const double k = 0.398942280401432677939946; // 1/sqrt(2 pi)
-  double y = std::fabs(z), num, den;
-  if (y <= 0.67448975) {
-    double s = z * z; num = a[4] * s; den = s;
-    for (int i = 0; i < 3; i++) { num = (num + a[i]) * s; den = (den + b[i]) * s; }
-    double P = 0.5 + z * (num + a[3]) / (den + b[3]);
-    logp = std::log(P); mills = k * std::exp(-0.5 * s) / P; return;
+  if (!(z >= -8 && z <= 8)) {
+    probit_exact(z, logp, mills);
+    return;
   }
-  double t; // tail probability = exp(-y^2/2) * t
-  if (y <= 5.656854249492380195) {
-    num = c[8] * y; den = y;
-    for (int i = 0; i < 7; i++) { num = (num + c[i]) * y; den = (den + d[i]) * y; }
-    t = (num + c[7]) / (den + d[7]);
-  } else {
-    double s = 1.0 / (z * z); num = p[5] * s; den = s;
-    for (int i = 0; i < 4; i++) { num = (num + p[i]) * s; den = (den + q[i]) * s; }
-    t = (k - s * (num + p[4]) / (den + q[4])) / y;
-  }
-  if (z < 0) { logp = -0.5 * y * y + std::log(t); mills = k / t; }
-  else { double e = std::exp(-0.5 * y * y); logp = std::log1p(-e * t); mills = k * e / (1.0 - e * t); }
+  const int i = (int)((z + 8) * 64 + 0.5);
+  const double* c = probit_table.row[i];
+  const double d = z - (i / 64.0 - 8);
+  mills = c[1] + d * (c[2] + d * (c[3] + d * (c[4] + d * (c[5] + d * (c[6] + d * c[7])))));
+  logp = c[0] + d * (c[1] + d * (c[2] * (1.0 / 2) + d * (c[3] * (1.0 / 3) + d * (c[4] * (1.0 / 4) + d * (c[5] * (1.0 / 5) + d * (c[6] * (1.0 / 6) + d * c[7] * (1.0 / 7)))))));
 }
 // [[Rcpp::export]]
 NumericMatrix probit_cells(NumericVector z) { NumericMatrix o(z.size(), 2); for (int i = 0; i < z.size(); i++) { double l, m; probit_cell(z[i], l, m); o(i,0) = l; o(i,1) = m; } return o; }
@@ -177,7 +194,7 @@ List probit_ife(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE
   double ll = probit_pass(Y, I, fit, Ystar, vsum);
   while (dif > tol && niter < mniter) {
     niter++;
-    if (niter % 1000 == 0) {
+    if (niter % 20 == 0) {
       Rcpp::checkUserInterrupt();
     }
     if (p > 0) {
@@ -301,7 +318,7 @@ List probit_ife_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat&
   double ll = probit_pass(Y, I, fit, Ystar, vsum);
   while (dif > tol && niter < mniter) {
     niter++;
-    if (niter % 1000 == 0) {
+    if (niter % 20 == 0) {
       Rcpp::checkUserInterrupt();
     }
     {
@@ -371,7 +388,8 @@ List probit_ife_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat&
 /* ---- no factors: the maximum of the likelihood by Newton steps ---- */
 
 // Least squares on unit and period effects over the used cells (I != 0). take_out() replaces x by x minus the fitted
-// effects, in every cell. The effects of the shorter side are solved for directly.
+// effects, in every cell. The effects of the shorter side are solved for: directly up to `limit` of them, by conjugate
+// gradients beyond.
 class Effects {
   const arma::mat& I;
   const int T, N;
@@ -381,11 +399,11 @@ class Effects {
   bool direct, chol_ok;
 
 public:
-  Effects(const arma::mat& I_, bool unit_, bool period_)
+  Effects(const arma::mat& I_, bool unit_, bool period_, int limit = 600)
       : I(I_), T(I_.n_rows), N(I_.n_cols), unit(unit_), period(period_), byunit(I_.n_cols < I_.n_rows), direct(false), chol_ok(false) {
     nu = arma::sum(I, 0).t();
     np = arma::sum(I, 1);
-    if (!unit || !period || std::min(T, N) > 600) {
+    if (!unit || !period || std::min(T, N) > limit) {
       return;
     }
     const arma::vec& own = byunit ? nu : np;
@@ -416,33 +434,48 @@ public:
     }
   }
 
+  // The effects of the shorter side by conjugate gradients, from zero: a panel in separate pieces is no problem.
+  arma::vec iterate(const arma::vec& rhs) const {
+    const arma::vec& own = byunit ? nu : np;
+    const arma::vec& other = byunit ? np : nu;
+    auto over = [](const arma::vec& s, const arma::vec& n) { arma::vec m(s.n_elem); for (arma::uword k = 0; k < s.n_elem; k++) m[k] = n[k] > 0 ? s[k] / n[k] : 0; return m; };
+    arma::vec s(rhs.n_elem, arma::fill::zeros), r = rhs, z = over(r, own), d = z, q;
+    double rz = arma::dot(r, z);
+    const double enough = 1e-28 * rz;
+    for (int k = 0; k < 20000 && rz > enough; k++) {
+      if (byunit) q = own % d - I.t() * over(I * d, other); else q = own % d - I * over(I.t() * d, other);
+      const double curve = arma::dot(d, q);
+      if (!(curve > 0)) break;
+      const double step = rz / curve;
+      s += step * d;
+      r -= step * q;
+      z = over(r, own);
+      const double next = arma::dot(r, z);
+      d = z + (next / rz) * d;
+      rz = next;
+    }
+    return s;
+  }
+
   void take_out(arma::vec& x) const {
     if (!unit && !period) return;
     arma::vec u, t, a(N, arma::fill::zeros), b(T, arma::fill::zeros);
     auto means = [](const arma::vec& s, const arma::vec& n, arma::vec& m) { for (arma::uword k = 0; k < s.n_elem; k++) m[k] = n[k] > 0 ? s[k] / n[k] : 0; };
-    double before = 0;
-    for (int round = 0; round < (direct ? 2 : 2000); round++) { // the second direct round removes rounding error
+    for (int round = 0; round < 2; round++) { // the second round removes rounding error
       sums(x, u, t);
       if (!(unit && period)) {
         if (unit) means(u, nu, a); else means(t, np, b);
         subtract(x, a, b);
         return;
       }
-      if (direct) {
-        arma::vec m(byunit ? T : N), rhs;
-        means(byunit ? t : u, byunit ? np : nu, m);
-        rhs = byunit ? arma::vec(u - I.t() * m) : arma::vec(t - I * m);
-        const arma::vec sol = chol_ok ? arma::vec(arma::solve(arma::trimatu(R), arma::solve(arma::trimatl(R.t()), rhs))) : arma::vec(P * rhs);
-        if (byunit) { a = sol; means(t - I * a, np, b); } else { b = sol; means(u - I.t() * b, nu, a); }
-        subtract(x, a, b);
-      } else {
-        means(u, nu, a);
-        means(t - I * a, np, b);
-        subtract(x, a, b);
-        const double moved = arma::dot(nu, a % a) + arma::dot(np, b % b);
-        if (round == 0) before = moved;
-        if (moved <= 1e-24 * before) return;
-      }
+      arma::vec m(byunit ? T : N), rhs, sol;
+      means(byunit ? t : u, byunit ? np : nu, m);
+      rhs = byunit ? arma::vec(u - I.t() * m) : arma::vec(t - I * m);
+      if (!direct) sol = iterate(rhs);
+      else if (chol_ok) sol = arma::solve(arma::trimatu(R), arma::solve(arma::trimatl(R.t()), rhs));
+      else sol = P * rhs;
+      if (byunit) { a = sol; means(t - I * a, np, b); } else { b = sol; means(u - I.t() * b, nu, a); }
+      subtract(x, a, b);
     }
   }
 };
@@ -469,10 +502,10 @@ static void within_covariates(const arma::cube& X, const arma::mat& I, const Eff
 /* Starting values of a probit fit: least squares of the outcome on the covariates and the effects over the used cells.
  * Returns the fitted values of every cell, and the constant, unit and period effects. */
 // [[Rcpp::export]]
-List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bool unit, bool period) {
+List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bool unit, bool period, int limit = 600) {
   const int T = Y.n_rows, N = Y.n_cols, p = X.n_slices;
   const double obs = arma::accu(I);
-  const Effects effects(I, unit, period);
+  const Effects effects(I, unit, period, limit);
   arma::mat Z;
   arma::vec size, b(p, arma::fill::zeros), y = arma::vectorise(Y % I);
   within_covariates(X, I, effects, Z, size);
@@ -498,8 +531,8 @@ List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bo
 
 /* index = constant + unit effects + period effects + X b. The likelihood is concave, so the steps lead to its maximum
  * from any start. They stop when neither the mean log-likelihood nor a predicted probability in a cell of `target`
- * changes by more than tol in three steps in a row. A unit whose outcomes are all 0 or all 1 has no finite effect: its
- * predicted probabilities go to 0 or 1. */
+ * changes by more than tol in three steps in a row, or when the likelihood is flat for ten. A unit whose outcomes are
+ * all 0 or all 1 has no finite effect: its predicted probabilities go to 0 or 1. */
 // [[Rcpp::export]]
 List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I, const arma::mat& target,
                      int force, bool first_zero, int mniter = 1000, double tol = 1e-8) {
@@ -511,7 +544,21 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
   arma::mat Z;
   arma::vec size;
   within_covariates(X, I, Effects(I, unit, period), Z, size);
-  arma::vec b(p, arma::fill::zeros), G(M), W(M);
+  // and in uncorrelated combinations, without those that have nothing left (collinear covariates)
+  arma::mat basis(p, 0);
+  if (p > 0) {
+    arma::mat V;
+    arma::vec lambda;
+    const arma::vec used = arma::vectorise(I);
+    const arma::mat C = Z.t() * (Z.each_col() % used) / obs;
+    if (!arma::eig_sym(lambda, V, arma::symmatu(C))) Rcpp::stop("The covariates could not be decomposed.");
+    const arma::uvec keep = arma::find(lambda > 1e-12 * std::max(lambda.max(), 1e-300));
+    basis = V.cols(keep);
+    basis.each_row() /= arma::sqrt(lambda.elem(keep)).t();
+    Z = Z * basis;
+  }
+  const int k = basis.n_cols;
+  arma::vec b(k, arma::fill::zeros), G(M), W(M);
   double ll = 0;
   arma::vec E(M, arma::fill::zeros), dE(M), prob(M, arma::fill::zeros);
   { // start: the constant that fits the share of ones
@@ -558,7 +605,7 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
     o.b = Z.t() * g;
   };
   auto down = [&](const Part& v, arma::vec& e) { // the change of the index
-    if (p > 0) e = Z * v.b; else e.zeros(M);
+    if (k > 0) e = Z * v.b; else e.zeros(M);
     for (int i = 0; i < N; i++) {
       double* q = e.memptr() + (arma::uword)i * T;
       const double s = v.a[i] + v.mu;
@@ -571,13 +618,15 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
   Part g, h, s, r, z, d, Hd;
   arma::vec Q(M);
   arma::mat inv;
-  int niter = 0, quiet = 0;
+  int niter = 0, quiet = 0, flat = 0;
   bool converged = false;
+  double drift = 0; // the last step's change of the covariates' part of the index
   while (niter < mniter && !converged) {
     niter++;
+    Rcpp::checkUserInterrupt();
     up(G, g);
     up(W, h);
-    if (p > 0) {
+    if (k > 0) {
       arma::mat C = Z.t() * (Z.each_col() % W);
       C.diag() += 1e-12 * (1 + arma::trace(C));
       if (!arma::inv_sympd(inv, C)) inv = arma::pinv(C);
@@ -587,17 +636,17 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
       for (int i = 0; i < N; i++) o.a[i] = h.a[i] > 0 ? u.a[i] / h.a[i] : 0;
       for (int t = 0; t < T; t++) o.x[t] = h.x[t] > 0 ? u.x[t] / h.x[t] : 0;
       if (constant) o.mu = h.mu > 0 ? u.mu / h.mu : 0;
-      if (p > 0) o.b = inv * u.b;
+      if (k > 0) o.b = inv * u.b;
     };
     // conjugate gradients for the Newton equations
-    s.a.zeros(N); s.x.zeros(T); s.b.zeros(p); s.mu = 0;
+    s.a.zeros(N); s.x.zeros(T); s.b.zeros(k); s.mu = 0;
     r = g;
     prec(r, z);
     d = z;
     double rz = dot(r, z);
     const double rz0 = rz, enough = rz0 * std::min(1e-4, rz0 / obs);
     if (!(rz0 > 1e-26 * obs)) { converged = true; break; }
-    for (int k = 0; k < 500; k++) {
+    for (int round = 0; round < 500; round++) {
       down(d, dE);
       Q = W % dE;
       up(Q, Hd);
@@ -619,6 +668,7 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
     while (!(now >= ll) && halvings < 40) { step *= 0.5; halvings++; now = loglik(E, step); }
     if (!(now >= ll)) { converged = true; break; } // no further increase within rounding
     b += step * s.b;
+    if (k > 0) drift = step * arma::abs(Z * s.b).max();
     E += step * dE;
     const double gain = now - ll;
     ll = derivs();
@@ -629,10 +679,13 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
       prob[c] = q;
     }
     quiet = gain / obs <= tol && moved <= tol ? quiet + 1 : 0;
-    converged = quiet >= 3;
+    // A prediction that is a difference of two effects without a finite value never settles; the likelihood does.
+    flat = gain / obs <= 1e-10 ? flat + 1 : 0;
+    converged = quiet >= 3 || flat >= 10;
   }
   // back to the covariates as given
   arma::mat beta(p, 1, arma::fill::zeros), fit = arma::reshape(E, T, N), FE = fit;
+  if (k > 0) b = basis * b; else b.zeros(p);
   for (int j = 0; j < p; j++) if (size[j] > 0) {
     beta(j, 0) = b[j] / size[j];
     FE -= X.slice(j) * beta(j, 0);
@@ -640,6 +693,7 @@ List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I
   List out;
   out["niter"] = niter;
   out["converged"] = converged;
+  out["separated"] = converged && drift > 1e-3; // a coefficient still grows although the likelihood is flat
   out["loglikelihood"] = ll / obs;
   if (p > 0) out["beta"] = beta;
   out["fit"] = fit;
