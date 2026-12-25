@@ -45,7 +45,7 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 
 ## Faster probit fits (`binary = TRUE`)
 
-- **The estimates do not change.** The rounds and the stopping rule are the same, but each round is faster. In simulated panels of 40 to 80 units, fits with factors and 30 bootstrap draws ran 18 times faster with `QR = FALSE` and more than 100 times faster with `QR = TRUE`.
+- **The estimates do not change.** The rounds and the stopping rule are the same, but each round is faster. In simulated panels of 40 to 80 units, fits with factors and 30 bootstrap draws ran about 15 times faster with `QR = FALSE` and about 100 times faster with `QR = TRUE`.
 - **A smaller `tol` is not a better estimate.** The likelihood often has no maximum: the predicted probabilities of some observations move to 0 or 1 without end. This happens with factors, and without them for units whose outcome never changes before treatment. Keep the default `1e-5`. A smaller `tol` shows how much the ATT depends on where the fit stops.
   - With factors, in 600 simulated panels with a known effect, `tol = 1e-7` predicted the treated observations worse than the default in every design, and its error in the ATT was no smaller. `tol = 1e-3` stops too early: with treatment assigned at random its ATT was too low by 0.04.
   - Without factors, the maximum of the likelihood is what `glm()` with unit and period dummies gives. In 500 simulated panels of 100 units and 10 periods, the root mean squared error of the ATT was 0.109 at the maximum and 0.086 at the default. With 20 periods it was 0.054 and 0.052.
