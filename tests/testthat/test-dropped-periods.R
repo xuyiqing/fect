@@ -864,7 +864,7 @@ test_that("with one treatment date the bands are drawn at their own periods", {
       for (gone in list(3, 6, c(2, 9))) {
         info <- paste(treated, "treated, years", years, "gone", paste(gone, collapse = ", "))
         e <- .dp_expect(.dp_lose(d, gone))
-        f <- .dp_boot(e, nboots = 30)
+        f <- if (treated == 1) expect_one_treated(.dp_boot(e, nboots = 30)) else .dp_boot(e, nboots = 30)
         periods <- sort(unique(e$time[e$kept]))
         own <- e$i <= treated & e$kept
         seen <- .dp_by(e$Y, e$time, own)$att

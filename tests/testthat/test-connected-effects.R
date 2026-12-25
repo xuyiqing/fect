@@ -804,7 +804,7 @@ test_that("carryover.rm with one event time after treatment and a refit without 
     h$own <- h$own[, -1]
     for (m in c("fe", "ife", "cfe")) {
       info <- paste(last, m)
-      f <- .cn_jack(d, method = m, r = 0, carryover.rm = 1)
+      f <- expect_one_treated(.cn_jack(d, method = m, r = 0, carryover.rm = 1))
       expect_match(attr(f, "said"), "1 of 12 jackknife replicates failed", fixed = TRUE, info = info)
       .cn_table(f$est.avg, .cn_mean(h, d$D == 1), info)
       .cn_table(f$est.carry.att, .cn_mean(h, out), info)

@@ -18,6 +18,10 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 - **`unsupported = "drop"` in `fect_moderate()` and `fect_pb()`.** With a continuous moderator, how a period's effect changes with the moderator can be estimated only if the period's untreated cells have at least two different moderator values. In periods that fail this, the default, `"reference"`, keeps the treated cells and uses the first period's value for the missing part, as before. `"drop"` leaves these cells out of the estimate, of the refits that hold out pre-treatment periods, and of every draw. See [Section @sec-ddd-estimation].
   - `fect_moderate()`, `fect_pb()`, `fect_cm()` and `fect_carryover()` now return the number of such cells in `n.unsupported` and print it when it is not zero.
 - **`fect(group = )` prints a message** when `group` puts units first treated in the same period into different groups: the group averages then rest on one set of period effects shared by all groups, and `moderator =` lets them differ by group. The numbers do not change.
+- **A warning when a bootstrap or jackknife interval rests on one treated unit.** No bootstrap draw and no jackknife refit shows the error of this unit's own outcomes, so the interval is too short. In a small simulation with one treated unit and no effect, the 95% bootstrap and jackknife intervals of the overall ATT excluded zero in more than half of the panels.
+  - The warning also appears when all treated units are in one cluster of a cluster bootstrap (`cl`).
+  - It names an interval that includes this error, if fect has one for the data: `vartype = "conformal"`, or `method = "gsynth"` with `vartype = "parametric"`.
+  - No estimate, standard error, interval or p-value changes.
 
 ### Changed: no standard error where an effect rests on one untreated unit
 

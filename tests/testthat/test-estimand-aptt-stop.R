@@ -318,10 +318,10 @@ test_that("a real fit whose average is zero up to rounding stops", {
   d$D <- as.integer(d$id == 1 & d$time >= 6)
   d$Y <- level[d$id] + 6 * d$D
   for (vt in c("bootstrap", "jackknife")) {
-    fit <- suppressMessages(fect::fect(
+    fit <- expect_one_treated(suppressMessages(fect::fect(
       Y ~ D, data = d, index = c("id", "time"), method = "gsynth", r = 0, CV = FALSE,
       force = "two-way", se = TRUE, vartype = vt, nboots = 20, keep.sims = TRUE,
-      parallel = FALSE, seed = 1))
+      parallel = FALSE, seed = 1)))
     expect_lt(max(abs(fit$Y.ct[6:8, 1])), 1e-10)
     out <- .as_call(fit, ci.method = "normal")
     expect_match(.as_text(out), "is unreliable at event times 1, 2, 3.", fixed = TRUE, info = vt)

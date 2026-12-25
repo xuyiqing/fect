@@ -763,7 +763,7 @@ test_that("5: a failed refit and treated cells without an event time", {
   ## the treated unit is also treated in the first two periods
   d <- .ob_single()
   d$D[d$i == d$i[d$D == 1][1] & d$t <= 2] <- 1L
-  f <- .ob_jack(d)
+  f <- expect_one_treated(.ob_jack(d))
   expect_equal(dim(f$eff.boot)[3], ncol(f$eff) - 1L)
   expect_equal(sum(f$D.dat == 1 & is.na(f$T.on)), 2L)
   tab <- estimand(f, "att", "overall")

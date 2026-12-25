@@ -5105,6 +5105,33 @@ fect.default <- function(
             "standard error or p-value. The estimates are still reported."
         )
     }
+    ## An average over one treated unit (or cluster): no draw and no refit shows
+    ## that unit's own error, so a bootstrap or jackknife interval is too short.
+    ## Only a warning: the numbers stay as they are.
+    if (isTRUE(as.logical(se)) && vartype %in% c("bootstrap", "jackknife") &&
+        any(is.finite(c(output$est.avg[, "S.E."], output$est.att[, "S.E."])))) {
+        treated.used <- which(colSums(output$D.dat == 1 & !is.na(output$eff), na.rm = TRUE) > 0)
+        by.cluster <- vartype == "bootstrap" && !is.null(cl) && length(treated.used) > 1L
+        n.treated <- if (by.cluster) {
+            length(unique(apply(cl[, treated.used, drop = FALSE], 2, function(v) v[!is.na(v)][1])))
+        } else {
+            length(treated.used)
+        }
+        if (n.treated == 1L) {
+            warning(.fect_one_treated_message(
+                by.cluster = by.cluster, vartype = vartype, method = method_arg,
+                n.never = sum(colSums(output$D.dat == 1, na.rm = TRUE) == 0),
+                alpha = alpha, binary = isTRUE(as.logical(binary)), reversal = hasRevs == 1,
+                conformal.runs = is.null(W) && is.null(W.est) && is.null(W.agg) &&
+                    is.null(group) && is.null(balance.period) &&
+                    !isTRUE(as.logical(placeboTest)) && !isTRUE(as.logical(carryoverTest)) &&
+                    !isTRUE(as.logical(loo)) && !isTRUE(as.logical(permute)) &&
+                    is.null(cfe) && is.null(group.fe) && length(index) <= 2L &&
+                    identical(loading.bound, "none") &&
+                    (method_arg != "fe" || (length(X) == 0L && !identical(as.numeric(force), 0)))
+            ), call. = FALSE)
+        }
+    }
     output$dloo.lone <- NULL
     output$lone.period <- output$lone.period.loo <- NULL
     output$lone.link <- output$lone.link.loo <- NULL
@@ -5135,6 +5162,34 @@ fect.default <- function(
     class(output) <- "fect"
     return(output)
 } ## Program fect ends
+
+## The warning for an average over one treated unit or cluster. It names an
+## interval that includes the unit's own error and runs for the same data.
+.fect_one_treated_message <- function(by.cluster, vartype, method, n.never, alpha,
+                                      binary, reversal, conformal.runs) {
+    ## conformal intervals are finite only with enough never-treated units
+    enough <- ceiling((1 - alpha) * (n.never + 1)) <= n.never
+    how <- if (binary) {
+        "fect has no such interval for a probit fit, so report the estimate without one."
+    } else if (reversal) {
+        paste0("fect has no such interval when the treatment switches off, so ",
+               "report the estimate without one.")
+    } else if (n.never < 2L) {
+        paste0("fect has no such interval without never-treated units, so ",
+               "report the estimate without one.")
+    } else if (enough && conformal.runs && method %in% c("fe", "ife", "gsynth", "mc")) {
+        "For an interval that includes this error, use vartype = \"conformal\"."
+    } else {
+        paste0("For an interval that includes this error, use method = \"gsynth\" ",
+               "with vartype = \"parametric\".")
+    }
+    paste0(
+        "Only one treated ", if (by.cluster) "cluster" else "unit", " has estimated effects. ",
+        "The ", if (vartype == "jackknife") "jackknife" else "bootstrap",
+        " cannot show the error of this ", if (by.cluster) "cluster's" else "unit's",
+        " own outcomes, so the standard errors are too small and the intervals too short. ", how
+    )
+}
 
 ## Internal: say which observations have no counterfactual and are left out like
 ## missing outcomes. `why` (TT x N) gives the reason (.fect_no_support()).

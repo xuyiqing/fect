@@ -103,6 +103,10 @@ When both are given, \code{W.est} and \code{W.agg} must name the same column; di
   \code{"conformal"} (conformal intervals from leave-one-control-out fits,
   new in 2.4.9; with \code{method = "fe"}, full conformal sets; see the
   section "Conformal intervals" under Details).
+  With only one treated unit, or one treated cluster with \code{cl}, bootstrap
+  and jackknife intervals are too short, because no draw shows the error of
+  that unit's own outcomes. \code{fect} warns and names an interval that
+  includes this error, if there is one for the data.
   When only one untreated unit has an outcome in a period, or only one links
   the period to the periods before treatment, the first three
   give no standard error, interval or p-value for the effects in that
