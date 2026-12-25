@@ -105,7 +105,7 @@ out.cv$CV.out
 out.cv$r.cv
 ```
 
-In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.213 with no factors) and the lowest classification error (0.300, against 0.314). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
+In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.215 with no factors) and the lowest classification error (0.300, against 0.315). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
 
 When the number of factors is unknown, supply a range of `r` with `CV = TRUE`. Without `r`, `binary = TRUE` fits `r` = 0 (no factors) and does not cross-validate. Rolling cross-validation, the default, holds out untreated cells, predicts their outcome probabilities, and scores those predictions. `CV.out` reports MSPE (the mean squared error of predicted probabilities, which `fect()` uses to choose `r`), its standard error, classification error, log-likelihood, and two information criteria (`IC` and `PC`). For a unit to enter training under rolling cross-validation, it must have at least `max(min.T0, 2 * (r.max + 1))` pre-treatment periods.
 
