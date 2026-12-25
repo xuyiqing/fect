@@ -295,7 +295,7 @@ When treatment switches off, the imputation model also assumes no carryover into
 
 ## A randomized moderator: @lawall2025 {#sec-ddd-lawall}
 
-This section applies the workflow to the field experiment of @lawall2025, where both the treatment and the moderator were randomized. It compares cue-specific and common day effects, checks GPS weighting for causal moderation, and inspects the parallel bias plot.
+This section applies the workflow to the field experiment of @lawall2025, where both the treatment and the moderator were randomized. It compares M-specific and common period effects, checks GPS weighting for causal moderation, and inspects the parallel bias plot.
 
 ### Data and fit {#sec-ddd-lawall-fit}
 
@@ -323,7 +323,7 @@ subset(em.lw$by.time, event.time == 7)
 
 The rows shown are day 7 after the email (event time 7), the day reported in @ZQX2026. Cumulative donations per 100 recipients through day 7 are -0.06 under the party cue and 0.39 under the issue cue, giving an EM contrast of 0.45 cumulative donations per 100 recipients. Estimates for every day after the email are stored in `em.lw$by.time`.
 
-### Cue-specific versus common day effects {#sec-ddd-lawall-fe}
+### M-specific vs common period effects {#sec-ddd-lawall-fe}
 
 Because every treated recipient is first treated on the same day and the panel is balanced, the day-7 contrast with cue-specific day effects equals a DDD computed by hand. Subtract each recipient's mean cumulative donations over the seven days before the email from day-7 cumulative donations, compute the negative-minus-positive difference under each cue, and then take the issue-minus-party difference of the two.
 
