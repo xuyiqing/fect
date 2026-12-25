@@ -1732,6 +1732,10 @@ fect_boot <- function(
       }
     }
 
+    ## as for one.nonpara below: the workers get only what these functions use
+    draw.error <- trim_closure_env(draw.error)
+    one.error <- trim_closure_env(function(j) draw.error())
+
     message("\rSimulating errors ...")
     if (do_parallel_boot) {
       ## Phase A: future_lapply (was foreach %dopar%, which inherited whatever
@@ -1739,9 +1743,11 @@ fect_boot <- function(
       error.list <- .fect_with_quiet_pkg_warnings(
         future.apply::future_lapply(
           seq_len(nboots),
-          FUN = function(j) draw.error(),
+          FUN = one.error,
           future.seed = TRUE,
-          future.packages = c("fect", "mvtnorm", "fixest")
+          ## not fixest: attached in a new RStudio project it writes a settings
+          ## file, and workers that start together can read it half written
+          future.packages = c("fect", "mvtnorm")
         )
       )
       error.tr <- abind(error.list, along = 3)
@@ -2566,6 +2572,9 @@ fect_boot <- function(
   }
 
   ## computing
+  ## Trim mark.lone() too: one.nonpara() calls it, and its environment would
+  ## otherwise send this whole frame to every worker.
+  mark.lone <- if (any(lone.fit)) trim_closure_env(mark.lone) else identity
   one.nonpara <- trim_closure_env(one.nonpara)
   make_boot_na <- function() {
     list(
@@ -2705,7 +2714,7 @@ fect_boot <- function(
           ".reconstruct_kappa_fit",
           ".extract_and_apply_typeB_fe"
         ),
-        .packages = c("fect", "mvtnorm", "fixest")
+        .packages = c("fect", "mvtnorm")
       ) %dopar%
         {
           return(quiet_nonpara(j))
@@ -2729,7 +2738,7 @@ fect_boot <- function(
             ".reconstruct_kappa_fit",
             ".extract_and_apply_typeB_fe"
           ),
-          .packages = c("fect", "mvtnorm", "fixest"),
+          .packages = c("fect", "mvtnorm"),
           .options.RNG = streams,
           .options.future = list(seed = TRUE)
         ) %dopar%

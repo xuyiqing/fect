@@ -446,7 +446,7 @@ The band shows a 95% interval at each covariate value. Here it comes from the bo
 If groups may follow different trends, or if the difference between groups is itself the claim, use [Chapter @sec-ddd]. There each group gets its own period effects, so units are compared only within their group, and the chapter provides checks for the comparison between groups.
 :::
 
-## Higher-level FE: `group.fe` for sub-group treatment
+## Group-level FE
 
 When units are nested inside groups and treatment varies at the group level --- counties in states with a state policy, students in schools with a school-wide intervention --- the unit FE $\alpha_i$ is often too granular and absorbs the very dynamics the user wants to study. The natural alternative is to absorb FE at the group level instead, while keeping the individual rows for any individual-level covariates and residual degrees of freedom.
 
@@ -496,7 +496,7 @@ When `group.fe` is a single column, `cl` auto-defaults to it. This matches the s
 
 `group.fe = c("state", "region")` absorbs each as an additive simple FE (multi-column requires explicit `cl`). Each grouping column must be constant within `index[1]`; fect hard-errors at fit time with the offending units listed if not. (The legacy `index = c("unit", "time", "extra")` form does *not* enforce this check because it has historically also supported cell-level interactions like `region_time` that vary within unit by design. See [Chapter @sec-cfe] for the legacy CFE syntax.)
 
-### Manual aggregation: when it gives the same answer, when it doesn't
+### Manual aggregation
 
 A common workaround is to pre-aggregate to the (group, time) level:
 

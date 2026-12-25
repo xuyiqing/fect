@@ -62,6 +62,7 @@ List inter_fe_d (const arma::mat& Y,
   double s_mo = 0 ;
 
 
+  ConstantStart start ; // of the search for the constant, see factor_constant()
   while ((dif>tol) && (niter < mniter)) {
     niter++ ;
     
@@ -81,7 +82,7 @@ List inter_fe_d (const arma::mat& Y,
 
     // update fixed effects
     res = Y_star - Y_fit_x ;  
-    ife_inner = ife(res, force, 0, r, 0, 0) ;
+    ife_inner = ife_from(res, force, 0, r, 0, 0, start) ;
     FE = as<arma::mat>(ife_inner["FE"]) ; // interactive fe
 
     // latent outcome and residuals
@@ -215,6 +216,7 @@ List inter_fe_d_ub (const arma::mat& Y,
     validX = 0 ;
   }
 
+  ConstantStart start ; // of the search for the constant, see factor_constant()
   while ((dif>tol) && (niter < mniter)) {
     niter++ ;
     M = M_gen_ub(Y_fit, Y, I) ;
@@ -231,7 +233,7 @@ List inter_fe_d_ub (const arma::mat& Y,
 
     // update fixed effects
     res = E_adj(Y_star - Y_fit_x, FE, I) ;
-    ife_inner = ife(res, force, 0, r, 0, 0) ;
+    ife_inner = ife_from(res, force, 0, r, 0, 0, start) ;
     FE = as<arma::mat>(ife_inner["FE"]) ; // interactive fe
     
     Y_fit = Y_fit_x + FE ;

@@ -708,8 +708,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // beta_iter
-List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r, double tolerate, const arma::mat& beta0, int max_iter);
-RcppExport SEXP _fect_beta_iter(SEXP XSEXP, SEXP xxinvSEXP, SEXP YSEXP, SEXP rSEXP, SEXP tolerateSEXP, SEXP beta0SEXP, SEXP max_iterSEXP) {
+List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r, double tolerate, const arma::mat& beta0, int max_iter, bool constant);
+RcppExport SEXP _fect_beta_iter(SEXP XSEXP, SEXP xxinvSEXP, SEXP YSEXP, SEXP rSEXP, SEXP tolerateSEXP, SEXP beta0SEXP, SEXP max_iterSEXP, SEXP constantSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -720,7 +720,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type tolerate(tolerateSEXP);
     Rcpp::traits::input_parameter< const arma::mat& >::type beta0(beta0SEXP);
     Rcpp::traits::input_parameter< int >::type max_iter(max_iterSEXP);
-    rcpp_result_gen = Rcpp::wrap(beta_iter(X, xxinv, Y, r, tolerate, beta0, max_iter));
+    Rcpp::traits::input_parameter< bool >::type constant(constantSEXP);
+    rcpp_result_gen = Rcpp::wrap(beta_iter(X, xxinv, Y, r, tolerate, beta0, max_iter, constant));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -792,7 +793,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_fe_ad_covar_iter", (DL_FUNC) &_fect_fe_ad_covar_iter, 10},
     {"_fect_fe_ad_inter_iter", (DL_FUNC) &_fect_fe_ad_inter_iter, 12},
     {"_fect_fe_ad_inter_covar_iter", (DL_FUNC) &_fect_fe_ad_inter_covar_iter, 15},
-    {"_fect_beta_iter", (DL_FUNC) &_fect_beta_iter, 7},
+    {"_fect_beta_iter", (DL_FUNC) &_fect_beta_iter, 8},
     {"_fect_inter_fe_mc", (DL_FUNC) &_fect_inter_fe_mc, 12},
     {NULL, NULL, 0}
 };

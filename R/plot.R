@@ -4486,47 +4486,21 @@ plot.fect <- function(
         stop("Cannot find the requested covariate in x$X.\n")
       }
 
-      calc_g <- function(est.obj, X.arr) {
-        TT <- dim(X.arr)[1]
-        N <- dim(X.arr)[2]
-        p <- dim(X.arr)[3]
-
-        mu <- if (!is.null(est.obj$mu)) as.numeric(est.obj$mu) else 0
-        g <- matrix(mu, TT, N)
-
-        if (!is.null(est.obj$alpha)) {
-          alpha <- as.numeric(est.obj$alpha)
-          g <- g + matrix(rep(alpha, each = TT), TT, N)
-        }
-        if (!is.null(est.obj$xi)) {
-          xi <- as.numeric(est.obj$xi)
-          g <- g + matrix(rep(xi, times = N), TT, N)
-        }
-
-        if (p > 0 && !is.null(est.obj$beta)) {
-          beta <- as.numeric(est.obj$beta)
-          for (kk in seq_len(p)) {
-            if (!is.na(beta[kk])) {
-              g <- g + X.arr[, , kk] * beta[kk]
-            }
-          }
-        }
-        return(g)
+      ## theta(m), the average difference of the two fits over the cells when the
+      ## covariate is set to m in both. Each fit is the stored one plus the change
+      ## of the covariate's term, so that every part of the model counts, the
+      ## factors too.
+      beta.of <- function(est.obj) {
+        b <- as.numeric(est.obj$beta)
+        if (length(b) < cov.idx || is.na(b[cov.idx])) 0 else b[cov.idx]
       }
-
-      # Compute \hat{theta}(m) for each unique m (= xv) by plugging m into the
-      # selected covariate slice, then averaging g1-g0 over treated cells.
+      diff.fit <- as.vector(x$est.cm$fit - x$est$fit)[tr.pos]
+      diff.beta <- beta.of(x$est.cm) - beta.of(x$est)
+      X.own <- as.vector(X.full[, , cov.idx])[tr.pos]
       X.unique <- unique(X.vec)
-      theta.unique <- sapply(X.unique, function(xv) {
-        X.mod <- X.full
-        X.mod[, , cov.idx] <- xv
-
-        g1 <- calc_g(x$est.cm, X.mod)
-        g0 <- calc_g(x$est, X.mod)
-        diff.vec <- as.vector(g1 - g0)[tr.pos]
-
-        mean(diff.vec, na.rm = TRUE)
-      })
+      theta.unique <- vapply(X.unique, function(xv) {
+        mean(diff.fit + (xv - X.own) * diff.beta, na.rm = TRUE)
+      }, numeric(1))
 
       # Map back to observation-level vector aligned with sorted X.vec
       eff.vec <- as.numeric(theta.unique[match(X.vec, X.unique)])

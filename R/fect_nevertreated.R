@@ -816,9 +816,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## grand mean
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -997,9 +995,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -1983,9 +1979,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -2195,9 +2189,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
