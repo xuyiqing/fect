@@ -446,7 +446,7 @@ The band shows a 95% interval at each covariate value. Here it comes from the bo
 If groups may follow different trends, or if the difference between groups is itself the claim, use [Chapter @sec-ddd]. There each group gets its own period effects, so units are compared only within their group, and the chapter provides checks for the comparison between groups.
 :::
 
-## High-level FE
+## Group-level FE
 
 When units are nested inside groups and treatment varies at the group level --- counties in states with a state policy, students in schools with a school-wide intervention --- the unit FE $\alpha_i$ is often too granular and absorbs the very dynamics the user wants to study. The natural alternative is to absorb FE at the group level instead, while keeping the individual rows for any individual-level covariates and residual degrees of freedom.
 

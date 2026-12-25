@@ -107,7 +107,7 @@ The manual is organized into five parts. Most users need only **Basics** for a c
 ### Basics
 
 -   [Chapter @sec-start]: Installation and datasets.
--   [Chapter @sec-fect]: The FEct estimator, basic inference, how effects vary, and group-level treatment.
+-   [Chapter @sec-fect]: The FEct estimator, basic inference, how effects vary, and group-level FE.
 -   [Chapter @sec-estimands]: Alternative estimands (cumulative ATT, APTT, log-scale ATT, and window ATT).
 
 ### Beyond parallel trends
