@@ -1745,7 +1745,9 @@ fect_boot <- function(
           seq_len(nboots),
           FUN = one.error,
           future.seed = TRUE,
-          future.packages = c("fect", "mvtnorm", "fixest")
+          ## not fixest: attached in a new RStudio project it writes a settings
+          ## file, and workers that start together can read it half written
+          future.packages = c("fect", "mvtnorm")
         )
       )
       error.tr <- abind(error.list, along = 3)
@@ -2712,7 +2714,7 @@ fect_boot <- function(
           ".reconstruct_kappa_fit",
           ".extract_and_apply_typeB_fe"
         ),
-        .packages = c("fect", "mvtnorm", "fixest")
+        .packages = c("fect", "mvtnorm")
       ) %dopar%
         {
           return(quiet_nonpara(j))
@@ -2736,7 +2738,7 @@ fect_boot <- function(
             ".reconstruct_kappa_fit",
             ".extract_and_apply_typeB_fe"
           ),
-          .packages = c("fect", "mvtnorm", "fixest"),
+          .packages = c("fect", "mvtnorm"),
           .options.RNG = streams,
           .options.future = list(seed = TRUE)
         ) %dopar%

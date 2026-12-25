@@ -162,7 +162,7 @@ Results of runs that lose no worker do not change.
 - **The seed now holds.** fect repeats the lost draws, but the repeats ignored `seed`, so the standard errors changed. Each repeated draw now uses its own random numbers, and the result is the same as when no worker is lost.
 - **`loo = TRUE` no longer fails after a lost worker.** The stopped workers stayed in use, so every later leave-one-out refit failed over as well, or R crashed. fect now starts new workers.
 - **Lost draws are repeated in parallel.** The parallel repeat always failed, and the draws were computed one after another.
-- **The parametric bootstrap with `parallel = TRUE` could stop on a large panel,** with an error about the "total size of the globals exported". Each worker received a copy of everything `fect()` had in memory. It now receives only what it uses, and up to 2 GiB per worker is allowed in every step.
+- **The parametric bootstrap with `parallel = TRUE` could stop on a large panel,** with an error about the "total size of the globals exported". Each worker received a copy of everything `fect()` had in memory. It now receives only what it uses, and up to 2 GiB per worker is allowed in every step. It could also stop the first time it ran in a new RStudio project, because all workers wrote the settings file of the fixest package at the same moment.
 
 ## Known limits, not changed in this version
 

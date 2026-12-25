@@ -1,4 +1,4 @@
-## What a parallel bootstrap sends to its workers.
+## What a parallel bootstrap sends to its workers, and what it attaches there.
 ##
 ## The function that runs one replicate is cut down with trim_closure_env()
 ## before it goes to the workers, so that it carries only the objects it uses. A
@@ -15,6 +15,10 @@
 ## The backend also has a limit on what it sends, the option
 ## future.globals.maxSize. fect() raises a low limit while it runs, and leaves
 ## the user's option as it was.
+##
+## The workers must not attach fixest. When it is attached in a new RStudio
+## project it writes a settings file in the user's configuration folder, and
+## workers that start together can read the file while another one writes it.
 
 .bw_said <- function(expr) {
   warned <- character(0)
@@ -42,13 +46,37 @@
   parametric = list(method = "gsynth", r = 0, vartype = "parametric")
 )
 
+## A parallel fit runs in a new project folder with a configuration folder of
+## its own, so the user's settings are never touched. `settings`: the files that
+## fixest wrote there; `attached`: the packages attached on the workers.
 .bw_fit <- function(kind, lone, parallel = FALSE) {
-  .bw_said(do.call(fect, c(
+  args <- c(
     list(Y ~ D, data = .bw_panel(lone), index = c("id", "time"), force = "two-way",
-         CV = FALSE, se = TRUE, nboots = 12, seed = 1, min.T0 = 1, tol = 1e-9,
+         CV = FALSE, se = TRUE, nboots = 8, seed = 1, min.T0 = 1, tol = 1e-9,
          keep.sims = TRUE, parallel = parallel),
     if (parallel) list(cores = 2), .bw_kinds[[kind]]
-  )))
+  )
+  if (!parallel) return(.bw_said(do.call(fect, args)))
+
+  project <- withr::local_tempdir()
+  file.create(file.path(project, "new.Rproj"))
+  config <- file.path(project, "config")
+  dir.create(config)
+  withr::local_envvar(R_USER_CONFIG_DIR = config)
+  withr::local_dir(project)
+
+  start <- fect:::.fect_make_future_cluster
+  workers <- NULL
+  withr::defer(try(parallel::stopCluster(workers), silent = TRUE))
+  testthat::local_mocked_bindings(
+    .fect_make_future_cluster = function(cores) workers <<- start(cores),
+    .package = "fect"
+  )
+  r <- .bw_said(do.call(fect, args))
+  c(r, list(
+    settings = list.files(config, pattern = "fixest", recursive = TRUE),
+    attached = unique(unlist(parallel::clusterEvalQ(workers, search())))
+  ))
 }
 
 .bw_among <- function(e, envs) any(vapply(envs, identical, NA, e))
@@ -199,6 +227,17 @@ test_that("a low limit on what is sent stops no parallel bootstrap, and the opti
 test_that("the option for the limit stays unset if the user has not set it", {
   skip_on_cran()
   for (kind in c("jackknife", "parametric")) expect_null(.bw_parallel(kind)$after, info = kind)
+})
+
+test_that("workers do not attach fixest, which would write a settings file in a new project", {
+  skip_on_cran()
+  for (kind in c("parametric", "bootstrap")) {
+    r <- .bw_parallel(kind)
+    expect_identical(r$settings, character(0), info = kind)
+    expect_true("package:fect" %in% r$attached, info = kind)
+    expect_false("package:fixest" %in% r$attached, info = kind)
+    expect_identical(r$warned, character(0), info = kind)
+  }
 })
 
 ## One bootstrap replicate worked out here: the drawn `units` (a unit drawn twice
