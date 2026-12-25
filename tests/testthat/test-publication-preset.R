@@ -70,3 +70,19 @@ test_that("publication options preserve explicit appearance overrides", {
   expect_equal(p$labels$y, "Custom label")
   expect_equal(p$theme$axis.title$size, 16)
 })
+
+test_that("publication labels say what is plotted and long panels get fewer ticks", {
+  f <- publication_fixture()$fit
+  expect_identical(plot(f, preset = "publication")$labels$y, "Estimate")
+  expect_false(identical(plot(f, type = "counterfactual", preset = "publication")$labels$y, "Estimate"))
+  expect_false(identical(plot(f, type = "status", preset = "publication")$labels$y, "Estimate"))
+  ticks <- function(t) {
+    d <- data.frame(time = t, ATT = 0.1, CI.lower = 0, CI.upper = 0.2)
+    b <- ggplot2::ggplot_build(esplot(d, Period = "time", show.count = FALSE, preset = "publication"))
+    x <- b$layout$panel_params[[1]]$x$breaks
+    x[!is.na(x)]
+  }
+  expect_equal(ticks(-7:7), -7:7)
+  expect_equal(ticks(-29:12), seq(-25, 10, 5))
+  expect_equal(ticks(setdiff(-29:12, -10)), setdiff(seq(-25, 10, 5), -10))
+})

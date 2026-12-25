@@ -124,7 +124,7 @@ plot(out.hh,
 
 ### Presets
 
-The `preset` argument applies coordinated color schemes. Leave it unset (`preset = NULL`, the default) for the standard style, mostly black and white with an accent color. The options are `"vibrant"` (saturated colors) and `"grayscale"` (monochromatic, suitable for journals that charge for color).
+The `preset` argument applies coordinated color schemes. Leave it unset (`preset = NULL`, the default) for the standard style, mostly black and white with an accent color. The options are `"vibrant"` (saturated colors), `"grayscale"` (monochromatic, suitable for journals that charge for color) and `"publication"` (black estimates, larger labels, and no title or caption, for figures in a paper).
 
 ```{r preset-vibrant}
 plot(out,
@@ -139,6 +139,10 @@ plot(out.hh,
 plot(out,
      preset = "grayscale",
      main = "Grayscale Preset Colors")
+```
+
+```{r preset-publication}
+plot(out, preset = "publication")
 ```
 
 ### Colors

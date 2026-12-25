@@ -226,7 +226,6 @@ plot.fect <- function(
   }
   if (publication_recipe) {
     if (is.null(main)) main <- ""
-    if (is.null(ylab)) ylab <- "Estimate"
     if (missing(show.stats)) show.stats <- FALSE
     if (missing(highlight)) highlight <- FALSE
     if (is.null(legend.pos)) legend.pos <- "top"
@@ -569,6 +568,11 @@ plot.fect <- function(
   }
   if (!is.null(x$effect.est.att)) {
     type <- "cumul"
+  }
+  ## the other plots show outcomes, treatment status or factors, not estimates
+  if (publication_recipe && is.null(ylab) &&
+      type %in% c("gap", "equiv", "exit", "calendar", "box", "heterogeneous", "cumul", "sens", "sens_es")) {
+    ylab <- "Estimate"
   }
   ## vartype = "conformal" fits have date-specific Jackknife+ intervals for
   ## post-treatment effects only: no pre-treatment intervals, no bootstrap

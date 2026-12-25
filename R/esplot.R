@@ -1224,7 +1224,15 @@ esplot <- function(data,  # time, ATT, CI.lower, CI.upper, count, ...
     breaks = function(lims) {
       ## 1. ggplot’s own suggestion (needs {scales})
       if (publication_recipe) {
-        return(sort(unique(data[[Period]][is.finite(data[[Estimate]])])))
+        ## observed periods; in a long panel every 2nd, 5th, 10th, ... of them
+        seen <- sort(unique(data[[Period]][is.finite(data[[Estimate]])]))
+        seen <- seen[seen >= lims[1] & seen <= lims[2]]
+        ticks <- seen
+        for (s in (c(1, 2, 5) * rep(10^(0:6), each = 3))[-1]) {
+          if (length(ticks) <= 15L) break
+          if (any(seen %% s == 0)) ticks <- seen[seen %% s == 0]
+        }
+        return(ticks)
       }
       br <- scales::pretty_breaks()(lims)
 
