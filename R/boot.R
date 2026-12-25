@@ -1732,6 +1732,10 @@ fect_boot <- function(
       }
     }
 
+    ## as for one.nonpara below: the workers get only what these functions use
+    draw.error <- trim_closure_env(draw.error)
+    one.error <- trim_closure_env(function(j) draw.error())
+
     message("\rSimulating errors ...")
     if (do_parallel_boot) {
       ## Phase A: future_lapply (was foreach %dopar%, which inherited whatever
@@ -1739,7 +1743,7 @@ fect_boot <- function(
       error.list <- .fect_with_quiet_pkg_warnings(
         future.apply::future_lapply(
           seq_len(nboots),
-          FUN = function(j) draw.error(),
+          FUN = one.error,
           future.seed = TRUE,
           future.packages = c("fect", "mvtnorm", "fixest")
         )
@@ -2566,6 +2570,9 @@ fect_boot <- function(
   }
 
   ## computing
+  ## Trim mark.lone() too: one.nonpara() calls it, and its environment would
+  ## otherwise send this whole frame to every worker.
+  mark.lone <- if (any(lone.fit)) trim_closure_env(mark.lone) else identity
   one.nonpara <- trim_closure_env(one.nonpara)
   make_boot_na <- function() {
     list(

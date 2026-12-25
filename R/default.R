@@ -3577,6 +3577,12 @@ fect.default <- function(
             cores <- max(1L, min(parallelly::availableCores(omit = 2L), 8L))
         }
         old.future.plan <- future::plan()
+        ## Allow up to 2 GiB per worker (or the user's own, larger limit).
+        ## future reads this limit when the plan is made, so set it first.
+        old.future.max <- options(future.globals.maxSize = max(
+            getOption("future.globals.maxSize", 500 * 1024^2), 2 * 1024^3
+        ))
+        on.exit(options(old.future.max), add = TRUE)
         suppressWarnings(suppressPackageStartupMessages({
             ## v2.4.2+: route through .fect_make_future_cluster so workers
             ## pre-load mvtnorm / future / etc. silently. Avoids the
