@@ -22,7 +22,9 @@ fect_carryover(
 \arguments{
 \item{x}{a \code{fect} object fitted with \code{moderator}.}
 
-\item{L}{the number of untreated periods after a spell to hold out.}
+\item{L}{the number of untreated periods after a spell to hold out. Periods
+are counted from the end of the spell: one without an outcome counts, but
+has nothing to hold out.}
 
 \item{levels}{for a moderator with more than two levels, the reference
 and target levels of the contrast (default: the first two).}
@@ -38,7 +40,10 @@ error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
 around the full-sample estimate. Its Wald test uses the jackknife
 covariance with a chi-squared reference, and its simultaneous band and
 flatness test are sup-t versions calibrated on Gaussian draws from that
-covariance.}
+covariance.
+When only one untreated unit (or cluster) identifies a period effect, the
+estimates that rest on it have no standard error or p-value, and a message
+names the periods.}
 
 \item{cl}{a vector of cluster labels named by unit id; whole clusters
 are resampled (bootstrap) or left out (jackknife). Default: the
@@ -63,7 +68,9 @@ Not with the jackknife.}
 \value{
 An object of class \code{fect_carryover} with \code{estimates}, a
   data frame of the group means and the difference by period after the
-  spell.
+  spell, and \code{n.unsupported}, the number of held-out cells
+  (\code{carryover}) in periods whose effect the first stage cannot
+  estimate. These cells are left out, with a message.
 }
 \description{
 Holds out the first \code{L} untreated periods after each treatment

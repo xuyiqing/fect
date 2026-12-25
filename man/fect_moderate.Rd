@@ -19,7 +19,8 @@ fect_moderate(
   seed = NULL,
   cores = 1,
   alpha = 0.05,
-  keep.draws = TRUE
+  keep.draws = TRUE,
+  unsupported = c("reference", "drop")
 )
 }
 \arguments{
@@ -41,9 +42,10 @@ the moderator-curve plot.}
 \item{event.time}{optional event times, as a data frame with the two
 index columns and a column of event times in the paper's convention
 (\eqn{s = 1} first treated period, \eqn{s = -1} last untreated period
-before it), to replace the ones fect computes from the treatment. Cells
-with a missing value keep fect's event time if treated and get none if
-untreated.}
+before it), to replace the ones fect computes from the treatment. Those
+count every period in the data, with or without outcomes.
+Cells with a missing value keep fect's event time if treated and get
+none if untreated.}
 
 \item{nboots}{number of bootstrap draws (0: point estimates only). The
 jackknife ignores it, except that 0 still gives point estimates only.}
@@ -56,7 +58,10 @@ error, \eqn{\sqrt{(n-1)/n \sum_i (\hat\theta_{(i)} -
 around the full-sample estimate. Its Wald test uses the jackknife
 covariance with a chi-squared reference, and its simultaneous band and
 flatness test are sup-t versions calibrated on Gaussian draws from that
-covariance.}
+covariance.
+When only one untreated unit (or cluster) identifies a period effect, the
+estimates that rest on it have no standard error or p-value, and a message
+names the periods.}
 
 \item{cl}{a vector of cluster labels named by unit id; whole clusters
 are resampled (bootstrap) or left out (jackknife). Default: the
@@ -77,6 +82,17 @@ Not with the jackknife.}
 \item{alpha}{level of the intervals (default 0.05).}
 
 \item{keep.draws}{logical; keep the draws in the output.}
+
+\item{unsupported}{for a continuous moderator, what to do with treated and
+held-out cells in a period whose effect the first stage cannot estimate,
+because its untreated cells in that period have fewer than two distinct
+moderator values. \code{"reference"} (default) keeps these cells: the
+part of the period effect that cannot be estimated is set to its value
+in the reference period. \code{"drop"} leaves them out of the point
+estimate, of every held-out refit and of every draw. With a discrete
+moderator, or with \code{moderator.fe = "common"} in the fit, cells whose
+period effect cannot be estimated are always left out, so the two values
+give the same results.}
 }
 \value{
 An object of class \code{fect_moderate}: \code{estimates} (a
@@ -84,8 +100,11 @@ An object of class \code{fect_moderate}: \code{estimates} (a
   \code{ci.lower}, \code{ci.upper}), \code{by.time} (estimates by event
   time after treatment), \code{curve} (continuous moderator: the curve
   with pointwise and simultaneous bands, by \code{panel}), \code{type},
-  \code{levels}, \code{nboots}, \code{pt} (all point estimates) and, with
-  \code{keep.draws = TRUE}, \code{draws}.
+  \code{levels}, \code{nboots}, \code{pt} (all point estimates),
+  \code{n.unsupported} and, with \code{keep.draws = TRUE}, \code{draws}.
+  \code{n.unsupported} counts the cells of the full sample in periods
+  whose effect the first stage cannot estimate: \code{treated} cells, and
+  \code{heldout} cells (0 when no periods are held out).
 }
 \description{
 Aggregates the gaps (observed minus imputed untreated outcomes) of a fit

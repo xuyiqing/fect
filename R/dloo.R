@@ -203,9 +203,12 @@
 ## normalization constant, 1 if none) to return them to the units of fit$eff.
 ## The per-cell coefficients beta_(g,t) are then computed here (see header).
 ## ---------------------------------------------------------------------------
+## `period.pos`: the rows' positions among all periods in the data, when the
+## fit dropped some of them (NULL otherwise); fit$T.on is then used as well.
 .dloo_prepare <- function(fit, controls = "not-yet-treated",
                           Y = NULL, X = NULL, scale = 1,
-                          W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
+                          W = NULL, W.in.fit = FALSE, W.in.agg = FALSE,
+                          period.pos = NULL) {
 
     eff     <- fit$eff
     D       <- fit$D.dat
@@ -227,16 +230,19 @@
     ##     seq_len(TT). The two must never disagree.
     ## The original calendar labels are kept for cell_cohort_label only.
     rawtime_orig <- fit$rawtime
-    rawtime      <- seq_len(TT)
+    rawtime      <- if (is.null(period.pos)) seq_len(TT) else period.pos
 
     ## Control (= not-treated, observed) cell mask.
     ctrl_mask <- (!is.na(I) & I == 1) & (!is.na(D) & D == 0)
 
-    ## First-treated row per unit; Inf for never-treated.
+    ## First-treated row per unit; Inf for never-treated. With dropped periods:
+    ## the position of the start of treatment, which may be a dropped period.
     first_treat <- vapply(seq_len(N), function(i) {
         d <- D[, i]
         w <- which(!is.na(d) & d == 1)
-        if (length(w) == 0) Inf else rawtime[min(w)]
+        if (length(w) == 0) return(Inf)
+        w <- min(w)
+        if (is.null(period.pos)) rawtime[w] else rawtime[w] - fit$T.on[w, i] + 1
     }, numeric(1))
 
     cohorts    <- sort(unique(first_treat))            # incl. Inf if present
@@ -256,14 +262,14 @@
     gcol_v <- integer(0); et_v <- numeric(0)
     for (gi in treated_pos) {
         g    <- cohorts[gi]
-        gcol <- match(g, rawtime)
+        gcol <- which(rawtime >= g)[1]
         pre  <- which(rawtime < g)
         if (length(pre) < 2) next
         for (tcol in pre) {
             cohort_v <- c(cohort_v, gi)
             tcol_v   <- c(tcol_v, tcol)
             gcol_v   <- c(gcol_v, gcol)
-            et_v     <- c(et_v, tcol - gcol + 1)        # fect event time (T.on)
+            et_v     <- c(et_v, rawtime[tcol] - g + 1)  # fect event time (T.on)
         }
     }
 
@@ -323,7 +329,7 @@
          cell_cohort = cohort_v, cell_tcol = tcol_v,
          cell_event = et_v,
          cell_cohort_label = ifelse(is.finite(cohorts[cohort_v]),
-                                    rawtime_orig[cohorts[cohort_v]], NA),
+                                    rawtime_orig[gcol_v], NA),
          unit_group = unit_group, group_labels = group_labels,
          Ycov = Ycov, Xcov = Xcov, cell_beta = cell_beta)
 }
@@ -497,7 +503,14 @@
 ## is the paper's cohort-level formula: unweighted, V_hs = N_h and it is the
 ## closed form in the header.
 ## ---------------------------------------------------------------------------
-.dloo_eval <- function(prep, correct) {
+## `need` (the `tested` of the evaluation of the fit) is given for a replicate: an
+## event time is then missing when the replicate has a cohort that the fit tests
+## there but cannot test it itself. The average of the cohorts that are left would
+## be about other units than the estimate.
+## With `by` (the unit or cluster of each column; the evaluation of the fit) it also
+## returns the event times with a cohort whose only comparison is one unit. No
+## refit shows that unit's error, so every replicate is missing there.
+.dloo_eval <- function(prep, correct, need = NULL, by = NULL) {
 
     eff        <- prep$eff
     ctrl       <- prep$ctrl_mask
@@ -606,9 +619,19 @@
     ## weighted by its aggregation weight at the tested period (its size,
     ## unweighted) --- as fect aggregates its in-sample placebos.
     ets <- sort(unique(prep$cell_event))
+    key  <- paste(cohorts[prep$cell_cohort], prep$cell_event)
+    lost <- is.na(val) & key %in% need$cells
+    one <- rep(FALSE, ncell)
+    if (!is.null(by)) {
+        one <- vapply(prep$cell_cohort, function(gi) {
+            length(unique(by[cohort_idx %in% later_of(gi)])) == 1L
+        }, logical(1)) & !is.na(val)
+    }
     att <- vapply(ets, function(et) {
         sel <- prep$cell_event == et & !is.na(val)
-        if (!any(sel)) return(NA_real_)
+        if (!any(sel) || et %in% need$lone || any(lost & prep$cell_event == et)) {
+            return(NA_real_)
+        }
         sum(wcell[sel] * val[sel]) / sum(wcell[sel])
     }, numeric(1))
     n.units <- vapply(ets, function(et) {
@@ -621,12 +644,14 @@
     ## aggregated with the subgroup's own weights at the tested period. The
     ## tested side is a weighted mean over units at those same weights, so the
     ## subgroups add back up to the pooled series exactly.
-    group_att <- NULL; group_count <- NULL
+    group_att <- NULL; group_count <- NULL; gkey <- glone <- NULL
     if (!is.null(prep$unit_group)) {
         ng   <- length(prep$group_labels)
         nets <- length(ets)
         gnum <- matrix(0, ng, nets); gden <- matrix(0, ng, nets)
         gcnt <- matrix(0, ng, nets)
+        glost <- matrix(FALSE, ng, nets)
+        gkey  <- character(0)
         G_cache <- list()
         for (k in seq_len(ncell)) {
             gi  <- prep$cell_cohort[k]
@@ -635,17 +660,24 @@
                 cols <- which(cohort_idx == gi & !is.na(prep$unit_group) &
                               prep$unit_group == grp)
                 if (length(cols) == 0) next
-                key <- paste(gi, grp)
-                if (is.null(G_cache[[key]])) G_cache[[key]] <- target_means(cols)
-                v <- cell_value(k, G_cache[[key]])
-                if (is.na(v)) next
+                at <- paste(gi, grp)
+                if (is.null(G_cache[[at]])) G_cache[[at]] <- target_means(cols)
+                v <- cell_value(k, G_cache[[at]])
+                key.g <- paste(prep$group_labels[grp], key[k])
+                if (is.na(v)) {
+                    if (key.g %in% need$group.cells) glost[grp, eti] <- TRUE
+                    next
+                }
+                gkey <- c(gkey, key.g)
+                if (one[k]) glone <- c(glone, paste(prep$group_labels[grp], ets[eti]))
                 wk <- sum(wagg[prep$cell_tcol[k], cols])
                 gnum[grp, eti] <- gnum[grp, eti] + wk * v
                 gden[grp, eti] <- gden[grp, eti] + wk
                 gcnt[grp, eti] <- gcnt[grp, eti] + length(cols)
             }
         }
-        group_att   <- ifelse(gden > 0, gnum / gden, NA_real_)
+        gone <- outer(prep$group_labels, ets, paste) %in% need$group.lone
+        group_att   <- ifelse(gden > 0 & !glost & !gone, gnum / gden, NA_real_)
         group_count <- gcnt
         rownames(group_att) <- rownames(group_count) <- prep$group_labels
         colnames(group_att) <- colnames(group_count) <- ets
@@ -653,7 +685,9 @@
 
     list(event.time = ets, att = att, n.units = n.units, cell.att = val,
          group_att = group_att, group_count = group_count,
-         group_labels = prep$group_labels)
+         group_labels = prep$group_labels,
+         tested = list(cells = key[!is.na(val)], group.cells = gkey,
+                       lone = sort(unique(prep$cell_event[one])), group.lone = glone))
 }
 
 
@@ -672,16 +706,20 @@
 .dloo_boot_draw <- function(eff, D, I, rawtime, group.map, G,
                             controls, correct, pre.term,
                             Y = NULL, X = NULL, scale = 1,
-                            W = NULL, W.in.fit = FALSE, W.in.agg = FALSE) {
+                            W = NULL, W.in.fit = FALSE, W.in.agg = FALSE,
+                            period.pos = NULL, T.on = NULL, need = NULL,
+                            by = NULL) {
     pseudo <- list(eff = eff, D.dat = D, I.dat = I, rawtime = rawtime,
-                   group = group.map, G = G)
+                   group = group.map, G = G, T.on = T.on)
     prep <- .dloo_prepare(pseudo, controls, Y = Y, X = X, scale = scale,
-                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
-    ev   <- .dloo_eval(prep, correct)
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg,
+                          period.pos = period.pos)
+    ev   <- .dloo_eval(prep, correct, need, by)
     pos  <- match(pre.term, ev$event.time)
     list(att       = ev$att[pos],
          group_att = if (!is.null(ev$group_att))
-                         ev$group_att[, pos, drop = FALSE] else NULL)
+                         ev$group_att[, pos, drop = FALSE] else NULL,
+         tested    = ev$tested)
 }
 
 
@@ -723,10 +761,12 @@
                        scale          = 1,
                        W              = NULL,
                        W.in.fit       = FALSE,
-                       W.in.agg       = FALSE) {
+                       W.in.agg       = FALSE,
+                       period.pos     = NULL) {
 
     prep <- .dloo_prepare(fit, controls, Y = Y, X = X, scale = scale,
-                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg)
+                          W = W, W.in.fit = W.in.fit, W.in.agg = W.in.agg,
+                          period.pos = period.pos)
 
     ## Point estimate, aligned to the object's pre.term.
     pt <- .dloo_eval(prep, dloo.adjust)

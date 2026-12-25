@@ -50,6 +50,8 @@ List inter_fe_mc(
   /* duplicate data */
   arma::mat YY = Y;
   arma::cube XX = X;
+  arma::mat Y0_use = Y0;
+  const double mean_Y = center_outcome(YY, Y0_use, I, fit_init);
 
   /* check if XX has enough variation */
   int p1 = p;
@@ -58,11 +60,7 @@ List inter_fe_mc(
   int flag_var;
   int j = 0;
   for (int i = 0; i < p1; i++) {
-    if (use_weight == 1) {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    } else {
-      flag_var = (arma::accu(abs(XX.slice(i))) < 1e-5);
-    }
+    flag_var = !XX.slice(i).is_zero() ? 0 : 1; // whatever its unit of measurement
     if (flag_var) {
       XX.shed_slice(i);
       X_invar(j, 0) = 1;
@@ -88,14 +86,24 @@ List inter_fe_mc(
     }
   }
 
+  const CovarMeans means = covar_center(XX, I, force, beta0, Y0_use, fit_init);
+
   /* Main Algorithm */
   if (p1 == 0) {
     if (r > 0) {
       // add fe ; inter fe ; iteration
 
       // soft impute as starting value
+      List none; // the model without the low-rank part (see take_out())
+      if (force > 0) {
+        none = fe_ad_iter(YY, Y0_use, I, W, force, std::max(tol, 1e-3), max_iter);
+        take_out(none, I, YY, Y0_use, fit_init);
+      }
       List fe_ad_inter =
-          fe_ad_inter_iter(YY, Y0, I, W, force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+          fe_ad_inter_iter(YY, Y0_use, I, W, force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+      if (force > 0) {
+        put_back(none, fe_ad_inter);
+      }
 
       // fit = as<arma::mat>(fe_ad_inter["fit"]) ;
       // hard impute
@@ -120,7 +128,7 @@ List inter_fe_mc(
         validF = 0;
       } else {
         // add fe; iteration
-        List fe_ad = fe_ad_iter(YY, Y0, I, W, force, tol, max_iter);
+        List fe_ad = fe_ad_iter(YY, Y0_use, I, W, force, tol, max_iter);
         mu = as<double>(fe_ad["mu"]);
         U = as<arma::mat>(fe_ad["e"]);
         fit = as<arma::mat>(fe_ad["fit"]);
@@ -143,7 +151,7 @@ List inter_fe_mc(
     }
     if (r == 0) {
       // add fe, covar; iteration
-      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0, I, beta0, W, force, tol,
+      List fe_ad = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force, tol,
                                     max_iter);
       mu = as<double>(fe_ad["mu"]);
       beta = as<arma::mat>(fe_ad["beta"]);
@@ -160,9 +168,13 @@ List inter_fe_mc(
     } else if (r > 0) {
       // add, covar, interactive, iteration
       // soft impute as starting value
+      const List none = fe_ad_covar_iter(XX, invXX, YY, Y0_use, I, beta0, W, force,
+                                         std::max(tol, 1e-3), max_iter);
+      take_out(none, I, YY, Y0_use, fit_init);
       List fe_ad_inter_covar =
-          fe_ad_inter_covar_iter(XX, invXX, YY, Y0, I, W, beta0, force, 1, 1, 0,
-                                 lambda, tol, max_iter, fit_init);
+          fe_ad_inter_covar_iter(XX, invXX, YY, Y0_use, I, W, arma::mat(p1, 1, arma::fill::zeros),
+                                 force, 1, 1, 0, lambda, tol, max_iter, fit_init);
+      put_back(none, fe_ad_inter_covar);
       beta = as<arma::mat>(fe_ad_inter_covar["beta"]);
       fit = as<arma::mat>(fe_ad_inter_covar["fit"]);
 
@@ -185,6 +197,10 @@ List inter_fe_mc(
       validF = as<int>(fe_ad_inter_covar["validF"]);
     }
   }
+
+  covar_restore(means, beta, force, mu, alpha, xi, fit);
+  mu += mean_Y;
+  fit += mean_Y;
 
   //-------------------------------#
   // Storage

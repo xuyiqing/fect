@@ -128,6 +128,7 @@ plot.fect <- function(
     ## byte-identical reproduction of figures rendered with fect <= 2.3.0;
     ## remove once you have re-rendered with the modern defaults.
     y.axis = "outcome", ## "outcome" (default) or "t": a conformal fit with the studentized score, estimate and sets divided by the treated unit's pre-treatment residual
+    hte.band = c("bootstrap", "cell"), ## covariate plot: interval from the stored replicates, or from the plotted cells taken as independent
     ...) {
 
   ## a second fit is not drawn here (plot(fc, jp) is for conformal_sc fits)
@@ -1657,8 +1658,15 @@ plot.fect <- function(
   ## -------------------------------##
   ## Plotting
   ## -------------------------------##
+  ## positions of the rows among all periods in the data: a fit that dropped
+  ## periods still counts them in its event times
+  row_pos <- if (is.null(x$periods.all)) {
+    seq_along(x$rawtime)
+  } else {
+    match(x$rawtime, x$periods.all)
+  }
   align_time_series <- function(Y, T0_counts, D_full, tr_idx_logical_full) {
-    # Y: T × N matrix; T0_counts: length-N vector
+    # Y: T × N matrix; T0_counts: length-N vector (last period before treatment)
     T_rows <- nrow(Y)
     N_tr <- ncol(Y)
     # subset out just the treated columns of D_full
@@ -1675,8 +1683,8 @@ plot.fect <- function(
         Y_aug    = matrix(NA_real_, 0, N_tr)
       ))
     }
-    min_rel <- 1 - max(T0_valid)
-    max_rel <- T_rows - min(T0_valid)
+    min_rel <- row_pos[1] - max(T0_valid)
+    max_rel <- row_pos[T_rows] - min(T0_valid)
     timeline <- if (min_rel > max_rel) integer(0) else seq(min_rel, max_rel)
 
     # build aligned matrix
@@ -1687,7 +1695,7 @@ plot.fect <- function(
       t0 <- T0_counts[i]
       if (!is.finite(t0)) next
       for (t_abs in seq_len(T_rows)) {
-        rel_time <- t_abs - t0
+        rel_time <- row_pos[t_abs] - t0
         row_idx <- match(as.character(rel_time), rownames(Y_aug))
         if (is.na(row_idx)) next
         include <- (rel_time <= 0) ||
@@ -1818,6 +1826,14 @@ plot.fect <- function(
       first_one <- which(col == 1)[1]
       if (is.na(first_one)) length(col) else first_one - 1
     })
+    if (!is.null(x$periods.all)) {
+      ## as positions among all periods; treatment may start in a dropped one
+      T0 <- vapply(seq_along(T0), function(j) {
+        if (T0[j] == nrow(x$D.dat)) return(length(x$periods.all) + 0)
+        s <- x$T.on[T0[j] + 1, subset.tr[j]]
+        row_pos[T0[j] + 1] - if (is.na(s)) 1 else s
+      }, 0)
+    }
     id.tr_names <- colnames(Y.tr)
     id.co_names <- colnames(Y.co)
     sameT0 <- length(unique(T0)) == 1
@@ -1867,10 +1883,18 @@ plot.fect <- function(
       if (!is.finite(time_step_abs) || time_step_abs <= 0) time_step_abs <- 1
       if (sameT0) {
         unique_t0_val_count <- unique(T0)[1]
-        if (!is.na(unique_t0_val_count) && unique_t0_val_count >= 0 && (unique_t0_val_count + 1) <= length(plot_time_abs)) {
-          time_bf_abs_val <- plot_time_abs[unique_t0_val_count + 1]
-        } else if (!is.na(unique_t0_val_count) && unique_t0_val_count == length(plot_time_abs)) {
-          time_bf_abs_val <- plot_time_abs[length(plot_time_abs)] + time_step_abs
+        all_time_abs <- plot_time_abs
+        if (is.numeric(x$periods.all)) {
+          all_time_abs <- x$periods.all
+        } else if (!is.null(x$periods.all)) {
+          ## dates or labels: the axis counts the rows, so count the rows
+          ## before treatment
+          unique_t0_val_count <- sum(row_pos <= unique_t0_val_count)
+        }
+        if (!is.na(unique_t0_val_count) && unique_t0_val_count >= 0 && (unique_t0_val_count + 1) <= length(all_time_abs)) {
+          time_bf_abs_val <- all_time_abs[unique_t0_val_count + 1]
+        } else if (!is.na(unique_t0_val_count) && unique_t0_val_count == length(all_time_abs)) {
+          time_bf_abs_val <- all_time_abs[length(all_time_abs)] + time_step_abs
         }
       }
       vline_pos_abs <- if (!is.na(time_bf_abs_val)) time_bf_abs_val - (time_step_abs / 2) else NA
@@ -1997,11 +2021,13 @@ plot.fect <- function(
             tr_hi_col <- if (plot.ci == "95") "upper.tr" else "upper90.tr"
             cf_lo_col <- if (plot.ci == "95") "lower.ct" else "lower90.ct"
             cf_hi_col <- if (plot.ci == "95") "upper.ct" else "upper90.ct"
-            ci_data <- x$Y.avg[x$Y.avg$period %in% plot_time_abs[show_abs], ]
+            ## one row per period of the fit; the labels can differ (years)
+            ci_data <- x$Y.avg[show_abs, , drop = FALSE]
+            ci_data$period <- plot_time_abs[show_abs]
 
             if (nrow(ci_data) > 0) {
               p <- p +
-                geom_ribbon(
+                geom_ribbon(na.rm = TRUE,
                   data = ci_data,
                   aes(x = period, ymin = .data[[cf_lo_col]], ymax = .data[[cf_hi_col]], fill = "ct"),
                   alpha = 0.2, inherit.aes = FALSE
@@ -2037,7 +2063,7 @@ plot.fect <- function(
           data.band_abs <- data.frame(time = plot_time_abs[show_abs], co5 = Y.co.quantiles[, 1], co95 = Y.co.quantiles[, 2], type = "co.band") # Add type for legend
           y_data_for_range_calc <- c(y_data_for_range_calc, data.band_abs$co5, data.band_abs$co95)
           p <- ggplot() +
-            geom_ribbon(data = data.band_abs, aes(x = time, ymin = .data$co5, ymax = .data$co95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
+            geom_ribbon(na.rm = TRUE, data = data.band_abs, aes(x = time, ymin = .data$co5, ymax = .data$co95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
             geom_line(data = main_lines_data_abs, aes(x = time, y = outcome, colour = type, linetype = type, linewidth = type))
           set.limits <- c("tr", "ct", "co.band")
           set.labels <- c(paste0("Treated (", unit_to_plot_name, ")"), paste0("Est. Y(0) (", unit_to_plot_name, ")"), "Controls (5-95% Quantiles)")
@@ -2083,6 +2109,9 @@ plot.fect <- function(
             subset.eff.boot <- sapply(seq_len(dim(x$eff.boot)[3]), function(j) {
               rowMeans(x$eff.boot[, which(tr %in% subset.tr), j], na.rm = TRUE)
             })
+            if (!is.null(x$lone.cells)) {
+              subset.eff.boot[rowSums(x$lone.cells[, subset.tr, drop = FALSE]) > 0, ] <- NA_real_
+            }
             if (plot.ci == "95") {
               para.ci <- basic_ci_alpha(
                 rowMeans(subset.eff.boot),
@@ -2147,8 +2176,8 @@ plot.fect <- function(
               # Filter CI data based on the points being shown
               ci_data_filtered_abs <- ci_data_abs[show_abs, ]
               if (!is.null(ci_data_filtered_abs) && nrow(ci_data_filtered_abs) > 0) {
-                p <- p + geom_ribbon(data = ci_data_filtered_abs, aes(x = plot_time_abs[show_abs], ymin = .data[[tr_lo_col]], ymax = .data[[tr_hi_col]], fill = "tr"), alpha = 0.2, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE) +
-                  geom_ribbon(data = ci_data_filtered_abs, aes(x = plot_time_abs[show_abs], ymin = .data[[cf_lo_col]], ymax = .data[[cf_hi_col]], fill = "co"), alpha = 0.2, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE)
+                p <- p + geom_ribbon(na.rm = TRUE, data = ci_data_filtered_abs, aes(x = plot_time_abs[show_abs], ymin = .data[[tr_lo_col]], ymax = .data[[tr_hi_col]], fill = "tr"), alpha = 0.2, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE) +
+                  geom_ribbon(na.rm = TRUE, data = ci_data_filtered_abs, aes(x = plot_time_abs[show_abs], ymin = .data[[cf_lo_col]], ymax = .data[[cf_hi_col]], fill = "co"), alpha = 0.2, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE)
                 y_data_for_range_calc <- c(y_data_for_range_calc, ci_data_filtered_abs[[tr_lo_col]], ci_data_filtered_abs[[tr_hi_col]], ci_data_filtered_abs[[cf_lo_col]], ci_data_filtered_abs[[cf_hi_col]])
               } else {
                 warning("No CI data for treated/counterfactual averages.")
@@ -2172,8 +2201,8 @@ plot.fect <- function(
           data.band_co_abs <- data.frame(time = plot_time_abs[show_abs], co5 = Y.co.quantiles[, 1], co95 = Y.co.quantiles[, 2], type = "co_band")
           y_data_for_range_calc <- c(y_data_for_range_calc, data.band_tr_abs$tr5, data.band_tr_abs$tr95, data.band_co_abs$co5, data.band_co_abs$co95)
           p <- ggplot() +
-            geom_ribbon(data = data.band_tr_abs, aes(x = time, ymin = .data$tr5, ymax = .data$tr95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
-            geom_ribbon(data = data.band_co_abs, aes(x = time, ymin = .data$co5, ymax = .data$co95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
+            geom_ribbon(na.rm = TRUE, data = data.band_tr_abs, aes(x = time, ymin = .data$tr5, ymax = .data$tr95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
+            geom_ribbon(na.rm = TRUE, data = data.band_co_abs, aes(x = time, ymin = .data$co5, ymax = .data$co95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
             geom_line(data = main_lines_data_abs, aes(x = time, y = outcome, colour = type, linetype = type, linewidth = type))
           set.limits <- c("tr", "co", "tr_band", "co_band")
           set.labels <- c("Treated Average", "Estimated Y(0) Average", "Treated (5-95% Quantiles)", "Controls (5-95% Quantiles)")
@@ -2386,6 +2415,12 @@ plot.fect <- function(
               D_mat, tr_idx_logical
             )$Y_aug, na.rm = TRUE)
           })
+          if (!is.null(x$lone.cells)) {
+            lone.aug <- align_time_series(
+              x$lone.cells[, subset.tr, drop = FALSE] + 0, T0, D_mat, tr_idx_logical
+            )$Y_aug
+            subset.eff.boot[rowSums(lone.aug, na.rm = TRUE) > 0, ] <- NA_real_
+          }
           if (plot.ci == "95") {
             para.ci <- basic_ci_alpha(
               rowMeans(subset.eff.boot),
@@ -2416,6 +2451,12 @@ plot.fect <- function(
             warning("Invalid plot.ci provided.")
           }
         } else if (identical(x$vartype, "parametric") && raw == "none" && is.null(id)) {
+          if (!is.null(x$periods.all)) {
+            ## one row per event time, NA at those without an estimate
+            for (tab in c("est.att", "est.att90")) {
+              x[[tab]] <- x[[tab]][match(xx$timeline, rownames(x[[tab]])), , drop = FALSE]
+            }
+          }
           if (plot.ci == "95") {
             x$Y.avg <- data.frame(
               period   = xx$timeline,
@@ -2458,8 +2499,8 @@ plot.fect <- function(
             ci_data_filtered <- ci_data_for_plot[ci_data_for_plot$period %in% event_times_for_data_subset, ]
 
             if (!is.null(ci_data_filtered) && nrow(ci_data_filtered) > 0) {
-              p <- p + geom_ribbon(data = ci_data_filtered, aes(x = .data$time_axis_period, ymin = .data[[tr_lo_col]], ymax = .data[[tr_hi_col]], fill = "tr"), alpha = 0.2, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE) +
-                geom_ribbon(data = ci_data_filtered, aes(x = .data$time_axis_period, ymin = .data[[cf_lo_col]], ymax = .data[[cf_hi_col]], fill = "co"), alpha = 0.2, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE)
+              p <- p + geom_ribbon(na.rm = TRUE, data = ci_data_filtered, aes(x = .data$time_axis_period, ymin = .data[[tr_lo_col]], ymax = .data[[tr_hi_col]], fill = "tr"), alpha = 0.2, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE) +
+                geom_ribbon(na.rm = TRUE, data = ci_data_filtered, aes(x = .data$time_axis_period, ymin = .data[[cf_lo_col]], ymax = .data[[cf_hi_col]], fill = "co"), alpha = 0.2, color = if (ci.outline) adjustcolor(counterfactual.color, offset = c(0.3, 0.3, 0.3, 0)) else NA, inherit.aes = FALSE)
               y_data_for_range_calc <- c(y_data_for_range_calc, ci_data_filtered[[tr_lo_col]], ci_data_filtered[[tr_hi_col]], ci_data_filtered[[cf_lo_col]], ci_data_filtered[[cf_hi_col]])
             } else {
               warning("No CI data for treated/counterfactual averages.")
@@ -2488,7 +2529,7 @@ plot.fect <- function(
         )
         y_data_for_range_calc <- c(y_data_for_range_calc, data_band_plot$tr5, data_band_plot$tr95)
         p <- ggplot() +
-          geom_ribbon(data = data_band_plot, aes(x = time, ymin = .data$tr5, ymax = .data$tr95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
+          geom_ribbon(na.rm = TRUE, data = data_band_plot, aes(x = time, ymin = .data$tr5, ymax = .data$tr95, fill = type), alpha = 0.15, color = if (ci.outline) adjustcolor(color, offset = c(0.3, 0.3, 0.3, 0)) else NA) +
           geom_line(data = main_lines_data_plot, aes(x = time, y = outcome, colour = type, linetype = type, linewidth = type))
         set.limits <- c("tr", "co", "tr_band")
         set.labels <- c("Treated Average", "Estimated Y(0) Average", "Treated (5-95% Quantiles)")
@@ -3672,7 +3713,7 @@ plot.fect <- function(
           stop("Cannot locate covariate array in `x` for calendar plots.\n")
         }
 
-        mod.idx <- which(x$X == covariate)[1]
+        mod.idx <- .fect_covariate_index(x, X.arr, covariate)
         M <- X.arr[, , mod.idx]
 
         if (isTRUE(covariate.value.range)) {
@@ -3748,7 +3789,8 @@ plot.fect <- function(
 
       if (use_loess) {
         fit_group <- function(rel_vals_g, eff_g, N_g) {
-          if (length(eff_g) <= 1) {
+          # loess cannot predict from two periods: the line connects them
+          if (length(eff_g) <= 2) {
             return(list(fit = eff_g, se = rep(NA_real_, length(eff_g))))
           }
           loess_model <- suppressWarnings(try(loess(eff_g ~ rel_vals_g, weights = N_g), silent = TRUE))
@@ -3893,7 +3935,7 @@ plot.fect <- function(
         stop("Cannot locate covariate array in `x` for calendar plots.\n")
       }
 
-      mod.idx <- which(x$X == covariate)[1]
+      mod.idx <- .fect_covariate_index(x, X.arr, covariate)
       M <- X.arr[, , mod.idx]
 
       if (isTRUE(covariate.value.range)) {
@@ -3919,7 +3961,8 @@ plot.fect <- function(
       eff.calendar.fit <- NULL
       se.fit <- NULL
       if (use_loess) {
-        if (sum(!is.na(eff.calendar)) > 1) {
+        # loess cannot predict from two periods: the line connects them
+        if (sum(!is.na(eff.calendar)) > 2) {
           loess_model <- suppressWarnings(try(loess(eff.calendar ~ T.calendar, weights = N.calendar), silent = TRUE))
           if ("try-error" %in% class(loess_model)) {
             eff.calendar.fit <- eff.calendar
@@ -3995,6 +4038,17 @@ plot.fect <- function(
 
       if (sum(N.calendar, na.rm = TRUE) > 0) {
         calendar_att_avg <- sum(eff.calendar * N.calendar, na.rm = TRUE) / sum(N.calendar[!is.na(eff.calendar)], na.rm = TRUE)
+      }
+    }
+
+    # a fit whose treated cells lie in two periods stores an empty smooth line
+    # (loess cannot fit it): the line connects the two effects, without a band
+    if (use_loess && !isTRUE(relative.time) && is.null(covariate.value) &&
+          sum(!is.na(x$eff.calendar[, 1])) == 2) {
+      for (nm in c("eff.calendar.fit", "est.eff.calendar.fit")) {
+        if (is.matrix(x[[nm]]) && all(is.na(x[[nm]][, 1]))) {
+          x[[nm]][, 1] <- x$eff.calendar[, 1]
+        }
       }
     }
 
@@ -4137,7 +4191,7 @@ plot.fect <- function(
       if (has_fit) {
         if (isTRUE(relative.time) && !is.null(x$est.eff.calendar.fit.group)) {
           fit_data <- x$est.eff.calendar.fit.group
-          p <- p + geom_ribbon(
+          p <- p + geom_ribbon(na.rm = TRUE,
             data = fit_data,
             aes(x = time, ymin = ci.lower, ymax = ci.upper, group = group),
             color = calendar.cicolor,
@@ -4153,14 +4207,14 @@ plot.fect <- function(
             linewidth = 1.1
           )
         } else {
-          p <- p + geom_ribbon(aes(x = TTT.2, ymin = d2[, 3], ymax = d2[, 4]), color = calendar.cicolor, fill = calendar.cicolor, alpha = 0.5, linewidth = 0)
+          p <- p + geom_ribbon(na.rm = TRUE, aes(x = TTT.2, ymin = d2[, 3], ymax = d2[, 4]), color = calendar.cicolor, fill = calendar.cicolor, alpha = 0.5, linewidth = 0)
           p <- p + geom_hline(yintercept = att.avg.use, color = calendar.lcolor, linewidth = 0.8, linetype = "dashed")
           p <- p + geom_line(aes(x = TTT.2, y = d2[, 1]), color = calendar.color, linewidth = 1.1)
         }
       } else {
         p <- p + geom_hline(yintercept = att.avg.use, color = calendar.lcolor, linewidth = 0.8, linetype = "dashed")
       }
-      p <- p + geom_pointrange(aes(x = TTT, y = d1[, 1], ymin = d1[, 3], ymax = d1[, 4]), color = "gray50", fill = "gray50", alpha = 1, size = 0.6, linewidth = 0.6)
+      p <- p + geom_pointrange(na.rm = TRUE, aes(x = TTT, y = d1[, 1], ymin = d1[, 3], ymax = d1[, 4]), color = "gray50", fill = "gray50", alpha = 1, size = 0.6, linewidth = 0.6)
     }
 
     if (isTRUE(show.count) && !type %in% c("gap", "equiv")) {
@@ -4283,10 +4337,12 @@ plot.fect <- function(
       df_point$time <- TTT
       df_point$plot_type <- "calendar"
       plot_data$point <- df_point
-      df_fit <- as.data.frame(d2)
-      df_fit$time <- TTT.2
-      df_fit$plot_type <- "calendar"
-      plot_data$fit <- df_fit
+      if (has_fit) {
+        df_fit <- as.data.frame(d2)
+        df_fit$time <- TTT.2
+        df_fit$plot_type <- "calendar"
+        plot_data$fit <- df_fit
+      }
       if (exists("data.toplot", inherits = FALSE) && is.data.frame(data.toplot) && nrow(data.toplot) > 0) {
         tmp <- as.data.frame(data.toplot)
         tmp$plot_type <- "calendar"
@@ -4297,7 +4353,10 @@ plot.fect <- function(
   }
 
   if (type == "heterogeneous") {
-    Xs <- x[names(x) == "X"][[2]]
+    hte.band <- match.arg(hte.band)
+    ## the covariate values: the second `X` of the fit (the first has the names)
+    X.cands <- x[names(x) == "X"]
+    Xs <- if (length(X.cands) >= 2) X.cands[[2]] else NULL
 
     covariate_is_custom <- is.matrix(covariate) || is.data.frame(covariate) ||
       (is.numeric(covariate) && length(covariate) == TT * N)
@@ -4310,11 +4369,21 @@ plot.fect <- function(
       stop("Please provide a covariate to plot heterogeneous effects.\n")
     }
 
+    if (!covariate_is_custom && !is.null(covariate_name) &&
+        !is.null(x$moderator) && identical(covariate_name, x$moderator$name)) {
+      stop("\"", covariate_name, "\" is the moderator of this fit. Use fect_moderate() ",
+           "for its effects by moderator, and plot() on that result.\n")
+    }
     if (!covariate_is_custom && !is.null(covariate_name) && (!covariate_name %in% x$X)) {
       stop("Please provide a valid covariate to plot heterogeneous effects.\n")
     }
+    if (!covariate_is_custom && is.null(Xs)) {
+      stop("This fit does not store the values of its covariates: before 2.5.4, fits that use ",
+           "never-treated units as the comparison group left them out. Refit with this ",
+           "version, or give `covariate` as a T x N matrix.\n")
+    }
     if (!covariate_is_custom && is.null(covariate_name)) {
-      covariate_name <- x$X[1]
+      covariate_name <- c(.fect_stored_covariates(x, Xs), x$X)[1]
     }
     if (!covariate_is_custom && !is.null(covariate_name)) {
       maintext <- paste("CATT by", covariate_name)
@@ -4332,10 +4401,23 @@ plot.fect <- function(
       ylab <- NULL
     }
 
+    ## the cells of the units in `id` (every unit by default), on the full
+    ## panel: x$eff, x$T.on and the covariate are read on it below, while `D`
+    ## holds only the chosen units' columns
     D.missing <- x$D.dat
-    D.missing[which(D == 0)] <- NA
+    D.missing[which(D.missing == 0)] <- NA
+    id.cell <- rep(seq_len(N) %in% id.pos, each = TT)
     D.missing.vec <- as.vector(D.missing)
+    D.missing.vec[!id.cell] <- NA
     t.on.vec <- as.vector(x$T.on)
+    t.on.vec[!id.cell] <- NA
+    ## a row without an outcome has no effect, and its covariates are stored
+    ## as 0, which is not a value of the covariate
+    if (!is.null(x$I.dat)) {
+      no.outcome <- which(as.vector(x$I.dat) == 0)
+      D.missing.vec[no.outcome] <- NA
+      t.on.vec[no.outcome] <- NA
+    }
 
     if (isTRUE(pretreatment)) {
       if (!is.numeric(num.pretreatment) || length(num.pretreatment) != 1 || is.na(num.pretreatment)) {
@@ -4353,6 +4435,9 @@ plot.fect <- function(
       }
     } else {
       keep.pos <- which(!is.na(D.missing.vec))
+      if (length(keep.pos) == 0) {
+        stop("The units in `id` have no treated observations.\n")
+      }
     }
 
     if (covariate_is_custom) {
@@ -4371,8 +4456,9 @@ plot.fect <- function(
         X.vec <- as.vector(covariate)
       }
     } else {
-      X.vec <- as.vector(x[names(x) == "X"][2]$X[, , which(x$X == covariate_name)])
+      X.vec <- as.vector(Xs[, , .fect_covariate_index(x, Xs, covariate_name)])
     }
+    X.cell <- X.vec ## every cell of the panel, for the replicates' cells
     X.vec <- X.vec[keep.pos]
     j <- order(X.vec)
     X.vec <- X.vec[j]
@@ -4395,52 +4481,26 @@ plot.fect <- function(
 
       # Full covariate array (T x N x p) stored as the 2nd `X` entry
       X.full <- x[names(x) == "X"][2]$X
-      cov.idx <- which(x$X == covariate_name)[1]
+      cov.idx <- .fect_covariate_index(x, X.full, covariate_name)
       if (length(cov.idx) == 0) {
         stop("Cannot find the requested covariate in x$X.\n")
       }
 
-      calc_g <- function(est.obj, X.arr) {
-        TT <- dim(X.arr)[1]
-        N <- dim(X.arr)[2]
-        p <- dim(X.arr)[3]
-
-        mu <- if (!is.null(est.obj$mu)) as.numeric(est.obj$mu) else 0
-        g <- matrix(mu, TT, N)
-
-        if (!is.null(est.obj$alpha)) {
-          alpha <- as.numeric(est.obj$alpha)
-          g <- g + matrix(rep(alpha, each = TT), TT, N)
-        }
-        if (!is.null(est.obj$xi)) {
-          xi <- as.numeric(est.obj$xi)
-          g <- g + matrix(rep(xi, times = N), TT, N)
-        }
-
-        if (p > 0 && !is.null(est.obj$beta)) {
-          beta <- as.numeric(est.obj$beta)
-          for (kk in seq_len(p)) {
-            if (!is.na(beta[kk])) {
-              g <- g + X.arr[, , kk] * beta[kk]
-            }
-          }
-        }
-        return(g)
+      ## theta(m), the average difference of the two fits over the cells when the
+      ## covariate is set to m in both. Each fit is the stored one plus the change
+      ## of the covariate's term, so that every part of the model counts, the
+      ## factors too.
+      beta.of <- function(est.obj) {
+        b <- as.numeric(est.obj$beta)
+        if (length(b) < cov.idx || is.na(b[cov.idx])) 0 else b[cov.idx]
       }
-
-      # Compute \hat{theta}(m) for each unique m (= xv) by plugging m into the
-      # selected covariate slice, then averaging g1-g0 over treated cells.
+      diff.fit <- as.vector(x$est.cm$fit - x$est$fit)[tr.pos]
+      diff.beta <- beta.of(x$est.cm) - beta.of(x$est)
+      X.own <- as.vector(X.full[, , cov.idx])[tr.pos]
       X.unique <- unique(X.vec)
-      theta.unique <- sapply(X.unique, function(xv) {
-        X.mod <- X.full
-        X.mod[, , cov.idx] <- xv
-
-        g1 <- calc_g(x$est.cm, X.mod)
-        g0 <- calc_g(x$est, X.mod)
-        diff.vec <- as.vector(g1 - g0)[tr.pos]
-
-        mean(diff.vec, na.rm = TRUE)
-      })
+      theta.unique <- vapply(X.unique, function(xv) {
+        mean(diff.fit + (xv - X.own) * diff.beta, na.rm = TRUE)
+      }, numeric(1))
 
       # Map back to observation-level vector aligned with sorted X.vec
       eff.vec <- as.numeric(theta.unique[match(X.vec, X.unique)])
@@ -4453,7 +4513,20 @@ plot.fect <- function(
     }
 
     # print(eff.vec)  # debug
-    
+
+    ## Intervals from the fit's replicates, on the default path only: the
+    ## other paths, and a conformal fit, keep the interval from the cells
+    band.boot <- hte.band == "bootstrap" && !isTRUE(pretreatment) &&
+      cm == FALSE && use_loess && !identical(x[["vartype"]], "conformal")
+    if (band.boot && is.null(x[["eff.boot"]])) {
+      band.boot <- FALSE
+      message("The interval is descriptive: it treats the plotted cells as independent. ",
+              "For an interval from the bootstrap, refit with ",
+              if (is.null(x[["vartype"]])) "se = TRUE and " else "",
+              "keep.sims = TRUE. hte.band = \"cell\" draws this one without a message.")
+    }
+    band.cells <- matrix(seq_len(TT * N) %in% keep.pos, TT, N)
+
     if (length(unique(X.vec)) <= 4) {
       p <- ggplot()
       ## xlab and ylab
@@ -4495,6 +4568,13 @@ plot.fect <- function(
         upper = level_upper,
         count = as.numeric(level_ns)
       )
+      if (band.boot) {
+        bb <- .hte_boot_interval(x, band.cells, X.cell, x_levels_sorted,
+                                 data_disc$mean, smooth = FALSE)
+        level_se <- bb$se
+        data_disc$lower <- bb$lower
+        data_disc$upper <- bb$upper
+      }
 
       ## core geoms (even spacing because x is factor)
       p <- p + geom_hline(yintercept = 0, colour = lcolor[1], linewidth = lwidth[1], linetype = ltype[1])
@@ -4502,7 +4582,7 @@ plot.fect <- function(
       # nicer CI + mean: thick error bars + solid point
       p <- p + geom_linerange(
         aes(x = x, ymin = .data$lower, ymax = .data$upper),
-        data = data_disc, color = heterogeneous.color, linewidth = 0.9
+        data = data_disc, color = heterogeneous.color, linewidth = 0.9, na.rm = band.boot
       )
       p <- p + geom_point(
         aes(x = x, y = mean), data = data_disc,
@@ -4573,9 +4653,20 @@ plot.fect <- function(
         lo_fit <- stats::loess(eff.vec ~ X.vec, data = df_hte)
         plx <- stats::predict(lo_fit, newdata = df_hte$X.vec, se = TRUE)
         se <- stats::qt(0.975, plx$df) * plx$se.fit
+        y_se <- as.numeric(plx$se.fit)
         df_hte$y_hat <- as.numeric(plx$fit)
         df_hte$y_hat_lower <- df_hte$y_hat - se
         df_hte$y_hat_upper <- df_hte$y_hat + se
+        if (band.boot) {
+          at <- unique(df_hte$X.vec)
+          row <- match(df_hte$X.vec, at)
+          bb <- .hte_boot_interval(x, band.cells, X.cell, at,
+                                   df_hte$y_hat[match(at, df_hte$X.vec)],
+                                   smooth = TRUE)[row, ]
+          y_se <- bb$se
+          df_hte$y_hat_lower <- bb$lower
+          df_hte$y_hat_upper <- bb$upper
+        }
       }
 
       # Keep X.vec aligned for the histogram/count overlay below
@@ -4598,7 +4689,7 @@ plot.fect <- function(
       p <- p + geom_hline(yintercept = 0, colour = lcolor[1], linewidth = lwidth[1], linetype = ltype[1])
       p <- p + geom_hline(yintercept = att.avg.use, color = heterogeneous.lcolor, linewidth = 0.8, linetype = "dashed")
       if (use_loess) {
-        p <- p + geom_ribbon(aes(x = X.vec, ymin = y_hat_lower, ymax = y_hat_upper), color = heterogeneous.cicolor, fill = heterogeneous.cicolor, alpha = 0.5, linewidth = 0)
+        p <- p + geom_ribbon(aes(x = X.vec, ymin = y_hat_lower, ymax = y_hat_upper), color = heterogeneous.cicolor, fill = heterogeneous.cicolor, alpha = 0.5, linewidth = 0, na.rm = band.boot)
         p <- p + geom_line(aes(x = X.vec, y = y_hat), color = heterogeneous.color, linewidth = 1.1)
       } else if (isTRUE(show.points)) {
         p <- p + geom_point(aes(y = .data$eff.vec), color = heterogeneous.color, alpha = 0.7, size = 1.2)
@@ -4685,6 +4776,9 @@ plot.fect <- function(
       plot_data <- list()
       if (exists("data_disc", inherits = FALSE)) {
         tmp <- as.data.frame(data_disc)
+        tmp$se <- as.numeric(level_se)
+        tmp$n_draws <- if (band.boot) bb$n_draws else NA_integer_
+        tmp$interval <- if (band.boot) "bootstrap" else "cell"
         tmp$plot_type <- "heterogeneous"
         plot_data$discrete <- tmp
       }
@@ -4693,8 +4787,12 @@ plot.fect <- function(
         tmp$plot_type <- "heterogeneous"
         plot_data$count_bars <- tmp
       }
-      if (exists("X.vec", inherits = FALSE) && exists("y_hat", inherits = FALSE)) {
-        tmp <- data.frame(x = X.vec, fit = y_hat, lower = y_hat_lower, upper = y_hat_upper)
+      if (exists("y_se", inherits = FALSE)) {
+        tmp <- data.frame(x = df_hte$X.vec, fit = df_hte$y_hat,
+                          lower = df_hte$y_hat_lower, upper = df_hte$y_hat_upper,
+                          se = y_se,
+                          n_draws = if (band.boot) bb$n_draws else NA_integer_,
+                          interval = if (band.boot) "bootstrap" else "cell")
         tmp$plot_type <- "heterogeneous"
         plot_data$smooth <- tmp
       }
@@ -5544,4 +5642,79 @@ plot.fect <- function(
   # - return.test=TRUE: list(p=..., test.out=...)
   # - return.data=TRUE: list(p=..., data=..., [test.out])
   return(finalize_plot_return(p, data = NULL, test.out = test.out))
+}
+
+
+## Internal: names of the covariates whose values are in `X.arr`, the array
+## stored in the fit, in the array's order. A covariate that fect() dropped
+## stays in fit$X, with an NA coefficient, but is not in the array.
+.fect_stored_covariates <- function(fit, X.arr) {
+  nm <- fit$X
+  if (length(nm) != dim(X.arr)[3]) nm <- nm[!is.na(as.vector(fit$beta))]
+  if (length(nm) != dim(X.arr)[3]) {
+    stop("Cannot match the names of the covariates to the values stored in the fit.\n")
+  }
+  nm
+}
+
+## Internal: position of covariate `name` in the stored array.
+.fect_covariate_index <- function(fit, X.arr, name) {
+  k <- match(name, .fect_stored_covariates(fit, X.arr))
+  if (is.na(k)) {
+    stop("\"", name, "\" was dropped from the model because its coefficient could not be ",
+         "estimated, so the fit does not store its values.\n", call. = FALSE)
+  }
+  k
+}
+
+
+## Internal: pointwise 95% intervals for the covariate plot from the fit's
+## stored replicates (fit$eff.boot).
+##
+## `cells` is the TT x N mask of the plotted cells, `m` the covariate in every
+## cell of the panel, `at` the covariate values where the plot has an estimate
+## and `est` those estimates. In each replicate the plot's own summary (the
+## loess curve, or the mean at each level) is computed again from that
+## replicate's cells, a unit drawn twice counting twice, and read at `at`.
+## The interval is `est` plus and minus 1.96 standard errors: the standard
+## deviation over the replicates, or the jackknife formula of jackknifed().
+## A curve is not extended beyond a replicate's own covariate range, so
+## `n_draws` can be smaller near the ends; a point found in fewer than half of
+## the replicates has no interval.
+.hte_boot_interval <- function(fit, cells, m, at, est, smooth) {
+  B <- dim(fit$eff.boot)[3]
+  n <- s1 <- s2 <- numeric(length(at))
+  for (b in seq_len(B)) {
+    rc <- .po_replicate_cells(fit, cells, b)
+    ## a replicate without the effect of a plotted cell gives no curve
+    if (any(rc$lost)) next
+    xb <- m[rc$orig]
+    ok <- is.finite(xb) & is.finite(rc$eff)
+    xb <- xb[ok]
+    yb <- rc$eff[ok]
+    v <- if (smooth) {
+      ## statistics = "none" skips the standard errors; the curve is the same
+      tryCatch(suppressWarnings(as.numeric(stats::predict(
+        stats::loess(yb ~ xb, control = stats::loess.control(statistics = "none")),
+        newdata = data.frame(xb = at)
+      ))), error = function(e) rep(NA_real_, length(at)))
+    } else {
+      as.numeric(tapply(yb, factor(match(xb, at), levels = seq_along(at)), mean))
+    }
+    ## deviations from the estimate, so that the sums stay accurate
+    d <- v - est
+    ok <- is.finite(d)
+    n[ok] <- n[ok] + 1
+    s1[ok] <- s1[ok] + d[ok]
+    s2[ok] <- s2[ok] + d[ok]^2
+  }
+  se <- rep(NA_real_, length(at))
+  k <- n >= 2
+  se[k] <- sqrt(pmax(s2[k] - s1[k]^2 / n[k], 0) / (n[k] - 1))
+  if (identical(fit$vartype, "jackknife")) {
+    se <- (B - 1) * se / sqrt(n)
+  }
+  half <- stats::qnorm(0.975) * ifelse(n < B / 2, NA_real_, se)
+  data.frame(se = se, lower = est - half, upper = est + half,
+             n_draws = as.integer(n))
 }

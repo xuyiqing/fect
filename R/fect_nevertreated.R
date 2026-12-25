@@ -59,6 +59,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         loading.bound = "none",
                         gamma.loading = NULL,
                         gamma.loading.grid = NULL,
+                        proportion = 0, ## event times with few treated units have no weight in CV
                         cv.rule = "min",
                         W.in.fit = TRUE,
                         fit.init = NULL ## warm-start aux surface (T x N_boot); v2.4.3+
@@ -88,7 +89,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     ## once treated, always treated
     ## careful unbalanced case: calculate treated units
-    ## treat reversals as always treated
+    ## treat reversals as always treated: this D splits the units and picks the
+    ## cells the model is fitted on. The averages below use D.obs, the
+    ## treatment itself.
+    D.obs <- D
     D <- apply(D, 2, function(vec) {
         cumsum(vec)
     })
@@ -110,9 +114,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     }
 
     I.tr <- as.matrix(I[, tr]) ## maybe only 1 treated unit
-    I.co <- I[, co]
+    I.co <- I[, co, drop = FALSE]
     II.tr <- as.matrix(II[, tr])
-    II.co <- II[, co]
+    II.co <- II[, co, drop = FALSE]
     Y.tr <- as.matrix(Y[, tr])
     Y.co <- as.matrix(Y[, co])
     YY.tr <- as.matrix(YY[, tr])
@@ -162,19 +166,21 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
         if (n_extra > 0) {
             fe_type <- character(n_extra)
-            for (k in 1:n_extra) {
-                ## the labels of the observed cells (NA at absent cells;
-                ## a unit may change groups) (#171)
-                co_levels <- unique(stats::na.omit(c(X.extra.FE.co[, , k])))
-                tr_levels <- unique(stats::na.omit(c(X.extra.FE.tr[, , k])))
+            ## (not `k`: that is the number of folds. Before 2.5.4 this loop used it,
+            ## so cross-validation had as many folds as there are sets of groups.)
+            for (s in seq_len(n_extra)) {
+                ## the labels of the cells with an outcome (NA at absent
+                ## cells; a unit may change groups) (#171)
+                co_levels <- unique(stats::na.omit(X.extra.FE.co[, , s][II.co == 1]))
+                tr_levels <- unique(stats::na.omit(X.extra.FE.tr[, , s][I.tr == 1]))
                 overlap <- intersect(co_levels, tr_levels)
                 if (length(overlap) == 0) {
-                    fe_type[k] <- "A"
+                    fe_type[s] <- "A"
                 } else {
-                    fe_type[k] <- "B"
+                    fe_type[s] <- "B"
                     missing <- setdiff(tr_levels, co_levels)
                     if (length(missing) > 0) {
-                        stop(paste0("Extra fixed effect dimension ", k,
+                        stop(paste0("Extra fixed effect dimension ", s,
                              " has levels in treated units not found in controls: ",
                              paste(missing, collapse = ", "),
                              ". Cannot estimate from controls."))
@@ -185,12 +191,28 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             typeB_idx <- which(fe_type == "B")
         }
 
-        ## Build co-only Type-B FE array for complex_fe_ub
-        if (length(typeB_idx) > 0) {
-            X.extra.FE.co.B <- X.extra.FE.co[, , typeB_idx, drop = FALSE]
-        } else {
-            X.extra.FE.co.B <- array(0, dim = c(TT, Nco, 0))
-        }
+        ## The sets of groups in the fit of the control units: all of them, except
+        ## a Type-A set that their unit or period effects take up. Before 2.5.4
+        ## every Type-A set was left out, so that fit was not least squares when a
+        ## control unit changes groups, or without unit effects.
+        taken_up <- vapply(typeA_idx, function(k) {
+            v <- matrix(X.extra.FE.co[, , k], TT, Nco)
+            v[II.co != 1] <- NA
+            one <- function(margin) all(apply(v, margin, function(z) length(unique(z[!is.na(z)])) < 2))
+            (force %in% c(1, 3) && one(2)) || (force %in% c(2, 3) && one(1))
+        }, logical(1))
+        co_sets <- sort(c(typeB_idx, typeA_idx[!taken_up]))
+        X.extra.FE.co.fit <- X.extra.FE.co[, , co_sets, drop = FALSE]
+
+        ## Terms of the treated units that the control units say nothing about:
+        ## loadings on Q by kappa group and the Type-A extra effects. They are
+        ## estimated with the unit effects and factor loadings, on the treated
+        ## units' own untreated outcomes (.fect_treated_fit()).
+        own.trends <- lapply(seq_along(kappaQ.id), function(k) list(
+            group = X.kappa.tr[1, , k],
+            Q = matrix(X.Q.tr[, 1, kappaQ.id[[k]]], TT)))
+        own.labels <- lapply(typeA_idx, function(k) matrix(X.extra.FE.tr[, , k], TT, Ntr))
+        own.terms <- length(own.trends) + length(own.labels) > 0
     }
 
     if (is.null(W) || !W.in.fit) {
@@ -228,8 +250,14 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     T0 <- apply(pre, 2, sum)
     T0.min <- min(T0)
+    ## A unit without pre-treatment periods has no effects whatever the rank, so
+    ## it does not limit the ranks that cross-validation tries.
+    T0.min.cv <- if (any(T0 > 0)) min(T0[T0 > 0]) else 0
     pre.v <- as.vector(pre) ## vectorized "pre-treatment" indicator
-    id.tr.pre.v <- rep(id, each = TT)[which(pre.v == 1)] ## vectorized pre-treatment grouping variable for the treated
+    ## vectorized pre-treatment grouping variable for the treated. The levels keep
+    ## a unit without pre-treatment periods in the lists below: they are read by
+    ## position, and a shorter list gave the units after it another unit's effect.
+    id.tr.pre.v <- factor(rep(id, each = TT)[which(pre.v == 1)], levels = seq_len(Ntr))
     time.pre <- split(rep(time, Ntr)[which(pre.v == 1)], id.tr.pre.v) ## a list of pre-treatment periods
     sameT0 <- length(unique(T0)) == 1
     ## Rows 1:T0 hold a treated unit's pre-treatment periods only when they come
@@ -238,7 +266,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## missing observation; such fits take the paths that read each unit's own
     ## periods (time.pre). Before 2.5.2 only missing observations did, so held-out
     ## periods went back into the loadings and outcomes met the wrong periods' factors.
-    pre.block <- (!0 %in% I.tr) && all(vapply(seq_len(Ntr), function(i)
+    ## A unit without any pre-treatment period needs these paths, too: its fixed
+    ## effect and loadings cannot be estimated, so its effects are missing.
+    pre.block <- (!0 %in% I.tr) && T0.min > 0 && all(vapply(seq_len(Ntr), function(i)
         all(which(pre[, i]) == seq_len(T0[i])), logical(1)))
 
     ## ---- count.T.cv construction ---- ##
@@ -248,10 +278,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         count.T.cv <- table(t.on.full)
         count.T.cv <- count.T.cv[which(as.numeric(names(count.T.cv)) <= 0)]
         if (length(count.T.cv) > 0) {
+            ## event times with few treated units do not count (see `proportion`)
+            few <- which(count.T.cv <= max(count.T.cv) * proportion)
             count.T.cv <- count.T.cv / mean(count.T.cv)
             nm <- names(count.T.cv)
             count.T.cv <- c(count.T.cv, median(count.T.cv))
             names(count.T.cv) <- c(nm, "Control")
+            count.T.cv[few] <- 0
         }
     }
 
@@ -296,7 +329,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
         if (use_cfe) {
             out <- complex_fe_ub(Y, Y0, X,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 I_obs, W_in, beta0_in, r, force = force, tol, max.iteration,
                 fit_init = fit_init)
@@ -361,16 +394,16 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         cv_tol <- max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
 
         ## store all MSPE
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## The factors come from the never-treated units alone, so at most
         ## Nco - 1 of them can be estimated (fect's rule for a fixed r: at
@@ -516,6 +549,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 cv.diff <- setdiff(get.cv$cv.id, cv.id)
                                 estCV[[i.cv]] <- setdiff(get.cv$est.id, cv.diff)
                             }
+                            estCV[[i.cv]] <- .fect_cv_known(estCV[[i.cv]], cv.id, II.co)
                             if (is.null(W) || !W.in.fit) {
                                 initialOutCv <- initialFit(data = data.ini, force = force, oci = ociCV[[i.cv]])
                             } else {
@@ -782,9 +816,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## grand mean
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -796,6 +828,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 U.sav <- U.tr
 
                 resid_all <- c()
+                cells_all <- NULL  ## the held-out cells: row and treated unit
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
                     if (max(T0) == T0.min & pre.block) {
@@ -860,7 +893,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*% t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
                                     },
@@ -878,47 +911,30 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
+                    held <- if (sameT0 == FALSE | !pre.block) {
+                        which(pre[which(time == lv), ] == TRUE)
+                    } else {
+                        seq_len(Ntr)
+                    }
                     resid_all <- c(resid_all, e)
+                    cells_all <- rbind(cells_all, cbind(rep(which(time == lv), length(held)), held))
                 } ## end of leave-one-out
 
                 if (length(resid_all) == 0) {
                     scores <- c(MSPE = Inf, WMSPE = Inf, GMSPE = Inf, WGMSPE = Inf,
                                 MAD = Inf, Moment = Inf, GMoment = Inf, RMSE = Inf, Bias = Inf)
                 } else {
-                    ## Build time indices for LOO residuals
-                    time_idx_loo <- NULL
-                    obs_w_loo <- NULL
+                    ## each residual counts with its own event time and weight
+                    ## (treated units can start in different periods)
+                    time_idx_loo <- obs_w_loo <- NULL
+                    ok <- is.finite(resid_all)
+                    resid_all <- resid_all[ok]
+                    cells_all <- cells_all[ok, , drop = FALSE]
                     if (!is.null(count.T.cv)) {
-                        time_idx_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
-                            } else {
-                                n_resid_lv <- Ntr
-                            }
-                            if (n_resid_lv > 0) {
-                                t.on.tr <- T.on[, tr, drop = FALSE]
-                                t.on.lv <- unique(t.on.tr[lv, ])
-                                t.on.lv <- t.on.lv[!is.na(t.on.lv)]
-                                if (length(t.on.lv) > 0) {
-                                    time_idx_loo <- c(time_idx_loo, rep(as.character(t.on.lv[1]), n_resid_lv))
-                                } else {
-                                    time_idx_loo <- c(time_idx_loo, rep("Control", n_resid_lv))
-                                }
-                            }
-                        }
+                        time_idx_loo <- as.character(T.on[, tr, drop = FALSE][cells_all])
+                        time_idx_loo[!time_idx_loo %in% names(count.T.cv)] <- "Control"
                     }
-                    if (!is.null(W.tr)) {
-                        obs_w_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
-                            } else {
-                                w_lv <- W.tr[lv, ]
-                            }
-                            obs_w_loo <- c(obs_w_loo, w_lv)
-                        }
-                    }
+                    if (!is.null(W.tr)) obs_w_loo <- W.tr[cells_all]
                     scores <- .score_residuals(
                         resid_all,
                         obs_weights = obs_w_loo,
@@ -979,9 +995,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -1102,7 +1116,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 r.cv <- r.pc
             }
 
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
@@ -1269,10 +1283,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     cv_U_pre <- lapply(U.tr.pre, as.numeric)
                 } else {
                     ## Some missing observations in treated pre-period
-                    cv_F_pre <- lapply(seq_along(U.tr.pre), function(i.tr)
+                    cv_F_pre <- lapply(which(T0 > 0), function(i.tr)
                         F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                     )
-                    cv_U_pre <- lapply(U.tr.pre, as.numeric)
+                    cv_U_pre <- lapply(U.tr.pre[T0 > 0], as.numeric)
                 }
                 gamma_use <- .cv_gamma_loading(
                     U_tr_pre   = cv_U_pre,
@@ -1373,7 +1387,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         lambda.tr <- matrix(NA, r.cv, Ntr)
                     }
                     test <- try(
-                        for (i.tr in 1:Ntr) {
+                        for (i.tr in which(T0 > 0)) {
                             F.hat.pre <- as.matrix(F.hat[time.pre[[i.tr]], ])
                             lambda.tr[, i.tr] <- solve(t(F.hat.pre) %*% F.hat.pre) %*% t(F.hat.pre) %*% as.matrix(U.tr.pre[[i.tr]])
                         },
@@ -1387,7 +1401,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     W_tr <- matrix(NA_real_, nrow = Ntr, ncol = Nco_b)
                     loading.proj.resid <- numeric(Ntr)
                     alpha_vec <- numeric(Ntr)
-                    for (i.tr in seq_len(Ntr)) {
+                    for (i.tr in which(T0 > 0)) {
                         vec    <- as.numeric(U.tr.pre[[i.tr]])
                         F.pre.i <- F.hat.raw[time.pre[[i.tr]], , drop = FALSE]
                         sol <- .solve_bounded_loading_int(
@@ -1428,6 +1442,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     } ## end of r!=0 case
 
 
+    fit.tr <- as.matrix(Y.tr - eff) ## also where the outcome is missing (Y.tr is 0)
     if (0 %in% I.tr) {
         eff[which(I.tr == 0)] <- 0 ## adjust
         if (boot == FALSE) {
@@ -1441,9 +1456,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ====================================================================
 
     ## ---- Validate sufficient control units ----
-    if (Nco < 2) {
+    if (Nco < 1) {
         stop("Too few never-treated (control) units for CFE estimation. ",
-             "At least 2 control units are required, but only ", Nco, " found.")
+             "At least 1 control unit is required, but none was found.")
     }
 
     ## ---- Initial fit for co-only data ----
@@ -1478,17 +1493,19 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## ---- CV loop for CFE ----
     if (CV == TRUE) {
         ## Two-tier tolerance for CFE CV
-        cv_tol <- max(tol, 1e-3)
+        ## Unit trends (Q) are carried over the held-out periods, where a loose
+        ## fit is far off, so these folds use tol.
+        cv_tol <- if (length(kappaQ.id) > 0) tol else max(tol, 1e-3)
 
         ## starting r
-        if ((r > (T0.min - 1) & force %in% c(0, 2)) | (r > (T0.min - 2) & force %in% c(1, 3))) {
+        if ((r > (T0.min.cv - 1) & force %in% c(0, 2)) | (r > (T0.min.cv - 2) & force %in% c(1, 3))) {
             message("r is too big compared with T0; reset to 0.")
             r <- 0
         }
         if (force %in% c(0, 2)) {
-            r.max <- max(min((T0.min - 1), r.end), 0)
+            r.max <- max(min((T0.min.cv - 1), r.end), 0)
         } else {
-            r.max <- max(min((T0.min - 2), r.end), 0)
+            r.max <- max(min((T0.min.cv - 2), r.end), 0)
         }
         ## at most Nco - 1 factors from the never-treated units (as in the IFE block)
         r.max.co <- .fect_nt_r_max(Nco)
@@ -1503,7 +1520,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             r.cv <- 0
             message(.fect_nt_no_cv_message(r.end, Nco, r.capped.co))
             est.co.best <- complex_fe_ub(YY.co, Y0.co, X.co,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 II.co, W.use, beta0, 0, force = force, cv_tol, max.iteration,
                 fit_init = fit.init.co)
@@ -1530,7 +1547,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             ## Pooled scores (as before) plus per-fold SEs for one r. Folds
             ## without residuals add nothing to the pooled score and are left
             ## out of the SEs.
+            n.trial <- n.capped <- 0
             .cfe_fold_scores <- function(fold_list, use_weight, np) {
+                n.trial <<- n.trial + length(fold_list)
+                n.capped <<- n.capped + sum(vapply(fold_list, function(fl) isTRUE(fl$capped), NA))
                 fold_list <- Filter(function(fl) length(fl$resid) > 0, fold_list)
                 if (length(fold_list) == 0L) {
                     return(list(pooled = c(MSPE = Inf, WMSPE = Inf, GMSPE = Inf,
@@ -1628,6 +1648,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 cv.diff <- setdiff(get.cv$cv.id, cv.id)
                                 estCV[[i.cv]] <- setdiff(get.cv$est.id, cv.diff)
                             }
+                            estCV[[i.cv]] <- .fect_cv_known(estCV[[i.cv]], cv.id, II.co,
+                                                             force, X.extra.FE.co.fit,
+                                                             X.Z.co, X.gamma.co, Zgamma.id,
+                                                             X.Q.co, X.kappa.co, kappaQ.id)
                             if (is.null(W) || !W.in.fit) {
                                 initialOutCv <- initialFit(data = data.ini, force = force, oci = ociCV[[i.cv]])
                             } else {
@@ -1644,6 +1668,12 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         }
                         if (flag.cv == 1) {
                             message("Some control units have too few observations. Removed automatically in CV.\n")
+                        }
+                        if (length(unlist(estCV)) == 0 && criterion != "pc") {
+                            stop("Cross-validation cannot score any held-out outcome: the other ",
+                                 "outcomes do not determine the effects of the groups (\"index\"), ",
+                                 "\"Z\" or \"Q\" there. Set the number of factors with r and ",
+                                 "CV = FALSE.", call. = FALSE)
                         }
                     }
                 } else if (cv.method == "treated_units") {
@@ -1706,6 +1736,65 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         }
                     }
                 }
+            }
+
+            ## With terms of the treated units' own, some held-out outcomes cannot be
+            ## predicted: the other periods say nothing about the effect of a region
+            ## of theirs in this period. Score those that can be, the same ones at
+            ## every number of factors compared. More factors leave fewer; numbers that
+            ## leave less than half of what the smallest one does are not compared, so
+            ## that a few units with a long history do not decide.
+            r.most <- Inf
+            if (own.terms && cv.method %in% c("loo", "treated_units")) {
+                if (cv.method == "loo") {
+                    periods.loo <- unique(unlist(time.pre))
+                    rmCV.tr <- estCV.tr <- lapply(periods.loo, function(lv) {
+                        which(pre & row(pre) == which(time == lv))
+                    })
+                }
+                can.score <- function(r) {
+                    own <- if (force %in% c(1, 3)) matrix(1, TT, 1)
+                    if (r > 0) {
+                        own <- cbind(as.matrix(complex_fe_ub(YY.co, Y0.co, X.co,
+                            X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                            Zgamma.id, kappaQ.id, II.co, W.use, beta0, r,
+                            force = force, cv_tol, max.iteration)$factor), own)
+                    }
+                    Map(function(out, at) {
+                        left <- pre
+                        left[out] <- FALSE
+                        check <- pre & FALSE
+                        check[at] <- TRUE
+                        at[.fect_treated_fit(matrix(0, TT, Ntr), left, own, own.trends,
+                                             own.labels, check = check)$known[at]]
+                    }, rmCV.tr, estCV.tr)
+                }
+                ranks <- sort(unname(CV.out[, "r"]))
+                r.most <- ranks[1]
+                scored <- can.score(r.most)
+                n.scored <- length(unlist(scored))
+                if (n.scored == 0 && criterion != "pc") {
+                    stop("Cross-validation cannot score any held-out outcome: the other ",
+                         "outcomes do not determine the effects of the treated units' ",
+                         "own groups (\"index\") or their trends (\"Q\") there. Use ",
+                         "cv.method = \"rolling\", or set the number of factors with r ",
+                         "and CV = FALSE.", call. = FALSE)
+                }
+                for (r.try in rev(ranks[-1])) {
+                    more <- can.score(r.try)
+                    if (2 * length(unlist(more)) >= n.scored) {
+                        r.most <- r.try
+                        scored <- more
+                        break
+                    }
+                }
+                if (r.most < max(ranks) && criterion != "pc") {
+                    message("Cross-validation compares up to ", r.most, " factor(s): with more, ",
+                            "fewer than half of the held-out outcomes could be predicted, because ",
+                            "the treated units' own groups (\"index\") or trends (\"Q\") are ",
+                            "estimated from the same outcomes.")
+                }
+                estCV.tr <- scored
             }
 
             ## ---- Parallel backend setup (CFE CV) — Phase 3 flat dispatch ---- ##
@@ -1775,7 +1864,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                             W.use           = W.use,
                             W               = W.cvfit,
                             beta0CV.co      = beta0CV.co,
-                            X.extra.FE.co.B = X.extra.FE.co.B,
+                            X.extra.FE.co.fit = X.extra.FE.co.fit,
                             X.Z.co          = X.Z.co,
                             X.Q.co          = X.Q.co,
                             X.gamma.co      = X.gamma.co,
@@ -1800,7 +1889,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     r <- unname(r_seq_cfe[i])
                     ## Full-data fit (sequential in master) — needed for sigma2/IC/PC
                     est.co <- complex_fe_ub(YY.co, Y0.co, X.co,
-                        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         II.co, W.use, beta0, r, force = force, cv_tol, max.iteration)
 
@@ -1855,7 +1944,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 r <- unname(CV.out[i, "r"])
                 se_v <- NULL  # per-fold SEs; the LOO branch has no folds
                 est.co <- complex_fe_ub(YY.co, Y0.co, X.co,
-                    X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                    X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                     Zgamma.id, kappaQ.id,
                     II.co, W.use, beta0, r, force = force, cv_tol, max.iteration)
 
@@ -1890,9 +1979,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -1900,9 +1987,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract gamma for treated (Layer 1)
                 if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
                     for (k_g in seq_along(est.co$gamma)) {
-                        gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                            est.co$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                            Zgamma.id[[k_g]], TT, Ntr)
+                        gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                            est.co$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
                         U.tr <- U.tr - gamma.fit.tr.k
                     }
                 }
@@ -1910,8 +1996,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract Type-B extra FE for treated (Layer 1)
                 if (length(typeB_idx) > 0) {
                     typeB.fit.tr <- .extract_and_apply_typeB_fe(
-                        est.co, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-                        typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                        est.co, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                        co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         TT, Nco, Ntr, p, r, force)
                     U.tr <- U.tr - typeB.fit.tr
@@ -1922,11 +2008,25 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 }
 
                 U.sav <- U.tr
+                own.cv <- if (r != 0) F.hat else if (force %in% c(1, 3)) matrix(1, TT, 1)
 
                 ## Leave-one-out CV (same structure as IFE)
                 resid_all <- c()
+                cells_all <- NULL  ## the held-out cells: row and treated unit
                 for (lv in unique(unlist(time.pre))) {
                     U.tr <- U.sav
+                    if (own.terms) {
+                        if (r > r.most) next
+                        at <- which(time == lv)
+                        held <- col(pre)[estCV.tr[[match(lv, periods.loo)]]]
+                        if (length(held) == 0) next
+                        pre.lv <- pre
+                        pre.lv[at, ] <- FALSE
+                        fit.lv <- .fect_treated_fit(U.sav, pre.lv, own.cv, own.trends, own.labels)$fit
+                        resid_all <- c(resid_all, (U.sav - fit.lv)[at, held])
+                        cells_all <- rbind(cells_all, cbind(rep(at, length(held)), held))
+                        next
+                    }
                     if (max(T0) == T0.min & pre.block) {
                         U.lv <- as.matrix(U.tr[setdiff(c(1:T0.min), lv), ])
                     } else {
@@ -1988,7 +2088,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                     lambda.lv <- matrix(NA, r, Ntr)
                                 }
                                 test <- try(
-                                    for (i.tr in 1:Ntr) {
+                                    for (i.tr in which(T0 > 0)) {
                                         F.lv.pre <- as.matrix(F.hat[setdiff(time.pre[[i.tr]], lv), ])
                                         lambda.lv[, i.tr] <- solve(t(F.lv.pre) %*% F.lv.pre) %*%
                                             t(F.lv.pre) %*% as.matrix(U.lv[[i.tr]])
@@ -2007,7 +2107,13 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         e <- e[which(pre[which(time == lv), ] == TRUE)]
                     }
                     ## accumulate residuals
+                    held <- if (sameT0 == FALSE | !pre.block) {
+                        which(pre[which(time == lv), ] == TRUE)
+                    } else {
+                        seq_len(Ntr)
+                    }
                     resid_all <- c(resid_all, e)
+                    cells_all <- rbind(cells_all, cbind(rep(which(time == lv), length(held)), held))
                 } ## end of leave-one-out
 
                 if (length(resid_all) == 0) {
@@ -2015,39 +2121,17 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                                 MAD = Inf, Moment = Inf, GMoment = Inf, RMSE = Inf, Bias = Inf)
                 } else {
                     ## Build time indices for LOO residuals (CFE)
-                    time_idx_loo <- NULL
-                    obs_w_loo <- NULL
+                    ## each residual counts with its own event time and weight
+                    ## (treated units can start in different periods)
+                    time_idx_loo <- obs_w_loo <- NULL
+                    ok <- is.finite(resid_all)
+                    resid_all <- resid_all[ok]
+                    cells_all <- cells_all[ok, , drop = FALSE]
                     if (!is.null(count.T.cv)) {
-                        time_idx_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                n_resid_lv <- sum(pre[which(time == lv), ] == TRUE)
-                            } else {
-                                n_resid_lv <- Ntr
-                            }
-                            if (n_resid_lv > 0) {
-                                t.on.tr <- T.on[, tr, drop = FALSE]
-                                t.on.lv <- unique(t.on.tr[lv, ])
-                                t.on.lv <- t.on.lv[!is.na(t.on.lv)]
-                                if (length(t.on.lv) > 0) {
-                                    time_idx_loo <- c(time_idx_loo, rep(as.character(t.on.lv[1]), n_resid_lv))
-                                } else {
-                                    time_idx_loo <- c(time_idx_loo, rep("Control", n_resid_lv))
-                                }
-                            }
-                        }
+                        time_idx_loo <- as.character(T.on[, tr, drop = FALSE][cells_all])
+                        time_idx_loo[!time_idx_loo %in% names(count.T.cv)] <- "Control"
                     }
-                    if (!is.null(W.tr)) {
-                        obs_w_loo <- c()
-                        for (lv in unique(unlist(time.pre))) {
-                            if (sameT0 == FALSE | !pre.block) {
-                                w_lv <- W.tr[lv, which(pre[which(time == lv), ] == TRUE)]
-                            } else {
-                                w_lv <- W.tr[lv, ]
-                            }
-                            obs_w_loo <- c(obs_w_loo, w_lv)
-                        }
-                    }
+                    if (!is.null(W.tr)) obs_w_loo <- W.tr[cells_all]
                     scores <- .score_residuals(
                         resid_all,
                         obs_weights = obs_w_loo,
@@ -2071,7 +2155,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         W.use           = W.use,
                         W               = W.cvfit,
                         beta0CV.co      = beta0CV.co,
-                        X.extra.FE.co.B = X.extra.FE.co.B,
+                        X.extra.FE.co.fit = X.extra.FE.co.fit,
                         X.Z.co          = X.Z.co,
                         X.Q.co          = X.Q.co,
                         X.gamma.co      = X.gamma.co,
@@ -2105,9 +2189,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         U.tr <- U.tr - X.tr[, , j] * beta[j]
                     }
                 }
-                if (force != 0) {
-                    U.tr <- U.tr - matrix(est.co$mu, TT, Ntr)
-                }
+                U.tr <- U.tr - matrix(est.co$mu, TT, Ntr) ## the constant
                 if (force %in% c(2, 3)) {
                     U.tr <- U.tr - matrix(est.co$xi, TT, Ntr, byrow = FALSE)
                 }
@@ -2115,9 +2197,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract gamma for treated (Layer 1)
                 if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
                     for (k_g in seq_along(est.co$gamma)) {
-                        gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                            est.co$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                            Zgamma.id[[k_g]], TT, Ntr)
+                        gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                            est.co$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
                         U.tr <- U.tr - gamma.fit.tr.k
                     }
                 }
@@ -2125,8 +2206,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 ## Subtract Type-B extra FE for treated (Layer 1)
                 if (length(typeB_idx) > 0) {
                     typeB.fit.tr <- .extract_and_apply_typeB_fe(
-                        est.co, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-                        typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                        est.co, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                        co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                         Zgamma.id, kappaQ.id,
                         TT, Nco, Ntr, p, r, force)
                     U.tr <- U.tr - typeB.fit.tr
@@ -2145,12 +2226,14 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                         r        = r,
                         force    = force,
                         rmCV.tr  = rmCV.tr,
-                        estCV.tr = estCV.tr,
+                        estCV.tr = if (r > r.most) lapply(estCV.tr, `[`, 0) else estCV.tr,
                         W.tr     = W.tr,
                         T.on     = T.on,
                         tr       = tr,
                         TT       = TT,
-                        Ntr      = Ntr
+                        Ntr      = Ntr,
+                        trends   = own.trends,
+                        labels   = own.labels
                     )
                 })
                 agg    <- .cfe_fold_scores(fold_results, !is.null(W.tr), norm.para)
@@ -2223,10 +2306,15 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             }
 
             MSPE.best <- .fect_cv_best(CV.out[, "MSPE"])
-            if (r > (T0.min - 1)) {
+            if (r > (T0.min.cv - 1)) {
                 message(" (r hits maximum)")
             }
             message("\n r* = ", r.cv, sep = "")
+            if (n.capped > 0) {
+                message(n.capped, " of the ", n.trial, " trial fits of the cross-validation ",
+                        "stopped at max.iteration = ", max.iteration, " rounds before they ",
+                        "converged, so their scores are approximate. Raise max.iteration.")
+            }
             message("\n")
         }
     } else {
@@ -2236,7 +2324,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     ## ---- Final fit with selected r.cv ----
     est.co.best <- complex_fe_ub(YY.co, Y0.co, X.co,
-        X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+        X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
         Zgamma.id, kappaQ.id,
         II.co, W.use, beta0, r.cv, force = force, tol, max.iteration,
         fit_init = fit.init.co)
@@ -2253,7 +2341,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             est.co.fect <- est.co.best
         } else {
             est.co.fect <- complex_fe_ub(YY.co, Y0.co, X.co,
-                X.extra.FE.co.B, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
+                X.extra.FE.co.fit, X.Z.co, X.Q.co, X.gamma.co, X.kappa.co,
                 Zgamma.id, kappaQ.id,
                 II.co, W.use, beta0, 0, force = force, tol, max.iteration)
         }
@@ -2317,9 +2405,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Subtract gamma for treated (Layer 1)
     if (!is.null(est.co.best$gamma) && length(est.co.best$gamma) > 0) {
         for (k_g in seq_along(est.co.best$gamma)) {
-            gamma.fit.tr.k <- .reconstruct_gamma_fit_tr(
-                est.co.best$gamma[[k_g]], X.Z.tr, X.gamma.tr[, , k_g, drop = FALSE],
-                Zgamma.id[[k_g]], TT, Ntr)
+            gamma.fit.tr.k <- .reconstruct_gamma_fit(
+                est.co.best$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
             U.tr <- U.tr - gamma.fit.tr.k
         }
     }
@@ -2327,8 +2414,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Subtract Type-B extra FE for treated (Layer 1)
     if (length(typeB_idx) > 0) {
         typeB.fit.tr <- .extract_and_apply_typeB_fe(
-            est.co.best, X.co, X.extra.FE.co.B, X.extra.FE.tr,
-            typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+            est.co.best, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+            co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
             Zgamma.id, kappaQ.id,
             TT, Nco, Ntr, p, r.cv, force)
         U.tr <- U.tr - typeB.fit.tr
@@ -2337,55 +2424,6 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Layer 2: estimate alpha, kappa, Type-A FE, lambda from pre-treatment
     ## Save Layer 1 residuals (before any Layer 2 subtractions)
     U.tr.L1 <- U.tr
-
-    has_kappa <- !is.null(est.co.best$kappa) && length(est.co.best$kappa) > 0
-
-    ## --- Helper: compute kappa_fit (TT x Ntr) from current residuals ---
-    .estimate_kappa_fit <- function(U.cur) {
-        kappa_fit <- matrix(0, TT, Ntr)
-        if (!has_kappa) return(kappa_fit)
-        for (k_k in seq_along(est.co.best$kappa)) {
-            q_cols <- kappaQ.id[[k_k]]
-            kappa_groups <- X.kappa.tr[1, , k_k]
-            unique_kgroups <- sort(unique(kappa_groups))
-            for (g_idx in seq_along(unique_kgroups)) {
-                g <- unique_kgroups[g_idx]
-                units_in_group <- which(kappa_groups == g)
-                Q.pre.list <- list()
-                U.pre.list <- list()
-                for (i_idx in seq_along(units_in_group)) {
-                    ii <- units_in_group[i_idx]
-                    pre_t <- which(pre[, ii])
-                    if (length(pre_t) > 0) {
-                        Q.mat <- matrix(0, length(pre_t), length(q_cols))
-                        for (jj in seq_along(q_cols)) {
-                            Q.mat[, jj] <- X.Q.tr[pre_t, ii, q_cols[jj]]
-                        }
-                        Q.pre.list[[length(Q.pre.list) + 1]] <- Q.mat
-                        U.pre.list[[length(U.pre.list) + 1]] <- U.cur[pre_t, ii]
-                    }
-                }
-                if (length(U.pre.list) > 0) {
-                    Q.pre.all <- do.call(rbind, Q.pre.list)
-                    U.pre.all <- unlist(U.pre.list)
-                    if (length(U.pre.all) > length(q_cols)) {
-                        kappa.hat <- try(solve(t(Q.pre.all) %*% Q.pre.all) %*%
-                            t(Q.pre.all) %*% U.pre.all, silent = TRUE)
-                        if (!"try-error" %in% class(kappa.hat)) {
-                            for (ii in units_in_group) {
-                                Q.full <- matrix(0, TT, length(q_cols))
-                                for (jj in seq_along(q_cols)) {
-                                    Q.full[, jj] <- X.Q.tr[, ii, q_cols[jj]]
-                                }
-                                kappa_fit[, ii] <- kappa_fit[, ii] + Q.full %*% kappa.hat
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return(kappa_fit)
-    }
 
     ## --- Helper: compute alpha (Ntr x 1) from current residuals ---
     .estimate_alpha <- function(U.cur) {
@@ -2397,27 +2435,6 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             U.pre.l <- split(U.pre.v, id.tr.pre.v)
             return(as.matrix(sapply(U.pre.l, mean)))
         }
-    }
-
-    ## --- Helper: estimate Type-A extra FE fit (TT x Ntr) from residuals ---
-    .estimate_typeA_fit <- function(U.cur) {
-        fe_fit <- matrix(0, TT, Ntr)
-        if (length(typeA_idx) == 0) return(fe_fit)
-        for (k_a in typeA_idx) {
-            ## per cell: a level's effect is the mean pre-treatment
-            ## residual of the cells with that label, applied to every
-            ## cell with that label (#171)
-            labels.tr <- matrix(X.extra.FE.tr[, , k_a], TT, Ntr)
-            unique_levels <- sort(unique(stats::na.omit(c(labels.tr))))
-            for (g in unique_levels) {
-                in_level <- !is.na(labels.tr) & labels.tr == g
-                pre_vals <- U.cur[in_level & pre]
-                if (length(pre_vals) > 0) {
-                    fe_fit[in_level] <- fe_fit[in_level] + mean(pre_vals)
-                }
-            }
-        }
-        return(fe_fit)
     }
 
     ## --- Helper: estimate lambda fit (TT x Ntr) from residuals ---
@@ -2449,7 +2466,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         } else {
             lam <- matrix(NA, ncol_f, Ntr)
             test <- try(
-                for (i.tr in 1:Ntr) {
+                for (i.tr in which(T0 > 0)) {
                     F.pre <- as.matrix(F.hat.aug[time.pre[[i.tr]], , drop = FALSE])
                     lam[, i.tr] <- solve(t(F.pre) %*% F.pre) %*%
                         t(F.pre) %*% as.matrix(U.cur[time.pre[[i.tr]], i.tr])
@@ -2464,150 +2481,42 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         return(list(fit = fit, lambda = lam_mat, ok = TRUE))
     }
 
-    ## ============================================================
-    ## Block coordinate descent: jointly estimate all unit-specific
-    ## parameters (alpha, kappa, Type-A FE, lambda) from
-    ## pre-treatment residuals. Mirrors C++ cfe_iter logic.
-    ## ============================================================
     has_alpha  <- force %in% c(1, 3)
-    has_typeA  <- length(typeA_idx) > 0
     has_factor <- r.cv > 0
+    alpha.tr   <- matrix(0, Ntr, 1)
+    lambda.tr  <- NULL
 
-    ## Build augmented factor matrix (factors + intercept for alpha)
+    ## The factors, with a last column of ones for the unit effects: these are
+    ## then the last loading.
     F.hat.aug <- NULL
     if (has_factor) {
         F.hat.aug <- as.matrix(est.co.best$factor)
         if (has_alpha) F.hat.aug <- cbind(F.hat.aug, rep(1, TT))
     }
 
-    ## Initialize all component fits to zero
-    ## NOTE: When has_factor && has_alpha, alpha is embedded in lambda_fit
-    ## (via the augmented intercept column in F.hat.aug). In that case,
-    ## alpha_mat is NOT used in residual computation to avoid double subtraction.
-    ## alpha_mat is only used when has_alpha && !has_factor.
-    alpha_mat  <- matrix(0, TT, Ntr)   ## alpha broadcast to TT x Ntr
-    kappa_fit  <- matrix(0, TT, Ntr)
-    typeA_fit  <- matrix(0, TT, Ntr)
-    lambda_fit <- matrix(0, TT, Ntr)   ## F %*% t(lambda), includes alpha when augmented
-    alpha.tr   <- matrix(0, Ntr, 1)
-    lambda.tr  <- NULL
-    lambda.co  <- NULL
-
-    ## When has_factor && has_alpha, alpha lives inside lambda_fit.
-    ## alpha_mat is separate only when !has_factor.
-    alpha_in_lambda <- has_factor && has_alpha
-
-    n_components <- has_kappa + has_typeA + (has_factor || has_alpha)
-
-    if (n_components >= 2) {
-        ## Multiple components: iterate to convergence
-        max_iter_bcd <- 100
-        tol_bcd <- 1e-8
-
-        for (iter_bcd in 1:max_iter_bcd) {
-            old_kappa  <- kappa_fit
-            old_typeA  <- typeA_fit
-            old_alpha  <- alpha_mat
-            old_lambda <- lambda_fit
-
-            ## Step 1: estimate kappa from residual
-            if (has_kappa) {
-                if (alpha_in_lambda) {
-                    resid <- U.tr.L1 - typeA_fit - lambda_fit
-                } else {
-                    resid <- U.tr.L1 - alpha_mat - typeA_fit - lambda_fit
-                }
-                kappa_fit <- .estimate_kappa_fit(resid)
-            }
-
-            ## Step 2: estimate Type-A FE from residual
-            if (has_typeA) {
-                if (alpha_in_lambda) {
-                    resid <- U.tr.L1 - kappa_fit - lambda_fit
-                } else {
-                    resid <- U.tr.L1 - alpha_mat - kappa_fit - lambda_fit
-                }
-                typeA_fit <- .estimate_typeA_fit(resid)
-            }
-
-            ## Step 3: estimate alpha (+lambda if r.cv > 0)
-            if (has_factor) {
-                ## alpha embedded in augmented F.hat → lambda_fit includes alpha
-                resid <- U.tr.L1 - kappa_fit - typeA_fit
-                result <- .estimate_lambda_fit(resid, F.hat.aug)
-                if (!result$ok) {
-                    stop(sprintf("The treated units' factor loadings cannot be estimated: the estimated factors are collinear over the pre-treatment periods (too few distinct control units or pre-treatment periods for r = %d). Try a smaller r.", r.cv), call. = FALSE)
-                }
-                lambda_fit <- result$fit
-                lambda.tr <- result$lambda
-                if (has_alpha) {
-                    alpha.tr <- as.matrix(lambda.tr[, ncol(F.hat.aug), drop = FALSE])
-                    ## Do NOT update alpha_mat — alpha is inside lambda_fit
-                }
-            } else if (has_alpha) {
-                resid <- U.tr.L1 - kappa_fit - typeA_fit
-                alpha.tr <- .estimate_alpha(resid)
-                alpha_mat <- matrix(alpha.tr, TT, Ntr, byrow = TRUE)
-            }
-
-            ## Check convergence of all components
-            delta <- max(
-                max(abs(kappa_fit  - old_kappa)),
-                max(abs(typeA_fit  - old_typeA)),
-                if (alpha_in_lambda) 0 else max(abs(alpha_mat - old_alpha)),
-                max(abs(lambda_fit - old_lambda))
-            )
-            if (delta < tol_bcd) break
-        }
+    if (own.terms) {
+        result <- .fect_treated_fit(
+            U.tr.L1, pre, if (has_factor) F.hat.aug else if (has_alpha) matrix(1, TT, 1),
+            own.trends, own.labels)
+    } else if (has_factor) {
+        result <- .estimate_lambda_fit(U.tr.L1, F.hat.aug)
+    } else if (has_alpha) {
+        alpha.tr <- .estimate_alpha(U.tr.L1)
+        result <- list(fit = matrix(alpha.tr, TT, Ntr, byrow = TRUE), ok = TRUE)
     } else {
-        ## Single component (or none): one-pass estimation
-        if (has_kappa) {
-            kappa_fit <- .estimate_kappa_fit(U.tr.L1)
-        }
-        if (has_factor) {
-            resid <- U.tr.L1 - kappa_fit - typeA_fit
-            result <- .estimate_lambda_fit(resid, F.hat.aug)
-            if (!result$ok) {
-                stop(sprintf("The treated units' factor loadings cannot be estimated: the estimated factors are collinear over the pre-treatment periods (too few distinct control units or pre-treatment periods for r = %d). Try a smaller r.", r.cv), call. = FALSE)
-            }
-            lambda_fit <- result$fit
-            lambda.tr <- result$lambda
-            if (has_alpha) {
-                alpha.tr <- as.matrix(lambda.tr[, ncol(F.hat.aug), drop = FALSE])
-            }
-        } else if (has_alpha) {
-            resid <- U.tr.L1 - kappa_fit - typeA_fit
-            alpha.tr <- .estimate_alpha(resid)
-            alpha_mat <- matrix(alpha.tr, TT, Ntr, byrow = TRUE)
-        }
-        if (has_typeA) {
-            if (alpha_in_lambda) {
-                resid <- U.tr.L1 - kappa_fit - lambda_fit
-            } else {
-                resid <- U.tr.L1 - alpha_mat - kappa_fit - lambda_fit
-            }
-            typeA_fit <- .estimate_typeA_fit(resid)
-        }
+        result <- list(fit = matrix(0, TT, Ntr), ok = TRUE)
+    }
+    if (has_factor && !result$ok) {
+        stop(sprintf("The treated units' factor loadings cannot be estimated: the estimated factors are collinear over the pre-treatment periods (too few distinct control units or pre-treatment periods for r = %d). Try a smaller r.", r.cv), call. = FALSE)
+    }
+    if (has_factor || own.terms) {
+        if (has_alpha) alpha.tr <- result$lambda[, r.cv + 1, drop = FALSE]
+        if (has_factor) lambda.tr <- result$lambda[, seq_len(r.cv), drop = FALSE]
     }
 
     ## Final residual = treatment effect
-    if (alpha_in_lambda) {
-        ## alpha is inside lambda_fit — don't subtract alpha_mat
-        U.tr <- U.tr.L1 - kappa_fit - typeA_fit - lambda_fit
-    } else {
-        U.tr <- U.tr.L1 - alpha_mat - kappa_fit - typeA_fit - lambda_fit
-    }
-    eff <- U.tr
+    eff <- U.tr <- U.tr.L1 - result$fit
 
-    ## Extract clean lambda.tr (remove alpha column if embedded)
-    if (has_factor && has_alpha && !is.null(lambda.tr)) {
-        alpha.tr <- as.matrix(lambda.tr[, ncol(F.hat.aug), drop = FALSE])
-        lambda.tr <- lambda.tr[, 1:r.cv, drop = FALSE]
-    } else if (has_factor && !is.null(lambda.tr)) {
-        ## lambda.tr already clean
-    } else {
-        lambda.tr <- NULL
-    }
     lambda.co <- if (has_factor) est.co.best$lambda else NULL
 
     ## Implied weights
@@ -2615,8 +2524,25 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         wgt.implied <- .fect_nt_implied_weights(est.co.best$lambda, lambda.tr)
     }
 
-    ## r=0 path (for equivalence test baseline — uses FE-only model)
-    if (force %in% c(1, 3)) {
+    ## The fit without factors, the baseline of the equivalence test. Before 2.5.4
+    ## it left out the terms on Z and Q and the extra effects of the treated units.
+    if (boot == FALSE && r.cv > 0) {
+        for (k_g in seq_along(est.co.fect$gamma)) {
+            U.tr.r0 <- U.tr.r0 - .reconstruct_gamma_fit(
+                est.co.fect$gamma[[k_g]], X.Z.tr, Zgamma.id[[k_g]])
+        }
+        if (length(typeB_idx) > 0) {
+            U.tr.r0 <- U.tr.r0 - .extract_and_apply_typeB_fe(
+                est.co.fect, X.co, X.extra.FE.co.fit, X.extra.FE.tr,
+                co_sets, typeB_idx, X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
+                Zgamma.id, kappaQ.id,
+                TT, Nco, Ntr, p, 0, force)
+        }
+    }
+    if (boot == FALSE && own.terms) {
+        U.tr.r0 <- U.tr.r0 - .fect_treated_fit(
+            U.tr.r0, pre, if (has_alpha) matrix(1, TT, 1), own.trends, own.labels)$fit
+    } else if (force %in% c(1, 3)) {
         if (boot == FALSE) {
             if ((max(T0) == T0.min) & pre.block) {
                 alpha.tr.r0 <- as.matrix(colMeans(as.matrix(U.tr.r0[1:T0.min, ])))
@@ -2629,9 +2555,10 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         }
     }
     if (boot == FALSE) {
-        eff.r0 <- U.tr.r0
+        eff.r0 <- if (r.cv == 0) eff else U.tr.r0
     }
 
+    fit.tr <- as.matrix(Y.tr - eff) ## also where the outcome is missing (Y.tr is 0)
     if (0 %in% I.tr) {
         eff[which(I.tr == 0)] <- 0
         if (boot == FALSE) {
@@ -2745,6 +2672,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         beta <- NA
     }
 
+    tr.unit <- tr
     ## 1. estimated att and counterfactuals
     if (boot == FALSE) {
         Y.ct.equiv <- Y.ct.r0
@@ -2762,13 +2690,23 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     if (0 %in% I) {
         eff[which(I == 0)] <- NA
     }
+
+    ## the effects of a treated unit without pre-treatment outcomes
+    eff[is.nan(eff)] <- NA
+
+    ## From here on D is the treatment itself, so that the averages take the
+    ## treated cells only. They differ when treatment switches off: D.ever is
+    ## 1 in the periods after it, too.
+    D.ever <- D
+    D <- D.obs
+
     complete.index <- which(!is.na(eff))
     att.avg <- sum(eff[complete.index] * D[complete.index]) / (sum(D[complete.index]))
     marginal <- NULL
 
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         att.avg.balance <- sum(eff[complete.index2] * D[complete.index2]) / (sum(D[complete.index2]))
     }
 
@@ -2807,31 +2745,23 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## 2. rmse for treated units' observations under control
     if (binary == 0) {
         tr <- which(apply(D, 2, sum) > 0)
-        tr.co <- which((as.matrix(1 - D[, tr]) * as.matrix(II[, tr])) == 1)
+        ## the cells before treatment, on which the loadings are fitted
+        tr.co <- which((as.matrix(1 - D.ever[, tr]) * as.matrix(II[, tr])) == 1)
         eff.tr <- as.matrix(eff[, tr])
         v.eff.tr <- eff.tr[tr.co]
         rmse <- sqrt(mean(v.eff.tr^2, na.rm = TRUE))
     }
 
     ## 3. unbalanced output
+    ## Y.ct.full: the fitted values in every cell, with the covariates at 0
+    ## where the outcome is missing, as for the other fits. Before 2.5.4 such
+    ## a cell of a treated unit held 0, and with factors the never-treated
+    ## units' columns held only the factor part.
     Y.ct.full <- Y.ct
-    ## Stage 2: populate Y.ct.full at control positions on the GSC path.
-    ## On the IFE-EM (notyettreated) path EM imputation already fills in
-    ## masked control positions, so user-space rolling CV can read off
-    ## fit$Y.ct.full there. On GSC the residual recipe `Y.co - residuals`
-    ## leaves NA at masked positions because Y.co is NA. Overwriting with
-    ## the model-implied F * t(lambda_co) closes that gap. ATT, gap, and
-    ## est.avg are computed from treated units only and are unaffected.
-    if (method == "ife" &&
-        !is.null(est.co.best$factor) &&
-        !is.null(est.co.best$lambda)) {
-        F.hat.ctf     <- as.matrix(est.co.best$factor)
-        Lambda.co.ctf <- as.matrix(est.co.best$lambda)
-        if (ncol(F.hat.ctf) > 0 &&
-            ncol(F.hat.ctf) == ncol(Lambda.co.ctf) &&
-            nrow(F.hat.ctf) == TT && nrow(Lambda.co.ctf) == Nco) {
-            Y.ct.full[, co] <- F.hat.ctf %*% t(Lambda.co.ctf)
-        }
+    Y.ct.full[, tr.unit] <- fit.tr * (if (is.null(norm.para)) 1 else norm.para[1])
+    if (is.matrix(est.co.best$fit) && identical(dim(est.co.best$fit), dim(Y.ct.co))) {
+        ## (the solver for complete panels returns no fit, and has no gaps)
+        Y.ct.full[, co] <- est.co.best$fit
     }
     res.full <- Y - Y.ct
     if (0 %in% I) {
@@ -2965,7 +2895,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 balance.att.placebo <- balance.att[balance.placebo.pos]
             } else {
                 balance.placebo.pos <- which(balance.time >= placebo.period[1] & balance.time <= placebo.period[2])
-                balance.att.placebo <- sum(balance.att[balance.placebo.pos] * balance.count[balance.placebo.pos]) / sum(balance.count[balance.placebo.pos])
+                balance.att.placebo <- .range_average(balance.att[balance.placebo.pos], balance.count[balance.placebo.pos])
             }
         }
     }
@@ -2977,7 +2907,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             att.placebo <- att.on[placebo.pos]
         } else {
             placebo.pos <- which(time.on >= placebo.period[1] & time.on <= placebo.period[2])
-            att.placebo <- sum(att.on[placebo.pos] * count.on[placebo.pos]) / sum(count.on[placebo.pos])
+            att.placebo <- .range_average(att.on[placebo.pos], count.on[placebo.pos])
         }
 
         if (!is.null(W)) {
@@ -2986,7 +2916,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 att.placebo.W <- att.on.W[placebo.pos.W]
             } else {
                 placebo.pos.W <- which(time.on.W >= placebo.period[1] & time.on.W <= placebo.period[2])
-                att.placebo.W <- sum(att.on.sum.W[placebo.pos.W]) / sum(W.on.sum[placebo.pos.W])
+                att.placebo.W <- .range_ratio(att.on.sum.W[placebo.pos.W], W.on.sum[placebo.pos.W])
             }
         }
     }
@@ -3074,7 +3004,11 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
             att.carryover <- att.off[carryover.pos]
         } else {
             carryover.pos <- which(time.off >= carryover.period[1] & time.off <= carryover.period[2])
-            att.carryover <- sum(att.off[carryover.pos] * count.off[carryover.pos]) / sum(count.off[carryover.pos])
+            att.carryover <- .range_average(att.off[carryover.pos], count.off[carryover.pos])
+        }
+        if (!is.null(W)) {
+            in.window <- which(time.off.W >= min(carryover.period) & time.off.W <= max(carryover.period))
+            att.carryover.W <- .range_ratio(att.off.sum.W[in.window], W.off.sum[in.window])
         }
     }
 
@@ -3189,7 +3123,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                 } else {
                     placebo.pos.sub <- which(time.on.sub >= placebo.period[1] & time.on.sub <= placebo.period[2])
                     if (length(placebo.pos.sub) > 0) {
-                        att.placebo.sub <- sum(att.on.sub[placebo.pos.sub] * count.on.sub[placebo.pos.sub]) / sum(count.on.sub[placebo.pos.sub])
+                        att.placebo.sub <- .range_average(att.on.sub[placebo.pos.sub], count.on.sub[placebo.pos.sub])
                     } else {
                         att.placebo.sub <- NULL
                     }
@@ -3253,7 +3187,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
                     } else {
                         carryover.pos.sub <- which(time.off.sub >= carryover.period[1] & time.off.sub <= carryover.period[2])
                         if (length(carryover.pos.sub) > 0) {
-                            att.carryover.sub <- sum(att.off.sub[carryover.pos.sub] * count.off.sub[carryover.pos.sub]) / sum(count.off.sub[carryover.pos.sub])
+                            att.carryover.sub <- .range_average(att.off.sub[carryover.pos.sub], count.off.sub[carryover.pos.sub])
                         } else {
                             att.carryover.sub <- NULL
                         }
@@ -3291,6 +3225,7 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         Y.ct.full = Y.ct.full,
         Y = Y,
         D = D,
+        X = X, ## the covariate values, as the other estimators return them
         tr = tr,
         co = co,
         eff = eff,
@@ -3422,6 +3357,9 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
         if (!is.null(placebo.period) && placeboTest == 1) {
             out <- c(out, list(att.placebo.W = att.placebo.W))
         }
+        if (!is.null(carryover.period) && carryoverTest == 1 && hasRevs == 1) {
+            out <- c(out, list(att.carryover.W = att.carryover.W))
+        }
     }
 
     if (!is.null(balance.period)) {
@@ -3506,57 +3444,226 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 ## Helper functions for CFE nevertreated path
 ## ====================================================================
 
-## Reconstruct gamma fitted values for treated units using co-estimated gamma
-## gamma_coef: coefficient matrix from C++ Gamma(), n_groups x n_z_per_gamma
-## X.Z.tr: TT x Ntr x n_z array
-## gamma_groups_mat: TT x Ntr x 1 array (or TT x Ntr matrix via drop)
-## z_cols: integer vector of which Z columns belong to this gamma
-## Returns: TT x Ntr matrix
-.reconstruct_gamma_fit_tr <- function(gamma_coef, X.Z.tr, gamma_groups_arr,
-                                       z_cols, TT, Ntr) {
-    ## gamma_groups_arr: TT x Ntr x 1 array (from X.gamma.tr[,,k,drop=FALSE])
-    ## extract the TT x Ntr matrix
-    if (length(dim(gamma_groups_arr)) == 3) {
-        gamma_groups_mat <- gamma_groups_arr[, , 1, drop = FALSE]
-        dim(gamma_groups_mat) <- dim(gamma_groups_mat)[1:2]
-    } else {
-        gamma_groups_mat <- gamma_groups_arr
-    }
-    if (is.null(dim(gamma_groups_mat))) {
-        gamma_groups_mat <- matrix(gamma_groups_mat, nrow = TT, ncol = Ntr)
-    }
-    gamma_groups <- gamma_groups_mat[, 1]  ## all units share same time grouping
-    unique_groups <- sort(unique(gamma_groups))
+## Least squares for the treated units' own terms, all at once, on their untreated
+## outcomes. (Before 2.5.4 the terms were estimated in turns, each trend as if the
+## others were not there, for at most 100 rounds.)
+## U: TT x Ntr residuals from the control units' fit
+## pre: TT x Ntr, TRUE at the untreated cells to use
+## own: TT x m, the regressors with one coefficient per unit (factors, constant), or NULL
+## trends: list(group = each unit's kappa group, Q = TT x q)
+## labels: TT x Ntr matrices; the cells with the same label share an effect
+## Returns fit (TT x Ntr; NA for a unit without untreated outcomes when `own` is
+## given), lambda (Ntr x m, the coefficients on `own`), and ok (FALSE when `own`
+## is collinear over a unit's untreated periods). With `check` (TT x Ntr, TRUE at
+## held-out cells) also `known`, TRUE at those whose fit the cells in `pre`
+## determine: another period says nothing about a region's effect in this one.
+.fect_treated_fit <- function(U, pre, own, trends, labels, check = NULL) {
+    TT <- nrow(U)
+    Ntr <- ncol(U)
+    known <- check
+    m <- NCOL(own) * !is.null(own)
+    constant <- m > 0 && all(own[, m] == 1)
 
-    fit <- matrix(0, TT, Ntr)
-
-    ## Extract Z values for treated (time-invariant, take t=1)
-    Z.tr.sub <- matrix(0, Ntr, length(z_cols))
-    for (j in seq_along(z_cols)) {
-        Z.tr.sub[, j] <- X.Z.tr[1, , z_cols[j]]
-    }
-
-    for (g_idx in seq_along(unique_groups)) {
-        t_in_group <- which(gamma_groups == unique_groups[g_idx])
-        if (g_idx <= nrow(gamma_coef)) {
-            coef_g <- gamma_coef[g_idx, , drop = FALSE]  ## 1 x n_z
-            contribution <- Z.tr.sub %*% t(coef_g)  ## Ntr x 1
-            for (tt in t_in_group) {
-                fit[tt, ] <- c(contribution)
+    ## alone[[i]]: regressors whose coefficients are unit i's alone; joint[[i]]:
+    ## those shared with other units, whose coefficients are number at[[i]]
+    alone <- rep(list(if (m > 0) own else matrix(0, TT, 0)), Ntr)
+    joint <- rep(list(matrix(0, TT, 0)), Ntr)
+    at <- rep(list(integer(0)), Ntr)
+    back <- list() ## each unit's trends, to put the constant back that centering moves
+    n <- 0L
+    for (k in trends) {
+        ## a basis of the trends, around their mean when the units' constant, or
+        ## labels that lie within the kappa groups, absorb what this moves (also at
+        ## the cells to predict: a treated cell can share its label with units of
+        ## another kappa group)
+        absorb <- constant || any(vapply(labels, function(lab) {
+            has <- which(!is.na(lab))
+            !anyNA(lab[pre]) &&
+                !anyDuplicated(unique(cbind(lab[has], k$group[col(lab)[has]]))[, 1])
+        }, logical(1)))
+        center <- if (absorb) colMeans(k$Q) else numeric(ncol(k$Q))
+        Q <- sweep(k$Q, 2, center)
+        size <- sqrt(colSums(Q^2))
+        some <- size > 1e-9 * sqrt(colSums(k$Q^2))
+        dec <- svd(sweep(Q[, some, drop = FALSE], 2, size[some], "/"))
+        keep <- dec$d > 1e-10
+        Q <- dec$u[, keep, drop = FALSE]
+        mean.of <- drop((center[some] / size[some]) %*% dec$v[, keep, drop = FALSE] %*%
+                        diag(1 / dec$d[keep], sum(keep)))
+        for (g in split(seq_len(Ntr), k$group)) {
+            ## too few outcomes for a loading: none, as for the units of the fit
+            if (ncol(Q) == 0 || sum(pre[, g]) <= ncol(k$Q)) {
+                ## (a loading that only the held-out cells allow for is not known)
+                if (!is.null(check) && sum((pre | check)[, g]) > ncol(k$Q)) known[, g] <- FALSE
+                next
             }
+            for (i in g) {
+                if (length(g) == 1) {
+                    cols <- ncol(alone[[i]]) + seq_len(ncol(Q))
+                    alone[[i]] <- cbind(alone[[i]], Q)
+                    back[[length(back) + 1L]] <- list(i = i, alone = TRUE, cols = cols, mean = mean.of)
+                } else {
+                    joint[[i]] <- cbind(joint[[i]], Q)
+                    at[[i]] <- c(at[[i]], n + seq_len(ncol(Q)))
+                    back[[length(back) + 1L]] <- list(i = i, alone = FALSE, cols = n + seq_len(ncol(Q)), mean = mean.of)
+                }
+            }
+            if (length(g) > 1) n <- n + ncol(Q)
         }
     }
-    return(fit)
+    for (lab in labels) {
+        level <- unique(stats::na.omit(lab[pre]))
+        if (!is.null(check)) known <- known & (is.na(lab) | lab %in% level)
+        for (i in seq_len(Ntr)) {
+            l <- match(lab[, i], level)
+            use <- unique(l[!is.na(l)])
+            joint[[i]] <- cbind(joint[[i]], outer(l, use, function(a, b) as.numeric(!is.na(a) & a == b)))
+            at[[i]] <- c(at[[i]], n + use)
+        }
+        n <- n + length(level)
+    }
+
+    rows <- lapply(seq_len(Ntr), function(i) which(pre[, i]))
+    dec <- lapply(seq_len(Ntr), function(i)
+        if (ncol(alone[[i]]) > 0 && length(rows[[i]]) > 0) qr(alone[[i]][rows[[i]], , drop = FALSE]))
+    ok <- m == 0 || all(vapply(which(lengths(rows) > 0), function(i)
+        qr(own[rows[[i]], , drop = FALSE])$rank == m, logical(1)))
+
+    ## The shared coefficients: least squares on what a unit's own regressors
+    ## leave, for one set of units that share coefficients after the other.
+    shared <- numeric(n)
+    left <- function(i, x) if (is.null(dec[[i]]) || length(x) == 0) x else qr.resid(dec[[i]], x)
+    ## spans(x)(z): is each row of z a combination of the rows of x? (`size`: the length of the
+    ## columns before anything was taken out of them, so what is left can be
+    ## rounding error)
+    spans <- function(x, size) {
+        size[size == 0] <- 1
+        s <- svd(sweep(x, 2, size, "/"), nu = 0)
+        v <- s$v[, s$d > 1e-7, drop = FALSE]
+        function(z) {
+            z <- sweep(z, 2, size, "/")
+            rowSums((z - tcrossprod(z %*% v, v))^2) <= 1e-12 * pmax(rowSums(z^2), 1)
+        }
+    }
+    ## what a unit's own regressors leave of its shared ones at its held-out cells
+    if (!is.null(check)) {
+        rest <- vector("list", Ntr)
+        for (i in which(colSums(known) > 0)) {
+            at.i <- which(known[, i])
+            rest[[i]] <- joint[[i]][at.i, , drop = FALSE]
+            if (ncol(alone[[i]]) == 0) next
+            if (is.null(dec[[i]])) {
+                known[, i] <- FALSE
+                next
+            }
+            a <- alone[[i]][at.i, , drop = FALSE]
+            x <- alone[[i]][rows[[i]], , drop = FALSE]
+            if (ncol(rest[[i]]) > 0) {
+                b <- qr.coef(dec[[i]], joint[[i]][rows[[i]], , drop = FALSE])
+                b[is.na(b)] <- 0
+                rest[[i]] <- rest[[i]] - a %*% b
+            }
+            known[at.i, i] <- spans(x, sqrt(colSums(x^2)))(a)
+            rest[[i]] <- rest[[i]][known[at.i, i], , drop = FALSE]
+        }
+    }
+    set <- seq_len(Ntr)
+    repeat {
+        low <- rep(Inf, n)
+        for (i in seq_len(Ntr)) low[at[[i]]] <- pmin(low[at[[i]]], set[i])
+        new <- vapply(seq_len(Ntr), function(i) min(set[i], low[at[[i]]]), numeric(1))
+        if (identical(new, as.numeric(set))) break
+        set <- new
+    }
+    for (g in split(seq_len(Ntr), set)) {
+        cols <- unique(unlist(at[g]))
+        if (length(cols) == 0) next
+        ## A unit has values in few of the columns. The rows of units with the same
+        ## ones are first turned into at most one row per column (by QR, which
+        ## keeps the least-squares problem), so many units cost little.
+        full <- numeric(length(cols))
+        x <- y <- list()
+        key <- vapply(at[g], function(a) paste(sort(a), collapse = " "), "")
+        for (same in split(g, key)) {
+            its <- sort(at[[same[1]]])
+            z <- lapply(same, function(i) joint[[i]][rows[[i]], order(at[[i]]), drop = FALSE])
+            to <- match(its, cols)
+            for (v in z) full[to] <- full[to] + colSums(v^2)
+            z <- do.call(rbind, Map(left, same, z))
+            v <- unlist(lapply(same, function(i) left(i, U[rows[[i]], i])))
+            if (nrow(z) > ncol(z)) {
+                d <- qr(z, LAPACK = TRUE)
+                v <- qr.qty(d, v)[seq_len(ncol(z))]
+                z <- qr.R(d)[, order(d$pivot), drop = FALSE]
+            }
+            wide <- matrix(0, nrow(z), length(cols))
+            wide[, to] <- z
+            x[[length(x) + 1L]] <- wide
+            y[[length(y) + 1L]] <- v
+        }
+        full <- sqrt(full)
+        x <- do.call(rbind, x)
+        y <- unlist(y)
+        if (!is.null(check)) {
+            ask <- g[vapply(rest[g], NROW, integer(1)) > 0]
+            if (length(ask) > 0) spanned <- spans(x, full)
+            for (i in ask) {
+                z <- matrix(0, nrow(rest[[i]]), length(cols))
+                z[, match(at[[i]], cols)] <- rest[[i]]
+                known[which(known[, i]), i] <- spanned(z)
+            }
+        }
+        size <- sqrt(colSums(x^2))
+        use <- which(size > 1e-7 * full) ## the others are absorbed by `alone`
+        if (length(use) == 0) next
+        b <- qr.coef(qr(sweep(x[, use, drop = FALSE], 2, size[use], "/")), y) / size[use]
+        shared[cols[use]] <- ifelse(is.na(b), 0, b)
+    }
+
+    fit <- matrix(0, TT, Ntr)
+    lambda <- matrix(NA_real_, Ntr, m)
+    coefs <- vector("list", Ntr)
+    for (i in seq_len(Ntr)) {
+        fit[, i] <- joint[[i]] %*% shared[at[[i]]]
+        if (ncol(alone[[i]]) == 0) next
+        if (is.null(dec[[i]])) {
+            fit[, i] <- NA
+            next
+        }
+        b <- qr.coef(dec[[i]], (U[, i] - fit[, i])[rows[[i]]])
+        b[is.na(b)] <- 0
+        coefs[[i]] <- b
+        fit[, i] <- fit[, i] + alone[[i]] %*% b
+        if (m > 0) lambda[i, ] <- b[seq_len(m)]
+    }
+    if (constant) {
+        for (b in back) {
+            v <- if (b$alone) coefs[[b$i]][b$cols] else shared[b$cols]
+            if (length(v) > 0) lambda[b$i, m] <- lambda[b$i, m] - sum(b$mean * v)
+        }
+    }
+    list(fit = fit, lambda = lambda, ok = ok, known = known)
+}
+
+## Reconstruct gamma fitted values from the co-estimated gamma
+## gamma_coef: TT x n_z_per_gamma matrix from C++ gamma_part(): one row per
+## period, equal within a block of periods. (Before 2.5.4 the rows were read as
+## one per block, so each block got the coefficients of an early period.)
+## X.Z: TT x N x n_z array, the same in every period
+## z_cols: integer vector of which Z columns belong to this gamma
+## Returns: TT x N matrix
+.reconstruct_gamma_fit <- function(gamma_coef, X.Z, z_cols) {
+    as.matrix(gamma_coef) %*% matrix(X.Z[1, , z_cols], nrow = length(z_cols), byrow = TRUE)
 }
 
 ## Reconstruct kappa fitted values
-## kappa_coef: coefficient matrix from C++ Kappa()
+## kappa_coef: coefficient matrix of the trends (`kappa` in the C++ fit)
 ## X.Q: TT x N x n_q array
 ## kappa_groups_mat: from X.kappa[,,k] -- unit-level grouping
 ## q_cols: integer vector
 ## Returns: TT x N matrix
 .reconstruct_kappa_fit <- function(kappa_coef, X.Q, kappa_groups_mat, q_cols, TT, N) {
-    ## kappa_coef: q x N matrix from C++ Kappa().t() — each column is a unit's
+    ## kappa_coef: q x N matrix: each column is a unit's
     ## kappa coefficients (q basis dimensions); units in the same group share
     ## identical columns.
     ## kappa_groups_mat may be a TT x N x 1 array (from X.kappa[,,k,drop=FALSE])
@@ -3599,8 +3706,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
 ## Extract Type-B FE from co estimation and apply to treated
 ## Returns: TT x Ntr matrix of Type-B FE fitted values for treated
-.extract_and_apply_typeB_fe <- function(est.co, X.co, X.extra.FE.co.B,
-                                         X.extra.FE.tr, typeB_idx,
+.extract_and_apply_typeB_fe <- function(est.co, X.co, X.extra.FE.co.fit,
+                                         X.extra.FE.tr, co_sets, typeB_idx,
                                          X.Z.co, X.gamma.co, X.Q.co, X.kappa.co,
                                          Zgamma.id, kappaQ.id,
                                          TT, Nco, Ntr, p, r, force) {
@@ -3619,10 +3726,8 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
     ## Add gamma for co
     if (!is.null(est.co$gamma) && length(est.co$gamma) > 0) {
         for (k_g in seq_along(est.co$gamma)) {
-            gamma.fit.co.k <- .reconstruct_gamma_fit_tr(
-                est.co$gamma[[k_g]], X.Z.co,
-                X.gamma.co[, , k_g, drop = FALSE],
-                Zgamma.id[[k_g]], TT, Nco)
+            gamma.fit.co.k <- .reconstruct_gamma_fit(
+                est.co$gamma[[k_g]], X.Z.co, Zgamma.id[[k_g]])
             fit_no_fe.co <- fit_no_fe.co + gamma.fit.co.k
         }
     }
@@ -3643,25 +3748,43 @@ fect_nevertreated <- function(Y, # Outcome variable, (T*N) matrix
 
     fe_fit.co <- est.co$fit - fit_no_fe.co  ## TT x Nco: extra FE contribution
 
-    ## For each Type-B FE dimension, compute group means and apply to treated
-    typeB.fit.tr <- matrix(0, TT, Ntr)
-    ## per cell: a level's effect is the mean of the control cells with
-    ## that label, applied to every treated cell with that label (NA at
-    ## absent cells; #171)
-    for (k_b_idx in seq_along(typeB_idx)) {
-        k <- typeB_idx[k_b_idx]
-        labels.co <- matrix(X.extra.FE.co.B[, , k_b_idx], TT, Nco)
-        labels.tr <- matrix(X.extra.FE.tr[, , k], TT, Ntr)
-        levels.all <- sort(unique(stats::na.omit(c(labels.co))))
-
-        for (g in levels.all) {
-            co_mask <- !is.na(labels.co) & labels.co == g
-            tr_mask <- !is.na(labels.tr) & labels.tr == g
-            if (any(tr_mask) && any(co_mask)) {
-                fe_val <- mean(fe_fit.co[co_mask])
-                typeB.fit.tr[tr_mask] <- typeB.fit.tr[tr_mask] + fe_val
-            }
+    ## Split the contribution into one effect per level of each dimension in the
+    ## fit (`co_sets`), and apply those of the Type-B dimensions to the treated
+    ## cells with that label (NA at absent cells; #171). With one dimension the
+    ## effect is the mean of the control cells with the label. With several, the contribution is the sum
+    ## of their effects, so the means are taken again on what is left until
+    ## nothing is.
+    K <- length(co_sets)
+    at.co <- at.tr <- effects <- vector("list", K)
+    for (k in seq_len(K)) {
+        labels.co <- c(X.extra.FE.co.fit[, , k])
+        levels.k  <- sort(unique(stats::na.omit(labels.co)))
+        at.co[[k]] <- match(labels.co, levels.k)
+        at.tr[[k]] <- match(c(X.extra.FE.tr[, , co_sets[k]]), levels.k)
+        effects[[k]] <- numeric(length(levels.k))
+    }
+    ## only cells with a label in every set: at an absent cell one set can have a
+    ## label and another none, and the contribution is not their sum there
+    ok <- Reduce(`&`, lapply(at.co, function(a) !is.na(a)))
+    left  <- c(fe_fit.co)
+    small <- 1e-10 * max(abs(left), 1e-300)
+    for (pass in seq_len(if (K == 1L) 1L else 10000L)) {
+        largest <- 0
+        for (k in seq_len(K)) {
+            n <- tabulate(at.co[[k]][ok], length(effects[[k]]))
+            m <- numeric(length(n))
+            m[n > 0] <- rowsum(left[ok], at.co[[k]][ok])[, 1] / n[n > 0]
+            effects[[k]] <- effects[[k]] + m
+            left[ok] <- left[ok] - m[at.co[[k]][ok]]
+            largest <- max(largest, abs(m))
         }
+        if (largest <= small) break
+    }
+    typeB.fit.tr <- matrix(0, TT, Ntr)
+    for (k in which(co_sets %in% typeB_idx)) {
+        add <- effects[[k]][at.tr[[k]]]
+        add[is.na(add)] <- 0
+        typeB.fit.tr <- typeB.fit.tr + add
     }
     return(typeB.fit.tr)
 }

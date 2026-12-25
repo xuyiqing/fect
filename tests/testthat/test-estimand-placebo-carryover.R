@@ -34,8 +34,12 @@ suppressWarnings(data("simdata", package = "fect"))
 }
 
 
-.fit_placebo <- function(nboots = 50) {
+## `add` is a constant added to the outcome. aptt divides by the average
+## untreated outcome, which is near zero in these panels, and then stops, so
+## its tests use add = 20.
+.fit_placebo <- function(nboots = 50, add = 0) {
     d <- .make_panel(N = 40, TT = 20, T0 = 12, Ntr = 12, seed = 9301)
+    d$Y <- d$Y + add
     suppressWarnings(suppressMessages(
         fect::fect(Y ~ D, data = d, index = c("id", "time"),
                    method = "fe", se = TRUE, nboots = nboots,
@@ -45,9 +49,10 @@ suppressWarnings(data("simdata", package = "fect"))
     ))
 }
 
-.fit_carryover <- function(nboots = 50) {
+.fit_carryover <- function(nboots = 50, add = 0) {
     d <- .make_panel(N = 40, TT = 20, T0 = 12, Ntr = 12,
                      seed = 9302, reversals = TRUE)
+    d$Y <- d$Y + add
     suppressWarnings(suppressMessages(
         fect::fect(Y ~ D, data = d, index = c("id", "time"),
                    method = "fe", se = TRUE, nboots = nboots,
@@ -121,7 +126,7 @@ test_that("PC.4: placebo aptt returns rows in fit$placebo.period range", {
 
   skip_on_cran()
 
-  fit <- .fit_placebo()
+  fit <- .fit_placebo(add = 20)
   est <- fect::estimand(fit, "aptt", "event.time", test = "placebo")
 
   expect_s3_class(est, "data.frame")
@@ -210,7 +215,7 @@ test_that("PC.8: carryover aptt returns rows in carryover window", {
 
   skip_on_cran()
 
-  fit <- .fit_carryover()
+  fit <- .fit_carryover(add = 20)
   est <- fect::estimand(fit, "aptt", "event.time", test = "carryover")
 
   cp <- fit$carryover.period
@@ -225,7 +230,7 @@ test_that("PC.9: test='placebo' silently uses direction='on'", {
 
   skip_on_cran()
 
-  fit <- .fit_placebo()
+  fit <- .fit_placebo(add = 20)
   ## Even when user passes direction='off', placebo path uses T.on
   ## (so we should get an event-time series, not error on missing T.off).
   est <- fect::estimand(fit, "aptt", "event.time",
@@ -241,7 +246,7 @@ test_that("PC.10: vartype column reports method used at fit time", {
 
   skip_on_cran()
 
-  fit <- .fit_placebo()
+  fit <- .fit_placebo(add = 20)
   est <- fect::estimand(fit, "aptt", "event.time", test = "placebo")
   expect_true(unique(est$vartype) %in%
               c("bootstrap", "jackknife", "parametric"))

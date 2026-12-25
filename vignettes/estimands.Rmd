@@ -98,6 +98,8 @@ $$
 
 Inside each bootstrap replicate, both the numerator and the denominator are recomputed and then divided. The bootstrap distribution is therefore a distribution of ratios, not a ratio of two distributions of means. This requires the cell-level imputed counterfactuals, which is why APTT needs `keep.sims = TRUE` at fit time.
 
+A ratio has no useful interval when its denominator may be zero. `estimand()` stops when, at some event time, the average untreated outcome is less than 5 of its own standard errors away from zero, and names the event times. An outcome that can be negative, or one that has been demeaned, often runs into this. Sometimes the units first treated in one or two periods cause it. The message then names them and gives the code that drops them; the APTT is then about the treated units that are left. Otherwise use `"att"` for such outcomes, or `vartype = "none"` for the point estimates alone. The section "When the APTT has no interval" of `?estimand` says how the cutoff was chosen.
+
 ```{r plot-aptt-event-time, eval = TRUE, fig.width = 6, fig.height = 4.5}
 aptt <- estimand(fit, "aptt", "event.time")
 esplot(aptt, Period = "event.time",
@@ -116,7 +118,7 @@ estimand(fit, "log.att", "event.time") |>
 
 The mean log-scale treatment effect: at each event time, the average over treated cells of $\log Y_{it} - \log \widehat{Y}_{it}(0)$. Cells where either the observed outcome or the imputed counterfactual is non-positive are dropped from the point estimate, since the logarithm is undefined there.
 
-When a cell used in the point estimate has $\widehat{Y}_{it}(0)_b \le 0$ in more than 5% of bootstrap replicates, `estimand("log.att", ...)` errors with guidance on what to do (filter the unstable cells, transform the outcome, or use a different estimand). The example data above uses an exponential-link outcome with an intercept high enough that no cell's bootstrap distribution crosses zero.
+When a cell used in the point estimate has $\widehat{Y}_{it}(0)_b \le 0$ in more than 5% of bootstrap replicates, `estimand("log.att", ...)` errors with guidance on what to do (use a different estimand, ask for the point estimates alone, or refit on the log of the outcome). The example data above uses an exponential-link outcome with an intercept high enough that no cell's bootstrap distribution crosses zero.
 
 ```{r plot-log-att-event-time, eval = TRUE, fig.width = 6, fig.height = 4.5}
 log_att <- estimand(fit, "log.att", "event.time")
@@ -231,13 +233,58 @@ estimand(fit, "att", "overall", window = c(1, 5))
 
 The result is a single overall ATT averaged over treated cells with event time between one and five. Use this when the question is "what is the average ATT for the first five post-treatment years?" and you do not need a per-event-time series. The answer is one number with one confidence interval, so a series plot is not relevant; if you want to compare multiple windows, build a small data frame of `(window_label, estimate, ci.lo, ci.hi)` and pass it to `esplot()` with `Period = "window_label"`.
 
-`window` and `cells` work only with `by = "overall"`. For `"att"`, they choose the treated cells to average. For `"att.cumu"`, use `window`: it sets the range of event times whose per-period ATTs are summed. A `cells` filter stops there, because the cumulative ATT is a sum over event times, not an average over chosen cells (before v2.4.7 it was ignored without a message). `"aptt"` and `"log.att"` take neither. The table lists what each type takes in this release; `by = "cohort"` and `by = "calendar.time"` are not available yet, and they stop with a message that names the values that work.
+`window` and `cells` do not work with `by = "event.time"`. For `"att"`, they choose the treated cells to average. For `"att.cumu"`, use `window` with `by = "overall"`: it sets the range of event times whose per-period ATTs are summed. A `cells` filter stops there, because the cumulative ATT is a sum over event times, not an average over chosen cells (before v2.4.7 it was ignored without a message). `"aptt"` and `"log.att"` take neither. The table lists what each type takes; other combinations stop with a message that names the values that work.
 
-| `type` | `by = "event.time"` | `by = "overall"` | `cells` or `window` |
-|---|---|---|---|
-| `"att"` | yes | yes | with `by = "overall"` |
-| `"att.cumu"` | yes | yes | `window` only, with `by = "overall"` |
-| `"aptt"`, `"log.att"` | yes | no | no |
+| `type` | `by = "event.time"` | `by = "overall"` | `by = "calendar.time"` or `"cohort"` | `cells` or `window` |
+|---|---|---|---|---|
+| `"att"` | yes | yes | yes | with `by = "overall"`, `"calendar.time"` or `"cohort"` |
+| `"att.cumu"` | yes | yes | no | `window` only, with `by = "overall"` |
+| `"aptt"`, `"log.att"` | yes | no | no | no |
+
+## ATT by calendar time and by cohort {#sec-estimands-axes}
+
+`by = "calendar.time"` and `by = "cohort"` split the overall ATT into one row per calendar period or per cohort. A cohort is the set of units first treated in the same period.
+
+```{r est-att-calendar, eval = TRUE}
+estimand(fit, "att", "calendar.time") |>
+  head(8)
+```
+
+```{r est-att-cohort, eval = TRUE}
+est_cohort <- estimand(fit, "att", "cohort")
+est_cohort
+```
+
+These tables add three columns to those above. `n_est` is the number of treated cells with an estimate. `weight` is their total weight, equal to `n_est` in a fit without weights. `n_draws` is the number of bootstrap or jackknife draws that contain the row.
+
+The rows split the treated cells that `by = "overall"` averages. The average of the row estimates, weighted by `weight`, is therefore the overall ATT:
+
+```{r est-att-axes-check, eval = TRUE}
+c(rows    = weighted.mean(est_cohort$estimate, est_cohort$weight),
+  overall = estimand(fit, "att", "overall")$estimate)
+```
+
+Standard errors and intervals need a fit with `keep.sims = TRUE`; `vartype = "none"` returns the estimates alone. `cells` and `window` choose the treated cells to average, and they do not change the cohort a unit belongs to. Both tables stop with a message for `direction = "off"`, for a `test`, for a fit made with `balance.period`, and for a conformal fit.
+
+A small cohort is missing from many bootstrap draws: a cohort of one unit is in about 63% of them, and a cohort of two in about 86%. The standard error uses the draws that contain the cohort, and a cohort found in fewer than half of the draws has no interval. In a cohort of one or two units, the draws repeat the same units and show too little of the variation across units, so the interval is usually too narrow.
+
+All rows come from one fit with one set of period effects. Reading a row as the effect in that period or cohort assumes shared trends: without treatment, every cohort would have followed the same trend (see [Section @sec-fect-hte]). If groups may follow different trends, use [Chapter @sec-ddd].
+
+### Units already treated when first observed {#sec-estimands-onset}
+
+A unit that is already treated in its first period and leaves treatment later has treated cells without an event time, because the data do not show when its treatment began. `estimand()` leaves these cells out of the overall ATT and of both tables, and prints how many. `fit$att.avg` includes them. With `onset = "any"`, `estimand()` includes them too. In `gs2020`, three districts are already treated when they enter the data, two in 1980 and one in 1992:
+
+```{r est-onset, eval = TRUE}
+data(gs2020)
+fit_gs <- fect(general_sharetotal_A_all ~ cand_A_all, data = gs2020,
+               index = c("district_final", "cycle"), se = FALSE)
+c(observed = estimand(fit_gs, "att", "overall", vartype = "none")$estimate,
+  any      = estimand(fit_gs, "att", "overall", vartype = "none",
+                      onset = "any")$estimate,
+  att.avg  = fit_gs$att.avg)
+```
+
+In the cohort table, these cells join the row of the period in which the unit enters the data, which then means "treated in this period or earlier". All the untreated periods of such a unit up to its next spell come after treatment, so its effects rest on the assumption of no carryover. The rows by event time, and `"att.cumu"`, `"aptt"` and `"log.att"`, need event times and stop with `onset = "any"`.
 
 ## Custom estimands
 
@@ -337,7 +384,7 @@ replicates. The output matches `fit_para$est.att` exactly for the
 per-event-time path.
 
 For `"aptt"`, `"log.att"`, and `"att"` with `by = "overall"`,
-`estimand()` recomputes the statistic inside each replicate from
+`"calendar.time"` or `"cohort"`, `estimand()` recomputes the statistic inside each replicate from
 `fit$eff.boot`, reading replicate $b$ through its own units
 (`fit$colnames.boot[[b]]`; under the parametric bootstrap the treated
 units come first). The parametric replicates are simulated under no

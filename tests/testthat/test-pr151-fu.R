@@ -429,8 +429,6 @@ test_that("K10: estimand() stops on cells for att.cumu and names the real cause"
   msg <- function(expr) tryCatch({ .fu_quiet(expr); NA_character_ },
                                  error = function(e) conditionMessage(e))
   m <- c(
-    cohort   = msg(fect::estimand(fit, "att", "cohort")),
-    caltime  = msg(fect::estimand(fit, "att", "calendar.time")),
     column   = msg(fect::estimand(fit, "att", "region")),
     cumu_coh = msg(fect::estimand(fit, "att.cumu", "cohort")),
     aptt_all = msg(fect::estimand(fit, "aptt", "overall")),
@@ -442,7 +440,12 @@ test_that("K10: estimand() stops on cells for att.cumu and names the real cause"
   )
   expect_false(anyNA(m))
   expect_false(any(grepl("v2.4.0|this commit|not yet", m)))
-  expect_match(m[["cohort"]], "by = \"cohort\" is not available in this release", fixed = TRUE)
+  ## "cohort" and "calendar.time" return tables (test-estimand-axes.R)
+  for (by in c("cohort", "calendar.time")) {
+    tab <- .fu_quiet(fect::estimand(fit, "att", by))
+    expect_s3_class(tab, "data.frame")
+    expect_gt(nrow(tab), 0)
+  }
   expect_match(m[["column"]], "by = \"region\" is not available in this release", fixed = TRUE)
   expect_match(m[["aptt_all"]], "Use by = \"event.time\".", fixed = TRUE)
   expect_match(m[["aptt_c"]], "does not take `cells` or `window`", fixed = TRUE)

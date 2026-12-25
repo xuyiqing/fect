@@ -89,7 +89,16 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
     }
     t.on <- c(T.on)
     II.colsums <- apply(II, 2, sum)
-    T0.min <- min(II.colsums[II.colsums > 0])
+    ## Never-treated units as the comparison group: a treated unit without an
+    ## outcome before its first treatment has no effects whatever the rank, so
+    ## its later untreated periods do not limit the ranks that are tried.
+    in.cv <- rep(TRUE, N)
+    if (method == "gsynth" || identical(time.component.from, "nevertreated")) {
+        in.cv <- colSums(D == 1) == 0 |
+            colSums(II == 1 & apply(D == 1, 2, cumsum) == 0) > 0
+    }
+    T0.min <- min(II.colsums[II.colsums > 0 & in.cv])
+    n.II <- sum(II[, in.cv])
 
     D.c <- apply(D, 2, function(vec) {
         cumsum(vec)
@@ -135,9 +144,9 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
     }
 
     ## ------------- restrictions on candidate hyper parameters ---------- ##
-    obs.con <- (sum(II) - r.end * (N + TT) + r.end^2 - p) <= 0
+    obs.con <- (n.II - r.end * (sum(in.cv) + TT) + r.end^2 - p) <= 0
     if (obs.con) {
-        while ((sum(II) - r.end * (N + TT) + r.end^2 - p) <= 0) {
+        while ((n.II - r.end * (sum(in.cv) + TT) + r.end^2 - p) <= 0) {
             r.end <- r.end - 1
         }
     }
@@ -218,7 +227,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 parallel = parallel, cores = cores,
                 do_parallel_cv = do_parallel_cv,
                 loading.bound = loading.bound, gamma.loading = gamma.loading,
-                gamma.loading.grid = gamma.loading.grid
+                gamma.loading.grid = gamma.loading.grid,
+                proportion = proportion
             )
             return(out)
         }
@@ -242,7 +252,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 parallel = parallel, cores = cores,
                 do_parallel_cv = do_parallel_cv,
                 loading.bound = loading.bound, gamma.loading = gamma.loading,
-                gamma.loading.grid = gamma.loading.grid
+                gamma.loading.grid = gamma.loading.grid,
+                proportion = proportion
             )
             return(out)
         }
@@ -268,7 +279,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 cv.prop = cv.prop, cv.donut = cv.donut, cv.buffer = cv.buffer,
                 min.T0 = min.T0, k = k, criterion = criterion, cv.rule = cv.rule,
                 parallel = parallel, cores = cores,
-                do_parallel_cv = do_parallel_cv
+                do_parallel_cv = do_parallel_cv,
+                proportion = proportion
             )
             return(out)
         }
@@ -286,7 +298,8 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
         ## ------------- initialize ------------ ##
         ## ----- ##
 
-        cv.pos <- which(t.on <= 0)
+        ## the untreated cells of the treated units that have an outcome
+        cv.pos <- which(t.on <= 0 & c(I) == 1)
         t.on.cv <- t.on[cv.pos]
         count.on.cv <- as.numeric(table(t.on.cv))
         ## tot.id <- which(c(II)==1) ## observed control data
@@ -400,6 +413,7 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
                 cv.diff <- setdiff(cv.id.old, cv.id)
                 estCV <- c(estCV, list(setdiff(get.cv$est.id, cv.diff)))
             }
+            estCV[[i]] <- .fect_cv_known(estCV[[i]], cv.id, II)
 
             if (use_weight == 0) {
                 initialOutCv <- initialFit(
@@ -1649,7 +1663,7 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
 
     att.avg.balance <- NA
     if (!is.null(balance.period)) {
-        complete.index2 <- which(!is.na(T.on.balance))
+        complete.index2 <- which(!is.na(T.on.balance) & !is.na(eff))
         att.avg.balance <- sum(eff[complete.index2] * D[complete.index2]) / (sum(D[complete.index2]))
     }
 
@@ -2035,6 +2049,9 @@ fect_cv <- function(Y, # Outcome variable, (T*N) matrix
 
     if (!is.null(T.on.carry)) {
         out <- c(out, list(carry.att = carry.att, carry.time = carry.time))
+        if (!is.null(W)) {
+            out$carry.att.W <- .weighted_by_time(eff, T.on.carry, W, carry.time)
+        }
     }
 
     if (!is.null(balance.period)) {

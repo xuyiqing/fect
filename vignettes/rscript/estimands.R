@@ -18,7 +18,7 @@ df$Y <- exp(2.0 + 0.05 * df$time + 0.3 * df$D + rnorm(nrow(df), sd = 0.1))
 
 fit <- fect(Y ~ D, data = df, index = c("id", "time"),
             method = "fe", force = "two-way",
-            se = TRUE, nboots = 200, parallel = FALSE,
+            se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
             keep.sims = TRUE)
 
 
@@ -82,11 +82,11 @@ esplot(log_att, Period = "event.time",
 
 
 ## ----setup-placebo, eval = TRUE, message = FALSE, results = 'hide'------------
-## Re-fit on the same DGP with placeboTest = TRUE so that the dispatcher
-## can recompute APTT / log-ATT at the placebo cells.
+## Re-fit with placeboTest = TRUE so that estimand() can recompute
+## APTT / log-ATT at the placebo cells.
 fit_placebo <- fect(Y ~ D, data = df, index = c("id", "time"),
                     method = "fe", force = "two-way",
-                    se = TRUE, nboots = 200, parallel = FALSE,
+                    se = TRUE, seed = 1234, nboots = 200, parallel = FALSE,
                     keep.sims = TRUE,
                     placeboTest = TRUE, placebo.period = c(-2, 0))
 
@@ -134,7 +134,7 @@ panelView::panelview(Y ~ D, data = df_rev, index = c("id", "time"),
 ## ----fit-carryover, eval = TRUE, message = FALSE, results = 'hide'------------
 fit_carry <- fect(Y ~ D, data = df_rev, index = c("id", "time"),
                   method = "fe", force = "two-way",
-                  se = TRUE, nboots = 200, parallel = FALSE,
+                  se = TRUE, seed = 1234, nboots = 1000, parallel = FALSE,
                   keep.sims = TRUE,
                   carryoverTest = TRUE, carryover.period = c(1, 2))
 
@@ -163,6 +163,21 @@ esplot(log_att_carry, Period = "event.time",
 estimand(fit, "att", "overall", window = c(1, 5))
 
 
+## ----est-att-calendar, eval = TRUE--------------------------------------------
+estimand(fit, "att", "calendar.time") |>
+  head(8)
+
+
+## ----est-att-cohort, eval = TRUE----------------------------------------------
+est_cohort <- estimand(fit, "att", "cohort")
+est_cohort
+
+
+## ----est-att-axes-check, eval = TRUE------------------------------------------
+c(rows    = weighted.mean(est_cohort$estimate, est_cohort$weight),
+  overall = estimand(fit, "att", "overall")$estimate)
+
+
 ## ----imp-out-glance, eval = TRUE----------------------------------------------
 po <- imputed_outcomes(fit)
 head(po)
@@ -170,7 +185,11 @@ head(po)
 
 ## ----imp-out-rep, eval = TRUE-------------------------------------------------
 po_rep <- imputed_outcomes(fit, replicates = TRUE)
-nrow(po_rep) == nrow(po) * 200    # one row per (cell, replicate)
+## rows per replicate: that replicate's own treated cells
+summary(as.vector(table(po_rep$replicate)))
+## the mean of eff within each replicate is its overall ATT draw
+all.equal(c(tapply(po_rep$eff, po_rep$replicate, mean)),
+          c(fit$att.avg.boot), check.attributes = FALSE)
 
 
 ## ----custom-estimand, eval = TRUE---------------------------------------------
@@ -197,8 +216,8 @@ po |>
 # 
 # est <- estimand(fit_para, "att", "event.time")
 # head(est)
-# #>   event.time     estimate        se      ci.lo     ci.hi n_cells    vartype
-# #> 1        -39 -0.019958112 0.2427538 -0.4957469 0.4558307      80 parametric
-# #> 2        -38 -0.006695018 0.1693391 -0.3385935 0.3252035      80 parametric
+# #>   event.time   estimate        se     ci.lo      ci.hi n_cells    vartype
+# #> 1        -39 -1.3251852 0.1476319 -1.614538 -1.0358320      80 parametric
+# #> 2        -38 -0.8431369 0.1299598 -1.097853 -0.5884204      80 parametric
 # #> ...
 

@@ -15,10 +15,13 @@ fect_iden(
 \arguments{
 \item{x}{A \code{fect} object estimated with \code{cm = TRUE} and at least one covariate, so that \code{x$est.cm} exists.}
 
-\item{moderator}{Character scalar. Name of the moderator \eqn{M_{it}} (must be in `x$X`).}
+\item{moderator}{Character scalar. Name of the moderator \eqn{M_{it}} (must be in `x$X`).
+A covariate that \code{fect()} dropped because its coefficient could not
+be estimated cannot be used here or in \code{covariates}.}
 
 \item{covariates}{Optional character vector. Names of other covariates \eqn{X_{it}}.
-Default is all covariates in `x$X` except `moderator`.}
+Default is all covariates in `x$X` except `moderator` and any that
+\code{fect()} dropped.}
 
 \item{quadratic}{Logical. Include quadratic terms \eqn{M_{it}^2} and \eqn{X_{it}^2}. Default TRUE.}
 

@@ -30,6 +30,7 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
   arma::mat e(T, N, arma::fill::zeros); // residual
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
 
   List Y_ad;
   List Y_fe_ad;
@@ -55,18 +56,15 @@ List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, con
 
     fit = as<arma::mat>(Y_fe_ad["FE_ad"]);
 
-    if (use_weight == 1) {
-      dif = arma::norm(W % (fit - fit_old), "fro") /
-            arma::norm(W % (fit_old), "fro");
-    } else {
-      dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
-    }
+    // (an unweighted fit starts at its solution)
+    dif = use_weight == 1 ? fit_change_rest(fit, fit_old, Y, I, W, use_weight, noise)
+                          : fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
 
     niter = niter + 1;
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
 
   List result;
   mu = as<double>(Y_fe_ad["mu"]);
@@ -118,6 +116,7 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
   arma::mat U(T, N, arma::fill::zeros);
   arma::mat e(T, N, arma::fill::zeros); // residual
 
@@ -158,17 +157,14 @@ List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::
     FE = as<arma::mat>(ife_inner["FE"]); // overall fe
     fit = covar_fit + FE;
 
-    if (use_weight == 1) {
-      dif = arma::norm(W % (fit - fit_old), "fro") /
-            arma::norm(W % (fit_old), "fro");
-    } else {
-      dif = arma::norm(fit - fit_old, "fro") / arma::norm(fit_old, "fro");
-    }
+    // (an unweighted fit starts at its solution)
+    dif = use_weight == 1 ? fit_change_rest(fit, fit_old, Y, I, W, use_weight, noise)
+                          : fit_change(fit, fit_old, W, use_weight, noise);
 
     fit_old = fit;
     niter = niter + 1;
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
 
   List result;
   mu = as<double>(ife_inner["mu"]);
@@ -247,17 +243,22 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
   arma::mat L(N, r, arma::fill::zeros);
 
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
+  // (in mc the fit is what the low-rank part adds, see take_out(), and that can be nothing)
+  const double plus = mc == 1 ? 0.01 * arma::norm(Y, "fro") : 1e-10;
   List pf;
   List ife_inner;
 
   // Warm-start init: if fit_init is provided and shape matches, seed
   // the EM with it; otherwise fall back to fit = Y0 (cold-start).
   arma::mat warm_init = Y0;
+  bool given = false;
   if (fit_init.isNotNull()) {
     arma::mat fi = Rcpp::as<arma::mat>(fit_init);
     if (fi.n_rows == static_cast<arma::uword>(T) &&
         fi.n_cols == static_cast<arma::uword>(N)) {
       warm_init = fi;
+      given = true;
     }
   }
 
@@ -265,6 +266,12 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
   fit = warm_init;
   fit_old = fit;
   int stop_burnin = 0;
+  // A constant and factors without unit and period effects: from a cold start, the loop first
+  // takes out the mean, and from that solution it fits the constant and the factors together
+  // (see factor_constant()). Both at once from the start can end in a worse solution when the
+  // model has more factors than the data.
+  ConstantStart start;
+  start.mean_only = force == 0 && mc == 0 && r > 0 && !given;
   while (dif > tolerate && niter <= max_iter) {
     if (use_weight == 1) {
       YY = wE_adj(Y, fit, W, I); // e step: expectation
@@ -274,12 +281,10 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
     if (mc == 0) {
       if (use_weight == 1 && stop_burnin == 0) {
         r_burnin = d - niter;
-        if (r_burnin <= r) {
-          r_burnin = r;
-        }
-        ife_inner = ife(YY, force, 0, r_burnin, 0, 0);
+        r_burnin = std::max(r_burnin, r);
+        ife_inner = ife_from(YY, force, 0, r_burnin, 0, 0, start);
       } else {
-        ife_inner = ife(YY, force, 0, r, 0, 0);
+        ife_inner = ife_from(YY, force, 0, r, 0, 0, start);
       }
     } else {
       ife_inner = ife(YY, force, 1, 1, hard, lambda);
@@ -288,13 +293,7 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
 
     // Component-wise convergence: max relative change across all components
     double dif_fit = 0.0;
-    if (use_weight == 1) {
-      dif_fit = arma::norm(W % (fit - fit_old), "fro") /
-                (arma::norm(W % (fit_old), "fro") + 1e-10);
-    } else {
-      dif_fit = arma::norm(fit - fit_old, "fro") /
-                (arma::norm(fit_old, "fro") + 1e-10);
-    }
+    dif_fit = fit_change(fit, fit_old, W, use_weight, noise, plus);
     dif = dif_fit;
     // Check interactive FE convergence separately (may converge slower)
     if (r > 0 && mc == 0 && ife_inner.containsElementNamed("FE_inter_use")) {
@@ -319,8 +318,14 @@ List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& 
       fit = warm_init;  // post-burnin restart honors warm-start
       fit_old = fit;
     }
+    if (start.mean_only && (dif <= tolerate || niter > max_iter)) {
+      start = ConstantStart();
+      stop_burnin = 1; // (the warm-up of weighted fits belongs to the first stage)
+      dif = 1.0;
+      niter = 0;
+    }
   }
-  e = FE_adj(YY - fit, I);
+  e = FE_adj(Y - fit, I); // (YY is a weighted average of Y and the fit in weighted fits)
   FE_inter_use = as<arma::mat>(ife_inner["FE_inter_use"]);
   if (arma::accu(abs(FE_inter_use)) < 1e-10) {
     validF = 0;
@@ -403,6 +408,9 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   arma::mat alpha(N, 1, arma::fill::zeros);
   arma::mat xi(T, 1, arma::fill::zeros);
   arma::mat YY = Y;
+  const double noise = 1e-12 * arma::norm(Y, "fro");
+  // (in mc the fit is what the low-rank part adds, see take_out(), and that can be nothing)
+  const double plus = mc == 1 ? 0.01 * arma::norm(Y, "fro") : 1e-10;
   arma::mat e(T, N, arma::fill::zeros); // residual
 
   List ife_inner;
@@ -417,11 +425,13 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   // Warm-start init: if fit_init is provided and shape matches, seed
   // the EM with it; otherwise fall back to fit = Y0 (cold-start).
   arma::mat warm_init = Y0;
+  bool given = false;
   if (fit_init.isNotNull()) {
     arma::mat fi = Rcpp::as<arma::mat>(fit_init);
     if (fi.n_rows == static_cast<arma::uword>(T) &&
         fi.n_cols == static_cast<arma::uword>(N)) {
       warm_init = fi;
+      given = true;
     }
   }
 
@@ -450,6 +460,12 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   arma::mat FE = fit - covar_fit;
 
   int stop_burnin = 0;
+  // A constant and factors without unit and period effects: from a cold start, the loop first
+  // takes out the mean, and from that solution it fits the constant and the factors together
+  // (see factor_constant()). Both at once from the start can end in a worse solution when the
+  // model has more factors than the data.
+  ConstantStart start;
+  start.mean_only = force == 0 && mc == 0 && r > 0 && !given;
   // while ((dif > tolerate || dif_FE_inter_use > tolerate )&& niter <= max_iter) {
   while (dif > tolerate && niter <= max_iter) {
 
@@ -476,12 +492,10 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
 
     if (use_weight == 1 && stop_burnin == 0) {
       r_burnin = d - niter;
-      if (r_burnin <= r) {
-        r_burnin = r;
-      }
-      ife_inner = ife(U, force, mc, r_burnin, hard, lambda);
+      r_burnin = std::max(r_burnin, r);
+      ife_inner = ife_from(U, force, mc, r_burnin, hard, lambda, start);
     } else {
-      ife_inner = ife(U, force, mc, r, hard, lambda);
+      ife_inner = ife_from(U, force, mc, r, hard, lambda, start);
     }
 
     FE = as<arma::mat>(ife_inner["FE"]);
@@ -489,13 +503,7 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
 
     // Component-wise convergence
     double dif_fit = 0.0;
-    if (use_weight == 1) {
-      dif_fit = arma::norm(W % (fit - fit_old), "fro") /
-                (arma::norm(W % (fit_old), "fro") + 1e-10);
-    } else {
-      dif_fit = arma::norm(fit - fit_old, "fro") /
-                (arma::norm(fit_old, "fro") + 1e-10);
-    }
+    dif_fit = fit_change(fit, fit_old, W, use_weight, noise, plus);
     dif = dif_fit;
     // Check interactive FE convergence separately
     if (r > 0 && mc == 0 && ife_inner.containsElementNamed("FE_inter_use")) {
@@ -520,6 +528,12 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
       niter = 0;
       fit = warm_init;  // post-burnin restart honors warm-start
       fit_old = fit;
+    }
+    if (start.mean_only && (dif <= tolerate || niter > max_iter)) {
+      start = ConstantStart();
+      stop_burnin = 1; // (the warm-up of weighted fits belongs to the first stage)
+      dif = 1.0;
+      niter = 0;
     }
   }
   e = FE_adj(Y - fit, I);
@@ -561,12 +575,16 @@ List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const 
   return (result);
 }
 
-/* Main iteration for beta */
+/* Main iteration for beta. It stops when a round changes the covariates' part of the
+ * fit by less than a tenth of `tolerate` times the size of the residuals, so that neither the
+ * covariates' unit of measurement nor the outcome's matters (or by no more than the
+ * outcome's rounding error). With `constant` the model has a constant that is fitted
+ * together with the factors (see factor_constant()); it is returned as `mu`. */
 // [[Rcpp::export]]
 List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r,
-               double tolerate, const arma::mat& beta0, int max_iter) {
+               double tolerate, const arma::mat& beta0, int max_iter, bool constant = false) {
 
-  /* beta.new: computed beta under iteration with error precision=tolerate
+  /* beta: computed beta under iteration
    factor: estimated factor
    lambda: estimated loadings
    V: the eigenvalues matrix
@@ -576,46 +594,56 @@ List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, 
   int N = Y.n_cols;
   int p = X.n_slices;
   int b_r = beta0.n_rows;
-  double beta_norm = 1.0;
   arma::mat beta(p, 1, arma::fill::zeros);
   if (b_r == p) {
     beta = beta0;
   } // beta should have the same dimension as X, if not it will be reset to 0
-  arma::mat beta_old = beta;
-  arma::mat VNT(r, r, arma::fill::zeros);
-  arma::mat FE(T, N, arma::fill::zeros);
+  const double noise = 1e-12 * arma::norm(Y, "fro");
+  auto covariates = [&]() {
+    arma::mat fit(T, N, arma::fill::zeros);
+    for (int k = 0; k < p; k++) {
+      fit += X.slice(k) * beta(k);
+    }
+    return fit;
+  };
 
   /* starting value */
-  arma::mat U = Y;
-  for (int k = 0; k < p; k++) {
-    U = U - X.slice(k) * beta(k);
-  }
-  List pf = panel_factor(U, r);
+  arma::mat covar_old = covariates();
+  arma::mat U = Y - covar_old;
+  ConstantStart start;
+  double mu = constant ? factor_constant(U, r, start) : 0;
+  List pf = factors_with_constant(U, mu, r, start);
   arma::mat F = as<arma::mat>(pf["factor"]);
   arma::mat L = as<arma::mat>(pf["lambda"]);
+  arma::mat FE = mu + F * L.t();
+  arma::mat e = U - FE;
 
   /* Loop */
   int niter = 0;
-  while ((beta_norm > tolerate) && (niter < max_iter)) {
+  bool done = false;
+  while (!done && (niter < max_iter)) {
     niter++;
-    FE = F * L.t();
     beta = panel_beta(X, xxinv, Y, FE);
-    beta_norm = arma::norm(beta - beta_old, "fro");
-    beta_old = beta;
-    U = Y;
-    for (int k = 0; k < p; k++) {
-      U = U - X.slice(k) * beta(k);
+    arma::mat covar = covariates();
+    U = Y - covar;
+    if (constant) {
+      mu = factor_constant(U, r, start);
     }
-    pf = panel_factor(U, r);
+    pf = factors_with_constant(U, mu, r, start);
     F = as<arma::mat>(pf["factor"]);
     L = as<arma::mat>(pf["lambda"]);
+    FE = mu + F * L.t();
+    e = U - FE;
+    const double change = arma::norm(covar - covar_old, "fro");
+    done = change <= std::max(0.1 * tolerate * arma::norm(e, "fro"), noise);
+    covar_old = covar;
   }
-  VNT = as<arma::mat>(pf["VNT"]);
-  arma::mat e = U - F * L.t();
+  arma::mat VNT = as<arma::mat>(pf["VNT"]);
 
   /* Storage */
   List result;
   result["niter"] = niter;
+  result["mu"] = mu;
   result["beta"] = beta;
   result["e"] = e;
   result["lambda"] = L;

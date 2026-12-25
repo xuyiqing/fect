@@ -121,7 +121,8 @@
 
     ## eff.boot shape depends on vartype.
     ##   bootstrap / wild / parametric: TT x N x B
-    ##   jackknife:                     TT x (N-1) x N
+    ##   jackknife:                     TT x (N-1) x N (fewer than N when
+    ##                                  leave-one-out refits failed)
     ##     The third dimension is the dropped-unit index; the second is N-1
     ##     because each leave-one-out fit runs on a panel with one unit
     ##     removed. The post-hoc estimand API uses eff.boot only through the
@@ -144,11 +145,16 @@
                     call. = FALSE
                 )
             }
-            if (dim(eb)[3] != N) {
+            ## one leave-one-out replicate per unit; fewer when refits
+            ## failed and were dropped, and colnames.boot then says which
+            ## units each kept replicate has
+            if (dim(eb)[3] != N && is.null(.jack_left_out(fit))) {
                 stop(
                     "Slot contract (jackknife): fit$eff.boot[3] = ",
                     dim(eb)[3], " must equal N = ", N,
-                    " (one leave-one-out replicate per unit).",
+                    " (one leave-one-out replicate per unit), or ",
+                    "fit$colnames.boot must give each replicate's units. ",
+                    "Refit with the current package version.",
                     call. = FALSE
                 )
             }
@@ -212,6 +218,36 @@
     }
 
     invisible(TRUE)
+}
+
+
+## Internal: the unit that each jackknife replicate (slice of fit$eff.boot)
+## leaves out, as a column of the panel. fect() drops replicates whose refit
+## failed, so with fewer than N of them slice j need not be unit j;
+## fit$colnames.boot has the units of each kept replicate. NULL when the
+## units cannot be told.
+.jack_left_out <- function(fit) {
+    N <- ncol(fit$Y.dat)
+    B <- dim(fit$eff.boot)[3]
+    if (is.null(B)) return(NULL)
+    if (B == N) return(seq_len(N))
+    cb <- fit$colnames.boot
+    if (!is.list(cb) || length(cb) != B) return(NULL)
+    out <- lapply(cb, function(u) setdiff(seq_len(N), as.integer(u)))
+    if (any(lengths(out) != 1L)) return(NULL)
+    unlist(out)
+}
+
+
+## Internal: the effects of the cells `m` (a TT x N mask) in jackknife slice b,
+## the refit without unit `u`; NULL when that refit lacks the effect of a cell
+## that has one in the fit (the unit was the only untreated one in the cell's
+## period). An average over the cells left would be over other cells than the
+## estimate, so the refit then gives none: NA, as in the fit's own tables.
+.jack_effects <- function(fit, m, b, u) {
+    e <- matrix(fit$eff.boot[, , b], nrow = nrow(m))[m[, -u, drop = FALSE]]
+    full <- fit$eff[, -u, drop = FALSE][m[, -u, drop = FALSE]]
+    if (any(is.na(e) & !is.na(full))) NULL else e
 }
 
 
@@ -335,7 +371,8 @@
 #'       (\code{direction = "off"}).}
 #'     \item{\code{treated}}{logical; always \code{TRUE} in the returned
 #'       rows (untreated cells are filtered out).}
-#'     \item{\code{Y_obs}}{observed outcome at this cell.}
+#'     \item{\code{Y_obs}}{observed outcome at this cell; \code{NA} if the
+#'       fit did not use the row, because its outcome or a covariate is missing.}
 #'     \item{\code{Y0_hat}}{imputed counterfactual outcome
 #'       (\code{Y_obs - eff}).}
 #'     \item{\code{eff}}{cell-level score: contribution to the ATT
@@ -403,6 +440,8 @@ imputed_outcomes <- function(fit,
     .validate_po_contract(fit, require_replicates = replicates)
 
     Y      <- fit$Y.dat
+    ## a missing outcome is stored as 0
+    Y[!.po_has_outcome(fit)] <- NA
     D      <- fit$D.dat
     eff    <- fit$eff
     eff_db <- if (is.null(fit$eff_debias)) {
@@ -444,9 +483,16 @@ imputed_outcomes <- function(fit,
     ## ("off") for each unit. NA for units that are never treated /
     ## never exit.
     cohort_per_unit <- if (direction == "on") {
-        apply(D == 1 & !is.na(D), 2, function(d) {
-            pos <- which(d)
-            if (length(pos) == 0) NA_real_ else fit$rawtime[min(pos)]
+        cohorts <- .po_cohorts(fit)
+        sapply(cohorts$start, function(s) {
+            if (is.na(s)) NA_real_ else cohorts$labels[s]
+        })
+    } else if (!is.null(fit$periods.all)) {
+        ## the exit may be in a period the fit dropped
+        pos <- match(fit$rawtime, fit$periods.all)
+        apply(Tev, 2, function(s) {
+            k <- which(s >= 1)
+            if (length(k) == 0) NA_real_ else fit$periods.all[pos[k[1]] - s[k[1]] + 1]
         })
     } else {
         apply(Tev == 1 & !is.na(Tev), 2, function(d) {
@@ -525,7 +571,7 @@ imputed_outcomes <- function(fit,
     ## the parametric bootstrap every treated unit appears once per replicate.
     ## Rows are in replicate-major order.
     rcs <- lapply(seq_len(nboots), function(b) {
-        .po_replicate_cells(fit, sel, b)
+        .po_replicate_cells(fit, sel, b, lone = FALSE)
     })
     n_per <- vapply(rcs, function(rc) length(rc$eff), integer(1))
     src   <- match(unlist(lapply(rcs, function(rc) rc$orig)), cell_lin)
@@ -579,9 +625,10 @@ imputed_outcomes <- function(fit,
 #' @param by Grouping axis. \code{"event.time"} (default; one row per
 #'   event time) or \code{"overall"} (one row) for \code{"att"} and
 #'   \code{"att.cumu"}; \code{"aptt"} and \code{"log.att"} take only
-#'   \code{"event.time"}. \code{"cohort"} and \code{"calendar.time"} are
-#'   not available in this release: they, and any other value, stop with a
-#'   message that names the values that work.
+#'   \code{"event.time"}. \code{"att"} also takes \code{"calendar.time"}
+#'   (one row per period) and \code{"cohort"} (one row per first treated
+#'   period); see the section on these two tables. Any other value stops
+#'   with a message that names the values that work.
 #' @param test Selects which subset of cells to aggregate over (v2.4.3+).
 #'   \code{"none"} (default) uses standard treated post-treatment
 #'   cells. \code{"placebo"} restricts to pre-treatment cells in
@@ -596,8 +643,9 @@ imputed_outcomes <- function(fit,
 #' @param cells Optional filter on which treated cells to include.
 #'   Accepts \code{NULL} (default; all treated cells), a logical vector,
 #'   or a one-sided formula. See \code{\link{imputed_outcomes}}. It is
-#'   used by \code{type = "att"} with \code{by = "overall"}; other calls
-#'   stop when it is given. For \code{"att.cumu"}, which sums the
+#'   used by \code{type = "att"} with \code{by = "overall"},
+#'   \code{"calendar.time"} or \code{"cohort"}; other calls stop when it
+#'   is given. For \code{"att.cumu"}, which sums the
 #'   per-period ATTs over a range of event times, choose the range with
 #'   \code{window}.
 #' @param weights Must be \code{NULL} (the default). \code{estimand()}
@@ -609,11 +657,12 @@ imputed_outcomes <- function(fit,
 #'   treated cell's effect (\code{eff}) and weight (\code{W.agg}).
 #' @param window Optional event-time window \code{c(L, R)}; convenience
 #'   sugar for \code{cells = ~ event.time >= L & event.time <= R}. It
-#'   works only with \code{by = "overall"}; the event-time series stop
+#'   works with \code{by = "overall"} and, for \code{"att"},
+#'   \code{"calendar.time"} and \code{"cohort"}; the event-time series stop
 #'   when it is given. For \code{"att"} it keeps the treated cells in the
 #'   window; for \code{"att.cumu"} it sets the range of event times whose
-#'   per-period ATTs are summed. \code{"aptt"} and \code{"log.att"} do not
-#'   take it.
+#'   per-period ATTs are summed, and the sum is \code{NA} when one of them
+#'   has no estimate. \code{"aptt"} and \code{"log.att"} do not take it.
 #' @param direction Either \code{"on"} (default) or \code{"off"}; see
 #'   \code{\link{imputed_outcomes}}. For \code{type = "att"} with
 #'   \code{test = "none"}, \code{"off"} needs \code{by = "overall"}:
@@ -653,10 +702,75 @@ imputed_outcomes <- function(fit,
 #'   \code{by = "event.time"} and no test, only the default is available
 #'   (it returns \code{fit$est.att}); other values stop, so use
 #'   \code{by = "overall"}.
+#' @param onset Which treated cells the ATT averages, for \code{type = "att"} with
+#'   \code{by = "overall"}, \code{"calendar.time"} or \code{"cohort"}.
+#'   \code{"observed"} (the default) takes the cells of treatment spells whose
+#'   start is in the data. A unit that is already treated when first observed and
+#'   leaves treatment later has cells without an event time; they are left out,
+#'   with a message that counts them. \code{"any"} includes them, as
+#'   \code{fit$att.avg} and \code{fit$est.avg} do. All the untreated periods of
+#'   such a unit up to its next spell come after treatment, so its effects rest on
+#'   the assumption of no carryover. \code{"any"} stops with
+#'   \code{by = "event.time"}, \code{window}, a \code{test},
+#'   \code{direction = "off"} and the other types, which need event times.
 #'
 #' @return A data frame with columns \code{<by_key>}, \code{estimate},
 #'   \code{se}, \code{ci.lo}, \code{ci.hi}, \code{n_cells}, and
 #'   \code{vartype}. Always tidy regardless of \code{type} or \code{by}.
+#'   \code{n_cells} counts the cells with an outcome that the fit used.
+#'   With \code{by = "calendar.time"} or \code{"cohort"} three columns
+#'   follow: \code{n_est} (cells with an estimate), \code{weight} (their
+#'   total weight; equal to \code{n_est} for a fit without weights) and
+#'   \code{n_draws} (bootstrap or jackknife draws that contain the row;
+#'   \code{NA} with \code{vartype = "none"}).
+#'
+#' @section ATT by calendar time and by cohort:
+#'   The rows split the treated cells that \code{by = "overall"} averages,
+#'   with the same weights, so the average of the rows' estimates weighted
+#'   by \code{weight} is the overall ATT. A cohort is a unit's first
+#'   treated period in the panel, whatever \code{cells} or \code{window}
+#'   keep; units that are never treated form no row. All rows come from one
+#'   fit with one set of period effects, so reading a row as the effect in
+#'   that period or cohort assumes shared trends: without treatment, every
+#'   cohort would have followed the same trend. For a fit without weights in which every treated cell has an
+#'   event time, the calendar rows equal \code{fit$est.eff.calendar}, and
+#'   the cohort rows equal \code{fit$est.group.att} of a fit whose
+#'   \code{group} is the first treated period.
+#'
+#'   A small cohort is missing from many bootstrap draws. Its standard
+#'   error uses the draws that contain it (\code{n_draws}), and a row found
+#'   in fewer than half of the draws has no interval. The bootstrap and the
+#'   jackknife keep each unit's own outcomes fixed, so for a row that rests
+#'   on one or two units the interval is usually too narrow. A cohort of one unit is
+#'   in about 63\% of the bootstrap draws, a cohort of two in about 86\%.
+#'
+#'   Treated cells without an event time (a unit treated from its first
+#'   period, until it leaves treatment) are in these tables only with
+#'   \code{onset = "any"}, as for \code{by = "overall"};
+#'   \code{fit$est.eff.calendar} includes them. In the cohort table they join
+#'   the row of the unit's first treated period, which then means treated in
+#'   that period or earlier.
+#'   The tables do not take \code{direction = "off"}, a \code{test}, a fit
+#'   made with \code{balance.period} or a conformal fit.
+#'
+#' @section When the APTT has no interval:
+#'   The APTT divides the average effect by the average untreated outcome.
+#'   When that average may be zero, the ratio can be anything, and its standard
+#'   error and interval mean little. \code{estimand(fit, "aptt")} therefore
+#'   stops when, at some event time, the average untreated outcome is less than
+#'   5 of its own standard errors away from zero. The standard error comes from
+#'   the same bootstrap, parametric or jackknife replicates. The message names
+#'   the event times with their averages. The call stops for the whole table,
+#'   also when the other event times are fine. \code{vartype = "none"} still
+#'   returns the point estimates, and \code{estimand(fit, "att", "event.time")}
+#'   has no denominator.
+#'
+#'   The cutoff was chosen in simulations by a rule set in advance. With an
+#'   average two standard errors from zero, the standard error of the APTT was
+#'   typically eight times the one implied by the middle half of the draws; with
+#'   an average five standard errors away, 1.1 times. The cutoff is strict: in
+#'   those simulations about four in ten of the event times whose standard error
+#'   was sound also fell below it. It does not check anything else, such as the number of treated units.
 #'
 #' @section Numerical equality with existing slots:
 #'   \code{estimand(fit, "att", "event.time")} returns
@@ -669,7 +783,11 @@ imputed_outcomes <- function(fit,
 #'   \code{fit$est.avg}, for bootstrap, parametric and jackknife fits,
 #'   weighted or not, whatever the order of the treated units in the panel:
 #'   every replicate is read through its own units
-#'   (\code{fit$colnames.boot}).
+#'   (\code{fit$colnames.boot}). The exception is a panel with treated cells
+#'   that have no event time (units treated from the first period on that
+#'   leave treatment later): \code{fit$att.avg} and \code{fit$est.avg}
+#'   average those cells too, and \code{estimand()} does so with
+#'   \code{onset = "any"}.
 #'
 #' @seealso \code{\link{imputed_outcomes}} for the underlying long-form
 #'   accessor; \code{\link{fect}} for the fitting interface.
@@ -698,11 +816,17 @@ estimand <- function(fit,
                      direction   = c("on", "off"),
                      vartype     = c("bootstrap", "jackknife", "parametric", "none"),
                      conf.level  = 0.95,
-                     ci.method   = NULL) {
+                     ci.method   = NULL,
+                     onset       = c("observed", "any")) {
 
     type      <- match.arg(type)
     test      <- match.arg(test)
+    onset     <- match.arg(onset)
     vartype   <- match.arg(vartype)
+    if (type == "att" && is.character(by) && length(by) == 1L &&
+        by %in% c("cohort", "calendar.time")) {
+        .estimand_axis_check(fit, by, test, match.arg(direction))
+    }
     if (vartype != "none") .fect_stop_if_conformal(fit, "estimand()")
 
     ## test = "placebo" / "carryover": auto-set direction to the semantic
@@ -756,6 +880,10 @@ estimand <- function(fit,
         }
     }
 
+    if (onset == "any") {
+        .estimand_onset_check(type, by, test, direction, window)
+    }
+
     if (!is.null(window)) {
         if (!is.null(cells)) {
             stop("Pass either `cells` or `window`, not both. ",
@@ -800,7 +928,7 @@ estimand <- function(fit,
 
     result <- if (type == "att") {
         .estimand_att(fit, by, cells, weights, direction,
-                      vartype, conf.level, ci.method, test)
+                      vartype, conf.level, ci.method, test, onset)
     } else if (type == "att.cumu") {
         .estimand_att_cumu(fit, by, cells, weights, direction,
                            vartype, conf.level, ci.method, window)
@@ -827,23 +955,93 @@ estimand <- function(fit,
 
 
 ## Internal: the `by` values estimand() computes in this release, per type,
-## and the stop for any other value (a column name, "cohort",
-## "calendar.time", or "overall" for "aptt" and "log.att").
+## and the stop for any other value (a column name; "cohort" and
+## "calendar.time" for every type but "att"; "overall" for "aptt" and
+## "log.att").
 .estimand_by_stop <- function(type, by) {
-    ok <- if (type %in% c("att", "att.cumu")) {
-        c("event.time", "overall")
-    } else {
+    ok <- switch(type,
+        "att"      = c("event.time", "calendar.time", "cohort", "overall"),
+        "att.cumu" = c("event.time", "overall"),
         "event.time"
-    }
+    )
     stop("estimand(type = \"", type, "\") with by = \"", by, "\" is not ",
          "available in this release. Use by = ",
          paste0("\"", ok, "\"", collapse = " or "), ".", call. = FALSE)
 }
 
 
+## Internal: what the calendar-time and cohort tables do not take. The rows
+## split the cells of the overall ATT; a held-out window (test), the cells
+## after exit, the balanced sample and the conformal intervals each rest on
+## other cells or on draws the fit does not have.
+.estimand_axis_check <- function(fit, by, test, direction) {
+    what <- if (test != "none") {
+        paste0("test = \"", test, "\"")
+    } else if (direction != "on") {
+        "direction = \"off\""
+    } else if (is.list(fit) && !is.null(fit[["balance.att"]])) {
+        "a fit made with balance.period"
+    } else if (is.list(fit) && identical(fit[["vartype"]], "conformal")) {
+        "a conformal fit (vartype = \"conformal\")"
+    }
+    if (!is.null(what)) {
+        stop("estimand(type = \"att\", by = \"", by, "\") does not take ",
+             what, ": its rows split the treated cells of the overall ATT.",
+             call. = FALSE)
+    }
+    invisible(NULL)
+}
+
+
+## Internal: what onset = "any" does not take. The cells it adds, those of
+## units already treated when first observed, have no event time.
+.estimand_onset_check <- function(type, by, test, direction, window) {
+    what <- if (type != "att") {
+        paste0("type = \"", type, "\"")
+    } else if (by == "event.time") {
+        "by = \"event.time\""
+    } else if (test != "none") {
+        paste0("test = \"", test, "\"")
+    } else if (direction != "on") {
+        "direction = \"off\""
+    } else if (!is.null(window)) {
+        "`window`"
+    }
+    if (!is.null(what)) {
+        stop("onset = \"any\" does not work with ", what, ": the cells it adds ",
+             "have no event time. Use it with type = \"att\" and by = ",
+             "\"overall\", \"calendar.time\" or \"cohort\".", call. = FALSE)
+    }
+    invisible(NULL)
+}
+
+
+## Internal: the treated cells the ATT may average, before any filter. With
+## onset = "observed", those with an event time; with "any", all of them.
+## Under "observed", say how many cells that `cells` would keep are left out.
+.estimand_att_mask <- function(fit, cells, direction, onset) {
+    treated <- !is.na(fit$D.dat) & fit$D.dat == 1
+    if (onset == "any") return(treated)
+    if (direction == "on") {
+        out <- treated & is.na(fit$T.on) & .po_has_outcome(fit)
+        if (any(out)) out <- .po_filter_mask(fit, out, cells, direction)
+        if (any(out)) {
+            n <- c(sum(out), sum(colSums(out) > 0))
+            message(n[1], " treated cell", if (n[1] > 1) "s", " of ", n[2],
+                    " unit", if (n[2] > 1) "s", " already treated when first ",
+                    "observed ", if (n[1] > 1) "are" else "is",
+                    " left out. Set onset = \"any\" to include ",
+                    if (n[1] > 1) "them." else "it.")
+        }
+    }
+    .test_cell_mask(fit, "none", direction)$mask
+}
+
+
 ## Internal: type = "att" dispatcher.
 .estimand_att <- function(fit, by, cells, weights, direction,
-                          vartype, conf.level, ci.method, test = "none") {
+                          vartype, conf.level, ci.method, test = "none",
+                          onset = "observed") {
 
     ## Fast path: by = "event.time" + default args + direction = "on".
     ## Reads directly from fit$est.att for byte-equality with the existing
@@ -876,7 +1074,12 @@ estimand <- function(fit,
     if (by == "overall") {
         return(.estimand_att_overall(fit, cells, weights, direction,
                                      vartype, conf.level, ci.method,
-                                     test))
+                                     test, onset))
+    }
+
+    if (by %in% c("calendar.time", "cohort")) {
+        return(.estimand_att_rows(fit, by, cells, direction, vartype,
+                                  conf.level, ci.method, onset))
     }
 
     if (by == "event.time") {
@@ -935,11 +1138,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         w_t   <- if (is.null(Wm)) NULL else Wm[cell_mask]
@@ -1007,6 +1211,7 @@ estimand <- function(fit,
     }
 
     nboots <- if (is.null(fit$eff.boot)) 0L else dim(fit$eff.boot)[3]
+    out <- .jack_left_out(fit)
     Wm <- .po_agg_weights_or_null(fit)
 
     estimate <- numeric(length(ets))
@@ -1014,11 +1219,12 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- base_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
 
         eff_t <- fit$eff[cell_mask]
         estimate[k] <- .po_wmean(eff_t, if (is.null(Wm)) NULL else Wm[cell_mask])
@@ -1027,10 +1233,10 @@ estimand <- function(fit,
         if (nboots > 0L && vartype != "none") {
             theta_j <- numeric(nboots)
             for (j in seq_len(nboots)) {
-                cm_j <- cell_mask[, -j, drop = FALSE]
-                eb_j <- fit$eff.boot[, , j]
-                theta_j[j] <- .po_wmean(eb_j[cm_j],
-                    if (is.null(Wm)) NULL else Wm[, -j, drop = FALSE][cm_j])
+                cm_j <- cell_mask[, -out[j], drop = FALSE]
+                eff_j <- .jack_effects(fit, cell_mask, j, out[j])
+                theta_j[j] <- if (is.null(eff_j)) NA_real_ else .po_wmean(eff_j,
+                    if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
             }
             theta_valid <- theta_j[is.finite(theta_j)]
             N_eff <- length(theta_valid)
@@ -1057,13 +1263,187 @@ estimand <- function(fit,
 }
 
 
+## The cells of `mask` (a TT x N logical matrix) that the `cells` filter
+## keeps; `mask` itself without a filter.
+.po_filter_mask <- function(fit, mask, cells, direction) {
+    if (is.null(cells)) return(mask)
+    po <- imputed_outcomes(fit, direction = direction)
+    po_filtered <- .apply_cells_filter(po, cells)
+    ## Reconstruct the cell-level mask from the filtered po (id, time).
+    keep_idx <- match(
+        paste(po_filtered$id, po_filtered$time, sep = "::"),
+        paste(fit$id[col(fit$D.dat)], fit$rawtime[row(fit$D.dat)],
+              sep = "::")
+    )
+    keep_mask <- matrix(FALSE, nrow = nrow(fit$D.dat), ncol = ncol(fit$D.dat))
+    keep_mask[keep_idx] <- TRUE
+    mask & keep_mask
+}
+
+
+## Each unit's first treated period, as a position in `labels` (NA for units
+## that are never treated). In a fit that dropped periods, treatment may start
+## in one of them: the event time of the first treated cell says how long ago.
+.po_cohorts <- function(fit) {
+    D <- fit$D.dat
+    first <- apply(!is.na(D) & D == 1, 2, function(d) match(TRUE, d))
+    if (is.null(fit$periods.all)) {
+        return(list(start = first, labels = fit$rawtime))
+    }
+    s <- fit$T.on[cbind(first, seq_along(first))]
+    list(start  = match(fit$rawtime, fit$periods.all)[first] -
+             ifelse(is.na(s), 1, s) + 1,
+         labels = fit$periods.all)
+}
+
+
+## ATT by calendar period or by cohort (a unit's first treated period).
+## The rows split the cells that .estimand_att_overall() averages: same
+## mask, missing-value rule, weights, replicate mapping and interval code.
+## `key` gives each cell of the panel its row, as an index into fit$rawtime.
+.estimand_att_rows <- function(fit, by, cells, direction, vartype,
+                               conf.level, ci.method, onset = "observed") {
+
+    cell_mask <- .po_filter_mask(fit, .estimand_att_mask(fit, cells, direction, onset),
+                                 cells, direction)
+    if (!any(cell_mask)) {
+        stop("No treated cells satisfy the requested filter.",
+             call. = FALSE)
+    }
+    if (vartype != "none" && is.null(fit$eff.boot)) {
+        stop("estimand(fit, \"att\", \"", by, "\") needs keep.sims = TRUE ",
+             "in fect() for its standard errors: it reads each ",
+             "replicate's cell effects. Refit with keep.sims = TRUE, or ",
+             "use vartype = \"none\" for the estimates alone.",
+             call. = FALSE)
+    }
+
+    D <- fit$D.dat
+    labels <- fit$rawtime
+    key <- if (by == "calendar.time") {
+        row(D)
+    } else {
+        ## before any filter: a filter on event time or period must not
+        ## move a unit to another cohort
+        cohorts <- .po_cohorts(fit)
+        labels  <- cohorts$labels
+        matrix(cohorts$start[col(D)], nrow(D), ncol(D))
+    }
+    rows <- sort(unique(key[cell_mask]))
+    K    <- length(rows)
+    Wm   <- .po_agg_weights_or_null(fit)
+
+    ## mean of v (weights w, or NULL) in each row; k = the cells' rows
+    row_means <- function(v, w, k) {
+        ix <- split(seq_along(k), factor(k, levels = rows))
+        out <- vapply(ix, function(i) .po_wmean(v[i], if (is.null(w)) NULL else w[i]),
+                      numeric(1), USE.NAMES = FALSE)
+        out[is.nan(out)] <- NA_real_
+        out
+    }
+
+    eff  <- fit$eff[cell_mask]
+    w    <- if (is.null(Wm)) NULL else Wm[cell_mask]
+    kc   <- factor(key[cell_mask], levels = rows)
+    has  <- if (is.null(w)) !is.na(eff) else !is.na(eff) & !is.na(w)
+    estimate <- row_means(eff, w, key[cell_mask])
+    n_est    <- as.integer(tapply(has, kc, sum))
+    weight   <- as.numeric(tapply(ifelse(has, if (is.null(w)) 1 else w, 0), kc, sum))
+
+    se <- ci_lo <- ci_hi <- rep(NA_real_, K)
+    n_draws <- rep(NA_integer_, K)
+
+    if (vartype != "none") {
+        B <- dim(fit$eff.boot)[3]
+        is_jack <- isTRUE(fit$vartype == "jackknife")
+        left_out <- if (is_jack) .jack_left_out(fit) else NULL
+        ## K x B: each draw's row means over its own cells. A draw without a
+        ## cell of the row (none of its units was drawn) gives NA.
+        draws <- matrix(vapply(seq_len(B), function(b) {
+            if (is_jack) {
+                ## slice b is the fit without unit u
+                u <- left_out[b]
+                m <- cell_mask[, -u, drop = FALSE]
+                e <- matrix(fit$eff.boot[, , b], nrow = nrow(D))[m]
+                k <- key[, -u, drop = FALSE][m]
+                v <- row_means(e, if (is.null(Wm)) NULL else Wm[, -u, drop = FALSE][m], k)
+                ## no mean for a row with a cell whose effect this refit lacks
+                ## (see .jack_effects())
+                lost <- is.na(e) & !is.na(fit$eff[, -u, drop = FALSE][m])
+                v[rows %in% k[lost]] <- NA_real_
+                v
+            } else {
+                rc <- .po_replicate_cells(fit, cell_mask, b)
+                v <- row_means(rc$eff, if (is.null(Wm)) NULL else Wm[rc$orig],
+                               key[rc$orig])
+                v[rows %in% key[rc$orig][rc$lost]] <- NA_real_
+                v
+            }
+        }, numeric(K)), nrow = K)
+
+        is_parametric <- isTRUE(fit$vartype == "parametric") ||
+                         isTRUE(vartype == "parametric")
+        n_draws <- as.integer(rowSums(is.finite(draws)))
+
+        for (k in seq_len(K)) {
+            if (is.na(estimate[k]) || n_draws[k] < 2L) next
+            d <- draws[k, is.finite(draws[k, ])]
+            se[k] <- if (is_jack) {
+                stats::sd(B * estimate[k] - (B - 1) * d) / sqrt(length(d))
+            } else {
+                stats::sd(d)
+            }
+            ## a row found in fewer than half of the draws has no interval
+            if (n_draws[k] < B / 2) next
+            if (is_jack) {
+                z  <- stats::qnorm(1 - (1 - conf.level) / 2)
+                ci <- list(ci.lo = estimate[k] - z * se[k],
+                           ci.hi = estimate[k] + z * se[k])
+            } else {
+                ## as for the overall ATT: parametric draws are centred at
+                ## zero effect, so the tail methods need them recentred
+                if (is_parametric) d <- d - mean(d) + estimate[k]
+                jack_v <- if (ci.method == "bca") {
+                    i <- key[cell_mask] == rows[k]
+                    .cell_jackknife("att", eff = eff[i],
+                                    w = if (is.null(w)) NULL else w[i])
+                } else NULL
+                ci <- .compute_ci(estimate[k], d, ci.method, conf.level,
+                                  jack = jack_v)
+            }
+            ci_lo[k] <- ci$ci.lo
+            ci_hi[k] <- ci$ci.hi
+        }
+    }
+
+    out <- data.frame(
+        axis     = labels[rows],
+        estimate = estimate,
+        se       = se,
+        ci.lo    = ci_lo,
+        ci.hi    = ci_hi,
+        n_cells  = as.integer(tabulate(match(key[cell_mask & .po_has_outcome(fit)], rows),
+                                       nbins = K)),
+        vartype  = if (vartype == "none") "none"
+                   else if (is.null(fit$vartype)) "bootstrap"
+                   else fit$vartype,
+        n_est    = n_est,
+        weight   = weight,
+        n_draws  = n_draws,
+        stringsAsFactors = FALSE
+    )
+    names(out)[1] <- by
+    out
+}
+
+
 ## Compute overall ATT (single scalar) over treated cells, optionally
 ## filtered. Reads from fit$eff and fit$D.dat directly; bootstrap from
 ## fit$eff.boot if available, else delegates to the pre-aggregated
 ## fit$att.avg.boot when no cells filter is active.
 .estimand_att_overall <- function(fit, cells, weights, direction,
                                   vartype, conf.level, ci.method,
-                                  test = "none") {
+                                  test = "none", onset = "observed") {
 
     if (test != "none" && !is.null(cells)) {
         stop("estimand(\"att\", \"overall\") with both test = \"", test,
@@ -1072,34 +1452,21 @@ estimand <- function(fit,
              call. = FALSE)
     }
 
-    mask_info <- .test_cell_mask(fit, test, direction)
-    treated_mask <- mask_info$mask
-    Tev          <- mask_info$Tev
+    treated_mask <- if (test == "none") {
+        .estimand_att_mask(fit, cells, direction, onset)
+    } else {
+        .test_cell_mask(fit, test, direction)$mask
+    }
 
     ## Apply cells filter at the event-time / id level, not via long-form
     ## conversion (faster). Build a per-cell mask matching shape(eff).
-    if (!is.null(cells)) {
-        po <- imputed_outcomes(fit, direction = direction)
-        po_filtered <- .apply_cells_filter(po, cells)
-        ## Reconstruct the cell-level mask from the filtered po (id, time).
-        keep_idx <- match(
-            paste(po_filtered$id, po_filtered$time, sep = "::"),
-            paste(fit$id[col(fit$D.dat)], fit$rawtime[row(fit$D.dat)],
-                  sep = "::")
-        )
-        keep_mask <- matrix(FALSE, nrow = nrow(fit$D.dat),
-                            ncol = ncol(fit$D.dat))
-        keep_mask[keep_idx] <- TRUE
-        cell_mask <- treated_mask & keep_mask
-    } else {
-        cell_mask <- treated_mask
-    }
+    cell_mask <- .po_filter_mask(fit, treated_mask, cells, direction)
 
-    n_cells <- sum(cell_mask)
-    if (n_cells == 0L) {
+    if (!any(cell_mask)) {
         stop("No treated cells satisfy the requested filter.",
              call. = FALSE)
     }
+    n_cells <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Aggregation weights of a weighted fit (W or W.agg), else NULL
     Wm <- .po_agg_weights_or_null(fit)
@@ -1201,7 +1568,7 @@ estimand <- function(fit,
         return(data.frame(
             estimate = estimate, se = NA_real_,
             ci.lo = NA_real_, ci.hi = NA_real_,
-            n_cells = as.integer(sum(cell_mask)),
+            n_cells = as.integer(sum(cell_mask & .po_has_outcome(fit))),
             vartype = "none",
             stringsAsFactors = FALSE
         ))
@@ -1209,7 +1576,7 @@ estimand <- function(fit,
 
     estimate <- .po_wmean(fit$eff[cell_mask],
                           if (is.null(Wm)) NULL else Wm[cell_mask])
-    n_cells  <- sum(cell_mask)
+    n_cells  <- sum(cell_mask & .po_has_outcome(fit))
 
     ## Determine whether the cell_mask is "all treated cells" (no filter
     ## beyond the standard treated-cell mask). In that case we can use the
@@ -1220,9 +1587,15 @@ estimand <- function(fit,
     ## (Before 2.4.7: att.avg.unit.boot, the average of the unit-level ATTs,
     ## a different estimand when units have different numbers of treated
     ## cells.)
-    all_treated_mask <- !is.na(fit$D.dat) & fit$D.dat == 1 &
-                        !is.na(fit$T.on)
+    ## Those fits also average treated cells without an event time (units
+    ## treated from the first period on that switch off later), which
+    ## `estimate` leaves out unless onset = "any": with such cells
+    ## att.avg.boot is not used.
+    treated <- !is.na(fit$D.dat) & fit$D.dat == 1
+    all_treated_mask <- treated & !is.na(fit$T.on)
+    no_event_time <- treated & is.na(fit$T.on) & !is.na(fit$eff)
     use_precomp <- identical(cell_mask, all_treated_mask) &&
+                   !any(no_event_time) &&
                    !is.null(fit$att.avg.boot)
 
     if (use_precomp) {
@@ -1246,30 +1619,22 @@ estimand <- function(fit,
         pseudo  <- N_jack * estimate - (N_jack - 1) * theta_j_valid
         se_val  <- sqrt(var(pseudo) / N_eff)
     } else {
-        ## Cells filter is active or att.avg.boot is unavailable.
-        ## Recompute per-replicate overall ATT from eff.boot.
+        ## The estimate does not average the cells of att.avg.boot (a cells
+        ## filter, or treated cells without an event time), or that slot is
+        ## missing. Recompute each replicate's overall ATT from eff.boot.
         ##
-        ## eff.boot[, , j] is TT x (N-1): the effect matrix for the panel
-        ## with unit j removed. The column ordering of eff.boot[,,j] matches
-        ## fit$id[-j] (all units except unit j, in original order).
-        ##
-        ## For each replicate j:
-        ##   1. Build the corresponding cell_mask_j (TT x (N-1)) by dropping
-        ##      column j from cell_mask.
-        ##   2. Compute theta_j = mean(eff.boot[,,j][cell_mask_j]).
-        ##
-        ## This is correct because cell_mask[t, j] is FALSE for unit j at any
-        ## time (unit j is only in the full panel, not in a leave-one-out fit
-        ## that excludes j). Dropping column j from cell_mask gives the mask
-        ## applicable to eff.boot[,,j].
+        ## eff.boot[, , j] is TT x (N-1): the effect matrix of the fit
+        ## without unit out[j], its columns the other units in their order
+        ## (fit$id[-out[j]]). Dropping that column from cell_mask (and from
+        ## the weights) gives the mask that applies to it.
         N_jack <- dim(fit$eff.boot)[3]
+        out <- .jack_left_out(fit)
         theta_j <- numeric(N_jack)
         for (j in seq_len(N_jack)) {
-            ## Drop column j from cell_mask (and from the weights).
-            cm_j <- cell_mask[, -j, drop = FALSE]
-            eb_j <- fit$eff.boot[, , j]  ## TT x (N-1)
-            theta_j[j] <- .po_wmean(eb_j[cm_j],
-                if (is.null(Wm)) NULL else Wm[, -j, drop = FALSE][cm_j])
+            cm_j <- cell_mask[, -out[j], drop = FALSE]
+            eff_j <- .jack_effects(fit, cell_mask, j, out[j])
+            theta_j[j] <- if (is.null(eff_j)) NA_real_ else .po_wmean(eff_j,
+                if (is.null(Wm)) NULL else Wm[, -out[j], drop = FALSE][cm_j])
         }
         theta_j_valid <- theta_j[is.finite(theta_j)]
         N_eff <- length(theta_j_valid)
@@ -1378,7 +1743,7 @@ estimand <- function(fit,
                 stop("No post-treatment event times in fit$time.",
                      call. = FALSE)
             }
-            window <- c(min(available_post), max(available_post))
+            window <- c(1, max(available_post))
         }
         return(.compute_att_cumu_overall(fit, window, conf.level,
                                          ci.method, vartype))
@@ -1498,6 +1863,248 @@ estimand <- function(fit,
 }
 
 
+## the arguments besides type and by that a suggested call must repeat to read
+## the same cells
+.po_same_cells <- function(test, direction) {
+    if (test != "none") paste0(", test = \"", test, "\"")
+    else if (direction == "off") ", direction = \"off\""
+    else ""
+}
+
+## the per-event-time ATT over the same cells, for a message: estimand() gives
+## it for direction = "on" only
+.po_same_att <- function(test, direction) {
+    if (test == "none" && direction == "off") return("fit$est.att.off")
+    paste0("estimand(fit, \"att\", \"event.time\"",
+           .po_same_cells(test, direction), ")")
+}
+
+## Internal: the APTT is a ratio, and its interval means little when the
+## denominator, the average untreated outcome, may be zero. An event time gets
+## an interval only when that average is at least this many of its standard
+## errors away from zero (?estimand, "When the APTT has no interval").
+.aptt_min_z <- 5
+
+## Distance of the average untreated outcome `den` from zero in standard
+## errors: over the bootstrap or parametric draws `den_b`, or by the jackknife
+## formula. NULL without an average or with fewer than two draws: there is no
+## interval anyway. An average that is zero up to rounding is at distance 0;
+## `num` is the average effect, which gives the scale.
+.aptt_z <- function(den, den_b, num, jackknife = FALSE) {
+    if (!is.finite(den) || sum(is.finite(den_b)) < 2L) return(NULL)
+    if (abs(den) < max(1e-10, 1e-10 * abs(num))) return(0)
+    se <- if (jackknife) .jackknife_se(den, den_b) else stats::sd(den_b, na.rm = TRUE)
+    abs(den) / se
+}
+
+## Would the APTT have an interval at every event time without the units first
+## treated at certain dates? `mask` has the cells of the table. The draws of the
+## fit answer this without a refit: the averages are taken again without the
+## cells of those units. Returns the smallest set of dates that works, and among
+## these the one that keeps the most units; with many dates, the best set of a
+## search (.aptt_drop_search()): `first` (rows of the panel), `drop`
+## (columns), `level` (average untreated outcome of the dropped cells), `keep`
+## (number of treated units left) and `et` (event times left). NULL if none works.
+.aptt_drop <- function(fit, mask, Tev, Wm, is_jack) {
+    treated <- !is.na(fit$D.dat) & fit$D.dat == 1
+    units   <- which(colSums(mask) > 0)
+    first   <- apply(treated, 2, function(d) which(d)[1])
+    dates   <- sort(unique(first[units]))
+    ets     <- sort(unique(Tev[mask]))
+    K <- length(dates); E <- length(ets); B <- dim(fit$eff.boot)[3]
+    if (K < 2L) return(NULL)
+    ## each cell's place in a dates x event times table
+    at <- matrix(match(first, dates)[col(mask)] + K * (match(Tev, ets) - 1L),
+                 nrow(mask), ncol(mask))
+    w  <- if (is.null(Wm)) matrix(1, nrow(mask), ncol(mask)) else Wm
+    sums <- function(v, k) {
+        out <- numeric(K * E)
+        r <- rowsum(v, k)
+        out[as.integer(rownames(r))] <- r
+        matrix(out, K, E)
+    }
+    ok  <- which(mask & !is.na(fit$eff) & !is.na(w))
+    num <- sums(w[ok] * fit$eff[ok], at[ok])
+    den <- sums(w[ok] * (fit$Y.dat[ok] - fit$eff[ok]), at[ok])
+    wt  <- sums(w[ok], at[ok])
+    left <- if (is_jack) .jack_left_out(fit) else NULL
+    den.b <- wt.b <- array(0, c(K, E, B))
+    for (b in seq_len(B)) {
+        if (is_jack) {
+            cells <- which(mask & col(mask) != left[b])
+            shift <- (cells - 1L) %/% nrow(mask) >= left[b]
+            e  <- fit$eff.boot[, , b][cells - ifelse(shift, nrow(mask), 0L)]
+            y0 <- fit$Y.dat[cells] - e
+            lost <- is.na(e) & !is.na(fit$eff[cells])
+        } else {
+            rc <- .po_replicate_cells(fit, mask, b)
+            cells <- rc$orig
+            y0 <- .po_replicate_outcomes(fit, rc, b)$Y0
+            lost <- rc$lost
+        }
+        use <- lost | (!is.na(y0) & !is.na(w[cells]))
+        if (!any(use)) next
+        den.b[, , b] <- sums((w[cells] * y0)[use], at[cells][use])
+        wt.b[, , b]  <- sums(w[cells][use], at[cells][use])
+    }
+    ## the distances from zero at the event times left without the dates `out`
+    den.b <- matrix(den.b, K)
+    wt.b  <- matrix(wt.b, K)
+    all_z <- function(out) {
+        k <- setdiff(seq_len(K), out)
+        W <- colSums(wt[k, , drop = FALSE])
+        draws <- matrix(colSums(den.b[k, , drop = FALSE]) /
+                            colSums(wt.b[k, , drop = FALSE]), E)
+        unlist(lapply(which(W > 0), function(e) {
+            .aptt_z(sum(den[k, e]) / W[e], draws[e, ], sum(num[k, e]) / W[e], is_jack)
+        }))
+    }
+    min_z <- function(out) {
+        z <- all_z(out)
+        if (length(z) == 0L) NA_real_ else min(z)
+    }
+    n.units <- tabulate(match(first[units], dates), K)
+    best <- NULL
+    for (m in seq_len(K - 1L)) {
+        if (choose(K, m) > 2000) {
+            best <- .aptt_drop_search(rowSums(den) / rowSums(wt), n.units, all_z)
+            break
+        }
+        sets <- utils::combn(K, m, simplify = FALSE)
+        z <- vapply(sets, min_z, 0)
+        works <- which(z >= .aptt_min_z)
+        if (length(works) > 0L) {
+            ## not a set that is just above the limit: the new fit has other draws
+            clear <- works[z[works] >= .aptt_min_z + 1]
+            kept <- vapply(sets[clear], function(s) sum(n.units[-s]), 0)
+            best <- sets[[if (length(clear)) clear[which.max(kept)] else works[which.max(z[works])]]]
+            break
+        }
+    }
+    if (is.null(best)) return(NULL)
+    drop <- units[match(first[units], dates) %in% best]
+    k <- setdiff(seq_len(K), best)
+    list(first = dates[best], drop = drop, keep = length(units) - length(drop),
+         level = sum(den[best, ]) / sum(wt[best, ]),
+         et = ets[colSums(wt[k, , drop = FALSE]) > 0])
+}
+
+## With too many sets of dates to try them all, try the likely ones: the dates
+## with the lowest untreated averages (`level`, one per date), those with the
+## highest, and two searches that take out one date at a time: the one without
+## which the smallest distance from zero is largest, or the fewest event times are
+## too close to zero. Dates that are not needed are put back. Returns the set with
+## the fewest units (`n.units` per date) or NULL. `all_z` gives the distances from
+## zero without some of the dates.
+.aptt_drop_search <- function(level, n.units, all_z) {
+    K <- length(level)
+    works <- function(s) {
+        z <- all_z(s)
+        length(z) > 0L && min(z) >= .aptt_min_z
+    }
+    ends <- function(dates) {
+        for (m in seq_len(K - 1L)) if (works(dates[seq_len(m)])) return(dates[seq_len(m)])
+        NULL
+    }
+    steps <- function(count) {
+        out <- integer(0)
+        while (length(out) < K - 1L) {
+            left <- setdiff(seq_len(K), out)
+            z <- lapply(left, function(k) all_z(c(out, k)))
+            left <- left[lengths(z) > 0L]
+            z <- z[lengths(z) > 0L]
+            if (length(z) == 0L) return(NULL)
+            low  <- vapply(z, min, 0)
+            near <- if (count) vapply(z, function(v) sum(v < .aptt_min_z), 0) else 0 * low
+            out  <- c(out, left[order(near, -low)[1]])
+            if (max(low) >= .aptt_min_z) return(out)
+        }
+        NULL
+    }
+    found <- list(ends(order(level)), ends(order(-level)), steps(FALSE), steps(TRUE))
+    found <- lapply(Filter(length, found), function(out) {
+        repeat {
+            back <- Find(function(k) length(out) > 1L && works(setdiff(out, k)), out)
+            if (is.null(back)) return(sort(out))
+            out <- setdiff(out, back)
+        }
+    })
+    if (length(found) == 0L) return(NULL)
+    found[[which.min(vapply(found, function(s) sum(n.units[s]), 0))]]
+}
+
+## Unit ids and a column name as R code
+.as_code <- function(x) {
+    if (!is.numeric(x)) return(encodeString(as.character(x), quote = "\""))
+    short <- vapply(x, function(v) format(v, digits = 15L), "")
+    ifelse(as.numeric(short) == x, short, vapply(x, function(v) sprintf("%.17g", v), ""))
+}
+.column_code <- function(name) {
+    paste0("data$", if (make.names(name) == name) name else
+        encodeString(name, quote = "`"))
+}
+
+## The error for the event times `et` whose interval cannot be trusted, with
+## what the user can do about it; `drop` is the answer of .aptt_drop(). R cuts an
+## error message at 1,000 characters, so the lists are cut first. The condition
+## has everything in full: event.time, average, distance, and with an answer
+## first.treated and units.
+.aptt_stop <- function(fit, et, den, z, drop, jackknife, test, direction) {
+    some <- function(x, n) {
+        paste0(paste(utils::head(x, n), collapse = ", "),
+               if (length(x) > n) paste0(" and ", length(x) - n, " more"))
+    }
+    s <- function(x) if (length(x) == 1L) "" else "s"
+    weakest <- which.min(z)
+    msg <- paste0(
+        "The APTT ", if (jackknife) "jackknife" else "bootstrap",
+        " is unreliable at event time", s(et), " ", some(et, 20L), ".\n",
+        "  The APTT divides the average effect by the average untreated outcome, ",
+        "which is less\n  than ", .aptt_min_z, " of its standard errors from zero there ",
+        "(event time ", et[weakest], ": average ", signif(den[weakest], 3), ", ",
+        ## rounded down: 4.96 is not 5.0
+        formatC(floor(10 * z[weakest]) / 10, digits = 1, format = "f"),
+        " standard errors).\n"
+    )
+    when <- ids <- NULL
+    if (is.null(drop)) {
+        msg <- paste0(msg, "  No treatment dates were found whose units could be ",
+                      "dropped to solve this.\n  What you can do:\n")
+    } else {
+        when <- fit$rawtime[drop$first]
+        ids  <- fit$id[drop$drop]
+        n <- length(ids)
+        name <- if (length(fit$index) >= 1L) fit$index[1] else "id"
+        column <- .column_code(name)
+        code <- paste0("data[!", column, " %in% c(", paste(.as_code(ids), collapse = ", "), "), ]")
+        if (nchar(code) > 160L) {
+            code <- paste0("data[!", column, " %in% units, ], with units from\n",
+                           "       units <- tryCatch(<this call>, error = ",
+                           "function(e) e$units)")
+        }
+        msg <- paste0(
+            msg, "  The cause is the ", n, " unit", s(ids), " first treated in period",
+            s(when), " ", some(when, 6L), " (average untreated outcome ", signif(drop$level, 3),
+            ").\n  What you can do:\n    - Drop ", if (n == 1L) "it" else "them",
+            " and run fect() again:\n       ", code, "\n      The APTT is then about ",
+            "the ", drop$keep, " treated unit", if (drop$keep != 1L) "s",
+            " left, at event time", s(drop$et), " ", some(drop$et, 10L), ".\n"
+        )
+    }
+    msg <- paste0(
+        msg, "    - Use the ATT, which has no denominator:\n       ",
+        .po_same_att(test, direction),
+        "\n    - Get the point estimates alone:\n       estimand(fit, \"aptt\", ",
+        "\"event.time\"", .po_same_cells(test, direction), ", vartype = \"none\")"
+    )
+    stop(structure(
+        class = c("fect_aptt_error", "error", "condition"),
+        list(message = msg, call = NULL, event.time = et, average = den,
+             distance = z, first.treated = when, units = ids)
+    ))
+}
+
+
 ## Compute per-event-time APTT with bootstrap CI.
 .compute_aptt_event_time <- function(fit, conf.level, ci.method, vartype,
                                       direction, test = "none") {
@@ -1519,14 +2126,22 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
+    is_jack <- isTRUE(fit$vartype == "jackknife")
+    ## event times whose average untreated outcome is too close to zero
+    weak <- NULL
 
     for (k in seq_along(ets)) {
         et <- ets[k]
         cell_mask <- treated_mask & Tev == et
-        n_cells[k] <- sum(cell_mask)
+        n_cells[k] <- sum(cell_mask & has_y)
+        if (n_cells[k] == 0L) {
+            estimate[k] <- NA_real_
+            next
+        }
 
         ## Point estimate (weighted means for a weighted fit).
         eff_t <- fit$eff[cell_mask]
@@ -1539,28 +2154,39 @@ estimand <- function(fit,
 
         ## Bootstrap / jackknife distribution per replicate.
         if (nboots > 0L && vartype != "none") {
-            if (isTRUE(fit$vartype == "jackknife")) {
+            if (is_jack) {
                 ## Jackknife branch: column-drop masking for TT x (N-1) x N eff.boot.
                 ## For each replicate j (unit j dropped), extract the surviving cells
                 ## and compute per-replicate APTT.
                 keep_cols <- seq_len(ncol(fit$D.dat))
+                out <- .jack_left_out(fit)
                 theta_j <- numeric(nboots)
+                den_j   <- rep(NA_real_, nboots)
                 for (j in seq_len(nboots)) {
                     ## Build TT x (N-1) masks aligned with eff.boot[,,j].
-                    kcols <- keep_cols[-j]
+                    kcols <- keep_cols[-out[j]]
                     cm_j_full <- cell_mask[, kcols, drop = FALSE]
-                    eb_j      <- fit$eff.boot[, , j]  ## TT x (N-1)
-                    eff_j_v   <- eb_j[cm_j_full]
+                    eff_j_v   <- .jack_effects(fit, cell_mask, j, out[j])
+                    if (is.null(eff_j_v)) {
+                        theta_j[j] <- NA_real_
+                        next
+                    }
                     Y_j       <- fit$Y.dat[, kcols, drop = FALSE][cm_j_full]
                     Y0_j_v    <- Y_j - eff_j_v
                     w_j       <- if (is.null(Wm)) NULL else
                                      Wm[, kcols, drop = FALSE][cm_j_full]
                     denom_j   <- .po_wmean(Y0_j_v, w_j)
+                    den_j[j]  <- denom_j
                     if (is.finite(denom_j) && abs(denom_j) > 1e-10) {
                         theta_j[j] <- .po_wmean(eff_j_v, w_j) / denom_j
                     } else {
                         theta_j[j] <- NA_real_
                     }
+                }
+                z_den <- .aptt_z(den, den_j, num, jackknife = TRUE)
+                if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
+                    weak <- rbind(weak, c(et, den, z_den))
+                    next
                 }
                 theta_valid <- theta_j[is.finite(theta_j)]
                 N_eff <- length(theta_valid)
@@ -1578,31 +2204,20 @@ estimand <- function(fit,
                 ## observed outcome of its source cell.
                 num_b <- rep(NA_real_, nboots)
                 den_b <- rep(NA_real_, nboots)
-                has_b <- logical(nboots)
                 for (b in seq_len(nboots)) {
-                    rc <- .po_replicate_cells(fit, cell_mask, b)
-                    if (length(rc$eff) == 0L) next  # no unit of this group drawn
-                    has_b[b] <- TRUE
+                    rc <- .po_replicate_cells(fit, cell_mask & has_y, b)
+                    ## no unit of this group drawn, or an effect is lost
+                    if (length(rc$eff) == 0L || any(rc$lost)) next
                     w_b <- if (is.null(Wm)) NULL else Wm[rc$orig]
-                    num_b[b] <- .po_wmean(rc$eff, w_b)
-                    den_b[b] <- .po_wmean(fit$Y.dat[rc$orig] - rc$eff, w_b)
+                    out_b <- .po_replicate_outcomes(fit, rc, b)
+                    num_b[b] <- .po_wmean(out_b$eff, w_b)
+                    den_b[b] <- .po_wmean(out_b$Y0, w_b)
                 }
 
-                ## Hard-error on cell-drop pathology (v2.4.2+).
-                ## See .compute_log_att_event_time for the full rationale.
-                ## For APTT specifically: when E(Y0_b) crosses zero in any
-                ## replicate, the denominator blows up (or flips sign),
-                ## producing wildly unstable per-replicate APTT values.
-                ## A replicate that drew no unit of this group has no
-                ## denominator at all; it is a missing draw (NA), not a bad one.
-                n_bad_reps <- sum(has_b & (abs(den_b) < 1e-10 | is.na(den_b)))
-                if (n_bad_reps > 0L) {
-                    pct_bad <- 100 * n_bad_reps / nboots
-                    stop(sprintf(
-                        "APTT bootstrap is unreliable at event time %s\n  (E(Y0_hat) at the point = %.4f, but %d of %d bootstrap replicates\n  (%.1f%%) have E(Y0_b) ~ 0, blowing up the APTT denominator and\n  producing wildly unstable per-replicate ratios).\n\n  Options:\n    1. Filter out cells where E(Y0_hat) is small relative to E(Y):\n         estimand(fit, \"aptt\", \"event.time\",\n                  cells = ~ abs(Y0_hat) > <threshold>)\n    2. Transform the outcome to keep Y0_hat away from zero\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this denominator instability",
-                        as.character(et), den, n_bad_reps,
-                        nboots, pct_bad
-                    ), call. = FALSE)
+                z_den <- .aptt_z(den, den_b, num)
+                if (!is.null(z_den) && !(z_den >= .aptt_min_z)) {
+                    weak <- rbind(weak, c(et, den, z_den))
+                    next
                 }
 
                 aptt_b <- num_b / den_b
@@ -1628,6 +2243,11 @@ estimand <- function(fit,
                 ci_hi[k]  <- ci$ci.hi
             }
         }
+    }
+    if (!is.null(weak)) {
+        .aptt_stop(fit, weak[, 1], weak[, 2], weak[, 3],
+                   .aptt_drop(fit, treated_mask & has_y, Tev, Wm, is_jack),
+                   is_jack, test, direction)
     }
 
     used_vartype <- if (vartype == "none") "none"
@@ -1676,6 +2296,8 @@ estimand <- function(fit,
     ## so all Y0_hat > 0; refit; then re-call estimand).
     mask_info  <- .test_cell_mask(fit, test, direction)
     cells_mask <- mask_info$mask
+    ## a cell without an outcome (stored as 0) is in no average
+    cells_mask <- cells_mask & .po_has_outcome(fit)
     Y_chk  <- fit$Y.dat[cells_mask]
     Y0_chk <- Y_chk - fit$eff[cells_mask]
     n_bad_Y  <- sum(!is.na(Y_chk)  & Y_chk  <= 0)
@@ -1722,6 +2344,7 @@ estimand <- function(fit,
     ci_lo    <- rep(NA_real_, length(ets))
     ci_hi    <- rep(NA_real_, length(ets))
     n_cells  <- integer(length(ets))
+    has_y    <- .po_has_outcome(fit)
 
     alpha <- 1 - conf.level
     probs <- c(alpha / 2, 1 - alpha / 2)
@@ -1755,12 +2378,16 @@ estimand <- function(fit,
                 ## For each replicate j (unit j dropped), extract the surviving cells
                 ## and compute per-replicate log-ATT using log(Y_j) - log(Y0_j).
                 keep_cols <- seq_len(ncol(fit$D.dat))
+                out <- .jack_left_out(fit)
                 theta_j <- numeric(nboots)
                 for (j in seq_len(nboots)) {
-                    kcols      <- keep_cols[-j]
+                    kcols      <- keep_cols[-out[j]]
                     cm_j_full  <- cell_mask[, kcols, drop = FALSE]
-                    eb_j       <- fit$eff.boot[, , j]  ## TT x (N-1)
-                    eff_j_v    <- eb_j[cm_j_full]
+                    eff_j_v    <- .jack_effects(fit, cell_mask, j, out[j])
+                    if (is.null(eff_j_v)) {
+                        theta_j[j] <- NA_real_
+                        next
+                    }
                     Y_j        <- fit$Y.dat[, kcols, drop = FALSE][cm_j_full]
                     Y0_j_v     <- Y_j - eff_j_v
                     ok_j       <- !is.na(Y_j) & !is.na(Y0_j_v) &
@@ -1794,8 +2421,11 @@ estimand <- function(fit,
                 rcs <- lapply(seq_len(nboots), function(b) {
                     .po_replicate_cells(fit, ok_mask, b)
                 })
-                Y_all  <- unlist(lapply(rcs, function(rc) fit$Y.dat[rc$orig]))
-                Y0_all <- Y_all - unlist(lapply(rcs, function(rc) rc$eff))
+                outs   <- lapply(seq_len(nboots), function(b) {
+                    .po_replicate_outcomes(fit, rcs[[b]], b)
+                })
+                Y_all  <- unlist(lapply(outs, function(o) o$Y))
+                Y0_all <- unlist(lapply(outs, function(o) o$Y0))
                 W_all  <- if (is.null(Wm)) NULL else
                               unlist(lapply(rcs, function(rc) Wm[rc$orig]))
                 rep_of <- rep(seq_len(nboots),
@@ -1836,12 +2466,14 @@ estimand <- function(fit,
                 worst_idx  <- which.max(drop_frac)
                 worst_frac <- drop_frac[worst_idx]
                 if (length(worst_frac) && worst_frac > 0.05) {
+                    same <- .po_same_cells(test, direction)
                     worst_Y0 <- Y0_t[ok][worst_idx]
                     stop(sprintf(
-                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Filter out unstable cells:\n         estimand(fit, \"log.att\", \"event.time\",\n                  cells = ~ Y0_hat > <threshold>)\n    2. Transform the outcome before fect: log(Y + c) for some c > 0\n    3. Use a different estimand: estimand(\"att\", ...) does not have\n       this pathology",
+                        "log-ATT bootstrap is unreliable at event time %s.\n  The worst cell has Y0_hat = %.4f but %d of %d bootstrap replicates\n  (%.1f%%) have Y0_b <= 0 for it, so log(Y0_b) is undefined and the\n  per-replicate average silently drops the cell. This contaminates the\n  bootstrap distribution and yields meaningless inference.\n\n  Options:\n    1. Use a different estimand: %s\n       takes no logs\n    2. Get the point estimates alone:\n         estimand(fit, \"log.att\", \"event.time\"%s,\n                  vartype = \"none\")\n    3. Refit fect on the log of the outcome, or on log(Y + c) for some\n       c > 0, and use estimand(\"att\", ...)",
                         as.character(et), worst_Y0,
                         n_reps_per_cell[worst_idx], n_total_reps[worst_idx],
-                        100 * worst_frac
+                        100 * worst_frac,
+                        .po_same_att(test, direction), same
                     ), call. = FALSE)
                 }
 
@@ -1862,6 +2494,7 @@ estimand <- function(fit,
                 }
                 logatt_b <- unname(logatt_b)
                 logatt_b[is.nan(logatt_b)] <- NA_real_
+                logatt_b[vapply(rcs, function(rc) any(rc$lost), NA)] <- NA_real_
 
                 ## PARAMETRIC SHIFT (v2.4.2 fix)
                 ## Note: log.att with parametric vartype requires strictly positive Y0_hat,
@@ -1946,6 +2579,13 @@ estimand <- function(fit,
     sum(v[ok] * w[ok]) / sum(w[ok])
 }
 
+## TRUE at the cells of the panel (as fit$Y.dat) that the fit used: rows with
+## an outcome and all covariates. fit$Y.dat holds 0 at the others, and fit$eff
+## is NA there.
+.po_has_outcome <- function(fit) {
+    !is.na(fit$I.dat) & fit$I.dat == 1
+}
+
 ## Internal: the draws of bootstrap / parametric replicate b at the cells of
 ## `cell_mask`.
 ##
@@ -1958,13 +2598,19 @@ estimand <- function(fit,
 ## that vector. A unit drawn k times contributes k copies of its cells; a unit
 ## that was not drawn contributes none.
 ##
-## Returns list(eff, orig): the replicate's draws at those cells and, for each
+## Returns list(eff, orig, lost): the replicate's draws at those cells; for each
 ## draw, the linear index of its source cell in the TT x N panel, which indexes
-## fit$Y.dat, fit$D.dat, fit$W.agg, fit$T.on, ... Fits without colnames.boot
+## fit$Y.dat, fit$D.dat, fit$W.agg, fit$T.on, ...; and whether the replicate
+## lacks an effect that the fit has (it rests on one untreated unit, or the
+## replicate has no untreated outcome in that period). An average that includes
+## a lost cell is missing, as in the fit's own tables. For the cells of the mask
+## whose effect rests on one untreated unit (fit$lone.cells) this holds in every
+## replicate: one that did not draw them gets an entry without a value (pos is NA),
+## unless `lone` is FALSE. Fits without colnames.boot
 ## (hand-built objects) use the identity mapping. The width seq_along(ids)
 ## skips the NA padding of cluster-bootstrap arrays (replicates of varying
 ## width). Not for jackknife fits, whose branches map columns themselves.
-.po_replicate_cells <- function(fit, cell_mask, b) {
+.po_replicate_cells <- function(fit, cell_mask, b, lone = TRUE) {
     TT  <- nrow(cell_mask)
     cbl <- fit$colnames.boot
     ids <- if (!is.null(cbl) && length(cbl) >= b && length(cbl[[b]]) > 0L) {
@@ -1978,19 +2624,52 @@ estimand <- function(fit,
     row <- (pos - 1L) %% TT + 1L
     eb  <- matrix(fit$eff.boot[, seq_along(ids), b],
                   nrow = dim(fit$eff.boot)[1])         # never drops to a vector
-    list(eff = eb[pos], orig = (ids[col] - 1L) * TT + row)
+    orig <- (ids[col] - 1L) * TT + row
+    eff  <- eb[pos]
+    if (lone && !is.null(fit$lone.cells)) {
+        add  <- setdiff(which(cell_mask & fit$lone.cells), orig)
+        orig <- c(orig, add)
+        pos  <- c(pos, rep(NA_integer_, length(add)))
+        eff  <- c(eff, rep(NA_real_, length(add)))
+    }
+    list(eff = eff, orig = orig, pos = pos,
+         lost = is.na(eff) & !is.na(fit$eff[orig]))
+}
+
+
+## Internal: the observed and the imputed untreated outcome (`Y`, `Y0`) that go
+## with the draws `rc` of replicate b, for estimands that are not linear in the
+## effect. Case bootstrap: a draw is the effect in a resample, and its outcome is
+## the observed one. Parametric bootstrap: the outcomes are simulated without an
+## effect (fit$Y.boot.tr, the treated units), so the effect of the fit is added
+## to the draw and to the outcome. The observed outcome minus such a draw would
+## be the level with the effect, not without it.
+.po_replicate_outcomes <- function(fit, rc, b) {
+    if (!identical(fit$vartype, "parametric") || isTRUE(fit$binary == 1)) {
+        Y <- fit$Y.dat[rc$orig]
+        return(list(Y = Y, Y0 = Y - rc$eff, eff = rc$eff))
+    }
+    if (is.null(fit$Y.boot.tr)) {
+        stop("This fit does not store the simulated outcomes that the interval ",
+             "needs. Refit it with this version of fect, or use ",
+             "vartype = \"none\" for the estimates alone.", call. = FALSE)
+    }
+    sim <- fit$Y.boot.tr[, , b][rc$pos]
+    eff <- fit$eff[rc$orig] + rc$eff
+    list(Y = sim + fit$eff[rc$orig], Y0 = sim - rc$eff, eff = eff)
 }
 
 
 ## Internal: per-replicate mean of the draws at the cells of `cell_mask`
 ## (one value per replicate in fit$eff.boot), weighted by `W` (a TT x N
 ## matrix; each draw takes the weight of its source cell) when given. A
-## replicate that contains no cell of the mask (none of its units was drawn)
-## gives NA, which the SE / CI code ignores, as it ignores NA draws.
+## replicate that contains no cell of the mask (none of its units was drawn), or
+## one whose effect it lacks, gives NA, which the SE / CI code ignores.
 .po_replicate_att <- function(fit, cell_mask, W = NULL) {
     nboots <- dim(fit$eff.boot)[3]
     att_b <- vapply(seq_len(nboots), function(b) {
         rc <- .po_replicate_cells(fit, cell_mask, b)
+        if (any(rc$lost)) return(NA_real_)
         .po_wmean(rc$eff, if (is.null(W)) NULL else W[rc$orig])
     }, numeric(1))
     att_b[is.nan(att_b)] <- NA_real_

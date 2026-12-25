@@ -6,6 +6,7 @@
 // [[Rcpp::plugins(cpp11)]]
 #include <RcppArmadillo.h>
 #include <cmath>
+#include <random>
 using namespace Rcpp ;
 
 arma::mat crossprod (const arma::mat& x, const arma::mat& y);
@@ -27,6 +28,22 @@ double loglh_ub(const arma::mat& Y_fit, const arma::mat& Y, const arma::mat& I);
 arma::mat data_ub_adj(const arma::mat& I_data, const arma::mat& data);
 arma::mat XXinv(const arma::cube& X);
 arma::mat wXXinv(const arma::cube& X, const arma::mat& w); 
+/* The means taken out of the covariates before a fit (see covar_center()). */
+struct CovarMeans {
+  arma::mat mu;     // p x 1
+  arma::mat unit;   // N x p
+  arma::mat period; // T x p
+  arma::uvec gone;  // the cells with I = 0
+  arma::mat shift;  // their covariates as given minus those used in the loop
+};
+CovarMeans covar_center(arma::cube& XX, const arma::mat& I, int force, const arma::mat& beta0, arma::mat& Y0, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void covar_restore(const CovarMeans& m, const arma::mat& beta, int force, double& mu, arma::mat& alpha, arma::mat& xi, arma::mat& fit);
+List connected_levels(const LogicalMatrix& use, const IntegerMatrix& level, int n);
+double fit_change(const arma::mat& now, const arma::mat& old, const arma::mat& W, int use_weight, double noise, double plus = 0);
+double fit_change_rest(const arma::mat& now, const arma::mat& old, const arma::mat& Y, const arma::mat& I, const arma::mat& W, int use_weight, double noise);
+double center_outcome(arma::mat& YY, arma::mat& Y0, const arma::mat& I, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void take_out(const List& none, const arma::mat& I, arma::mat& YY, arma::mat& Y0, Rcpp::Nullable<Rcpp::NumericMatrix>& fit_init);
+void put_back(const List& none, List& model);
 arma::mat panel_beta(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& FE);
 arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma::mat& w, const arma::mat& Y, const arma::mat& FE);
 List Y_demean(const arma::mat& Y, int force);
@@ -37,11 +54,20 @@ void svd_checked(arma::mat& U, arma::vec& s, arma::mat& V, const arma::mat& X);
 List panel_factor(const arma::mat& E, int r);
 arma::mat panel_FE(const arma::mat& E, double lambda, int hard);
 List ife(const arma::mat& E, int force, int mc, int r, int hard, double lambda);
+/* Where the search for the constant starts, see factor_constant(). */
+struct ConstantStart {
+  double angle = arma::datum::nan; // the constant as an angle; NaN: not known
+  double bend = 0;                 // how fast the slope changed near it; 0: not known
+  bool mean_only = false;          // no search: the constant is the mean of the matrix
+};
+List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lambda, ConstantStart& start);
+double factor_constant(const arma::mat& E, int r, ConstantStart& start);
+List factors_with_constant(const arma::mat& E, double constant, int r, const ConstantStart& start);
 List fe_ad_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& W, int force, double tolerate, int max_iter);
 List fe_ad_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& beta0, const arma::mat& W, int force, double tolerate, int max_iter);
 List fe_ad_inter_iter(const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& W, int force, int mc, int r, int hard, double lambda, double tolerate, int max_iter, Rcpp::Nullable<Rcpp::NumericMatrix> fit_init);
 List fe_ad_inter_covar_iter(const arma::cube& XX, const arma::mat& xxinv, const arma::mat& Y, const arma::mat& Y0, const arma::mat& I, const arma::mat& W, const arma::mat& beta0, int force, int mc, int r, int hard, double lambda, double tolerate, int max_iter, Rcpp::Nullable<Rcpp::NumericMatrix> fit_init);
-List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r, double tolerate, const arma::mat& beta0, int max_iter);
+List beta_iter(const arma::cube& X, const arma::mat& xxinv, const arma::mat& Y, int r, double tolerate, const arma::mat& beta0, int max_iter, bool constant);
 List qr_factor(const arma::mat& F, const arma::mat& L);
 arma::mat IND(const arma::mat& I);
 List subfe(const arma::mat& Y, const arma::mat& X, const arma::mat& I, int intercept);

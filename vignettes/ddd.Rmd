@@ -19,6 +19,8 @@ Researchers often interact a treatment with a third variable, a moderator $M$, i
 
 Following @ZQX2026 \[<a href="https://arxiv.org/abs/2612.34049" target="_blank">Paper</a>\], each of these four claims targets its own estimand and requires its own identifying assumptions, even when researchers estimate the same regression. Start by choosing the estimand, then state the identifying assumptions, pick an estimator that is valid under them, and check what the data can test.
 
+To describe how effects vary over time or across a covariate, start with [Section @sec-fect-hte]. The covariate plot there assumes that all moderator groups share one untreated trend. This chapter relaxes that assumption by giving each group its own period effects, and it covers claims about the difference between groups.
+
 [Section @sec-ddd-estimands] defines the four estimands with a causal diagram and maps each to its identifying assumptions. [Section @sec-ddd-estimation] estimates all four with `fect` on a simulated panel (`sim_mod`) with known truth. [Section @sec-ddd-diagnostics] introduces the diagnostics, [Section @sec-ddd-lawall] applies the workflow to the field experiment of @lawall2025, where the moderator was randomized, and [Section @sec-ddd-summary] summarizes the functions.
 
 The R script used in this chapter can be downloaded [here](https://raw.githubusercontent.com/xuyiqing/fect/dev/vignettes/rscript/ddd.R).
@@ -187,7 +189,11 @@ em.c <- fect_moderate(fit.c, nboots = 200, seed = 1)
 em.c
 ```
 
-For `Y_c`, the least-squares slope is 0.37 with a 95% interval of [0.20, 0.57], and the average slope is 0.43 with a 95% interval of [0.20, 0.67]; both intervals cover the true slope of 0.5. Calling `plot(em.c, type = "curve")` draws the moderator-curve plot, placing the kernel curve of post-treatment gaps next to the same curve for held-out gaps (the last three pre-treatment periods held out of the first stage; see [Section @sec-ddd-diagnostics]).
+For `Y_c`, the least-squares slope is 0.37 with a 95% interval of [0.20, 0.57], and the average slope is 0.43 with a 95% interval of [0.20, 0.67]; both intervals cover the true slope of 0.5.
+
+The first stage can estimate how a period's effect changes with the moderator only if the untreated cells of that period have at least two different moderator values. Otherwise it sets the part it cannot estimate to its value in the first period of the panel and keeps the treated cells. A message gives their number, which is also in `n.unsupported`. To leave these cells out, set `unsupported = "drop"` in `fect_moderate()` or `fect_pb()`. They are then left out of the estimate, of the refits that hold out pre-treatment periods ([Section @sec-ddd-diagnostics]), and of every bootstrap draw. With a discrete moderator, treated cells in a period without untreated cells of their group are always left out.
+
+Calling `plot(em.c, type = "curve")` draws the moderator-curve plot, placing the kernel curve of post-treatment gaps next to the same curve for held-out gaps (the last three pre-treatment periods held out of the first stage; see [Section @sec-ddd-diagnostics]).
 
 ```{r cont_curve, cache = TRUE, fig.width = 8, fig.height = 4.5}
 plot(em.c, type = "curve")
@@ -287,9 +293,9 @@ Several core assumptions lie outside any pre-treatment check. Exclusion in a neg
 
 When treatment switches off, the imputation model also assumes no carryover into the untreated periods after a spell. For a discrete moderator, `fect_carryover()` holds out the first `L` untreated periods after each spell, refits the first stage, and reports each group's mean held-out gap and their difference, as in the carryover test of @LWX2024. Because treatment never switches off in `sim_mod`, we do not run an example here.
 
-## A randomized moderator: @lawall2025 {#sec-ddd-lawall}
+## @lawall2025 {#sec-ddd-lawall}
 
-This section applies the workflow to the field experiment of @lawall2025, where both the treatment and the moderator were randomized. It compares cue-specific and common day effects, checks GPS weighting for causal moderation, and inspects the parallel bias plot.
+This section applies the workflow to the field experiment of @lawall2025, where both the treatment and the moderator were randomized. It compares M-specific and common period effects, checks GPS weighting for causal moderation, and inspects the parallel bias plot.
 
 ### Data and fit {#sec-ddd-lawall-fit}
 
@@ -317,7 +323,7 @@ subset(em.lw$by.time, event.time == 7)
 
 The rows shown are day 7 after the email (event time 7), the day reported in @ZQX2026. Cumulative donations per 100 recipients through day 7 are -0.06 under the party cue and 0.39 under the issue cue, giving an EM contrast of 0.45 cumulative donations per 100 recipients. Estimates for every day after the email are stored in `em.lw$by.time`.
 
-### Cue-specific versus common day effects {#sec-ddd-lawall-fe}
+### M-specific vs common period effects {#sec-ddd-lawall-fe}
 
 Because every treated recipient is first treated on the same day and the panel is balanced, the day-7 contrast with cue-specific day effects equals a DDD computed by hand. Subtract each recipient's mean cumulative donations over the seven days before the email from day-7 cumulative donations, compute the negative-minus-positive difference under each cue, and then take the issue-minus-party difference of the two.
 
@@ -376,4 +382,5 @@ The joint Wald test does not reject ($p = 0.65$), consistent with parallel bias 
 | `fect_carryover()` | gaps by group in the untreated periods right after a treatment spell ends |
 | `plot(<fect_pb>)` | parallel bias plot |
 | `plot(<fect_moderate>, type = "curve")` | moderator-curve plot |
+| `unsupported = "drop"` | in `fect_moderate()` and `fect_pb()`, continuous moderator: leave out treated and held-out cells in periods where the untreated cells have fewer than two moderator values |
 | `vartype = "jackknife"` | in every function above: leave-one-unit-out (or cluster) jackknife instead of the bootstrap |

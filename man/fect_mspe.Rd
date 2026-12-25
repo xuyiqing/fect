@@ -45,7 +45,7 @@ Each held-out cell is scored with the refit's full prediction there: the interce
 A list containing:
 \item{summary}{A data frame with mean scores across replications for each model, including MSPE, WMSPE, GMSPE, WGMSPE, MAD, Moment, GMoment, RMSE, and Bias.}
 \item{records}{A data frame with per-replication results including Rep, Model, Hidden_N, and all score columns.}
-\item{fits}{The refitted \code{fect} objects from the last replication.}
+\item{fits}{An empty list. The refits are not kept.}
 \item{criterion}{The scoring criterion used.}
 \item{scores}{The scores from the last replication.}
 }

@@ -17,8 +17,11 @@ att.cumu <- function(x, ## a fect object
     .fect_stop_if_conformal(x, "att.cumu()")
 
     end <- catt <- CI.lower <- CI.upper <- NULL
-    if (is.null(period)) {
-        period <- c(1, max(x$time))
+    no.window <- is.null(period)
+    if (no.window) {
+        times <- if (type == "off") x$time.off else x$time
+        if (is.null(times)) stop("No switch-off effect.")
+        period <- c(1, max(times))
     }
 
     if (length(period) != 2) {
@@ -39,7 +42,7 @@ att.cumu <- function(x, ## a fect object
     att <- x$att
     est.att <- x$est.att
 
-    if (!is.null(est.att) && sum(abs(c(x$att.boot)),na.rm = TRUE) != 0) {
+    if (!is.null(est.att)) {
         se <- 1
     }
 
@@ -54,13 +57,24 @@ att.cumu <- function(x, ## a fect object
 
     p.start <- max(period[1], min(time))
     p.end <- min(period[2], max(time))
+    if (p.start > p.end) {
+        stop("The window from ", period[1], " to ", period[2], " holds no event ",
+             "time of the fit, which has ", min(time), " to ", max(time), ".",
+             call. = FALSE)
+    }
+    if (!no.window && (p.start > period[1] || p.end < period[2])) {
+        message("The fit has event times from ", min(time), " to ", max(time),
+                ", so the cumulative ATT is summed from ", p.start, " to ",
+                p.end, ".")
+    }
 
     pl <- p.end - p.start + 1 
 
     if(se == 0){
         cumu.att <- matrix(NA, pl, 3)
         cumu.att[1, c(1,2)] <- p.start
-        cumu.att[1, 3] <- att[which(time == p.start)]
+        first <- att[which(time == p.start)]
+        if (length(first) == 1) cumu.att[1, 3] <- first
         colnames(cumu.att) <- c("start", "end", "catt")
     }
     else if (se == 1) {
@@ -78,6 +92,12 @@ att.cumu <- function(x, ## a fect object
     for (i in seq_len(pl)) {
         if (se == 0 && i == 1) next
         cumu.att[i, ] <- att.cumu.sub(x, c(p.start, p.start + i - 1), weighted, alpha, type)
+    }
+
+    gap <- setdiff(seq(p.start, p.end), time[!is.na(att)])
+    if (length(gap) > 0) {
+        message("There is no estimate at event time ", paste(gap, collapse = ", "),
+                ", so the cumulative ATT is NA from event time ", min(gap), " on.")
     }
 
     ## plot 
@@ -155,6 +175,14 @@ att.cumu.sub <- function(x, ## a fect object
     att <- att[att.pos]
     count <- count[att.pos]
     ok <- !is.na(att) & !is.na(count)   ## event times that enter the estimate
+    ## without an estimate at one of the event times the sum is not known (for
+    ## example a period that fect() dropped)
+    if (!all(seq(period[1], period[2]) %in% time[att.pos][ok])) {
+        result <- matrix(c(period, rep(NA_real_, if (se == 1) 5 else 1)), 1)
+        colnames(result) <- c("start", "end", "cumulative att",
+                              if (se == 1) c("S.E.", "CI.lower", "CI.upper", "p.value"))
+        return(result)
+    }
     rm.pos1 <- which(is.na(att))
     rm.pos2 <- which(is.na(count))
     if (NA %in% att | NA %in% count) {
@@ -191,6 +219,9 @@ att.cumu.sub <- function(x, ## a fect object
             }
             att.sub <- att.boot[,i]
             count.sub <- count.boot[,i]
+            ## a jackknife refit without the effect of a period (see
+            ## .fect_mark_lost()) gives no cumulative effect either
+            if (any(is.na(att.sub) & !is.na(count.sub) & count.sub > 0)) next
             rm.pos1 <- which(is.na(att.sub))
             rm.pos2 <- which(is.na(count.sub))
             if (NA %in% att.sub | NA %in% count.sub) {
@@ -255,6 +286,7 @@ att.cumu.sub <- function(x, ## a fect object
 
 ## function to get two-sided p-values
 get.pvalue <- function(vec) {
+  if (all(is.na(vec))) return(NA_real_)
   if (NaN%in%vec|NA%in%vec) {
     nan.pos <- is.nan(vec)
     na.pos <- is.na(vec)

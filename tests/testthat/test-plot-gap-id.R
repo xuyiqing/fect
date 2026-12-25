@@ -95,7 +95,8 @@ test_that("G1: the gap plot with one treated id draws that unit's own effects", 
   ## its own effect fit$eff[, j]
   expect_equal(pts$x, as.numeric(fit$T.on[, j]))
   expect_equal(pts$y, as.numeric(fit$eff[, j]), tolerance = 1e-12)
-  expect_equal(pts$y[pts$x == 1], 0.3381493, tolerance = 1e-6)
+  ## the value of a fit at tol = 1e-9
+  expect_equal(pts$y[pts$x == 1], 0.3381301, tolerance = 1e-4)
   expect_true(all(is.na(pts$ymin)) && all(is.na(pts$ymax)))
   expect_identical(r$p$labels$title, "id = 101")
   ## no count bars for one unit

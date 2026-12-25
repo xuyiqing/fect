@@ -76,8 +76,15 @@ effect <- function(x, ## a fect object
   # Restore original treatment matrix
   D <- D.old
 
+  # Event times of a fit that dropped a period: its rows are then not
+  # consecutive periods, so counting rows would give event times that are too
+  # small. NULL when no period was dropped.
+  T.on <- if (is.null(x$periods.all)) NULL else x$T.on
+
   # Set default period range if not provided
-  period.raw <- c(1, TT - minT0)
+  period.raw <- c(1, if (is.null(T.on)) TT - minT0 else {
+    max(1, T.on[, mask], na.rm = TRUE)
+  })
   if (!is.null(period)) {
     # Validate user-provided period
     if (period[2] > period.raw[2]) {
@@ -93,7 +100,8 @@ effect <- function(x, ## a fect object
 
   # Calculate cumulative average treatment effect
   catt <- getEffect(D, I, eff, cumu, period,
-                    W = if (is.null(W.agg)) NULL else W.agg[, mask, drop = FALSE])
+                    W = if (is.null(W.agg)) NULL else W.agg[, mask, drop = FALSE],
+                    T.on = if (is.null(T.on)) NULL else T.on[, mask, drop = FALSE])
 
   # Initialize bootstrap results
   catt.boot <- NULL
@@ -131,15 +139,16 @@ effect <- function(x, ## a fect object
       }
       # The units of replicate i, in its column order (fit$colnames.boot),
       # carry their weights with them.
-      W.boot <- NULL
-      if (!is.null(W.agg)) {
+      W.boot <- T.on.boot <- NULL
+      if (!is.null(W.agg) || !is.null(T.on)) {
         ids <- if (!is.null(x$colnames.boot) && length(x$colnames.boot) >= i &&
                    length(x$colnames.boot[[i]]) > 0L) {
           as.integer(x$colnames.boot[[i]])
         } else {
           seq_len(w)
         }
-        W.boot <- W.agg[, ids, drop = FALSE]
+        if (!is.null(W.agg)) W.boot <- W.agg[, ids, drop = FALSE]
+        if (!is.null(T.on)) T.on.boot <- T.on[, ids, drop = FALSE]
       }
       # Extract bootstrap matrices (TT x w)
       if (has.D.boot) {
@@ -170,8 +179,20 @@ effect <- function(x, ## a fect object
         as.matrix(Itr.boot),
         as.matrix(eff.tr.boot),
         cumu, period,
-        W = if (is.null(W.boot)) NULL else as.matrix(W.boot[, mask.boot]))
+        W = if (is.null(W.boot)) NULL else as.matrix(W.boot[, mask.boot]),
+        T.on = if (is.null(T.on.boot)) NULL else as.matrix(T.on.boot[, mask.boot]))
     }
+  }
+
+  # An average with a cell whose effect rests on one untreated unit has no
+  # standard error: no draw shows that unit's error. These are the averages that
+  # change when the effects of such cells do.
+  if (!is.null(catt.boot) && !is.null(x$lone.cells)) {
+    lone <- x$lone.cells[, mask, drop = FALSE]
+    shifted <- getEffect(D, I, eff + lone * (1 + max(abs(eff), na.rm = TRUE)), cumu, period,
+                         W = if (is.null(W.agg)) NULL else W.agg[, mask, drop = FALSE],
+                         T.on = if (is.null(T.on)) NULL else T.on[, mask, drop = FALSE])
+    catt.boot[which(shifted != catt), ] <- NA_real_
   }
 
   # Function to calculate p-values for non-parametric test
@@ -262,6 +283,7 @@ effect <- function(x, ## a fect object
         D_rel[, i] <- NA  # Not treated
       }
     }
+    if (!is.null(T.on)) D_rel <- T.on[, mask, drop = FALSE]
 
     # Count treated units at each time point
     count_data <- data.frame(
@@ -356,7 +378,8 @@ getEffect <- function(D,           # Treatment indicator matrix
                       eff,         # Effect matrix
                       cumu,        # Logical: whether to calculate cumulative effect
                       period,      # Event window range: c(start, end)
-                      W = NULL) {  # Aggregation weights (same shape as eff), or NULL
+                      W = NULL,    # Aggregation weights (same shape as eff), or NULL
+                      T.on = NULL) {  # Event times (same shape as eff), or NULL: count rows
   # Initialize output vector with NAs
   aeff <- rep(NA, period[2] - period[1] + 1)
 
@@ -383,6 +406,10 @@ getEffect <- function(D,           # Treatment indicator matrix
     subd <- D[, i]
     t0 <- sum(subd == 0)  # Pre-treatment periods
     D[, i] <- 1:TT - t0   # Convert to relative time
+  }
+  if (!is.null(T.on)) {
+    use <- !is.na(T.on)
+    D[use] <- T.on[use]
   }
 
   # Set treatment indicators to NA where units are not included

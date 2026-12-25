@@ -115,11 +115,11 @@ For binary outcomes, `fect()` estimates uncertainty with either the jackknife (`
 out.boot <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
                  binary = TRUE, method = "ife", r = 1, CV = FALSE,
                  se = TRUE, vartype = "bootstrap", nboots = 200,
-                 parallel = TRUE, cores = 4)
+                 parallel = TRUE, cores = 4, seed = 1234)
 out.boot$est.avg
 ```
 
-With 200 bootstrap draws, the standard error is 0.027 and the 95% confidence interval runs from 0.059 to 0.166, closely matching the jackknife standard error of 0.028.
+With 200 bootstrap draws, the standard error is 0.028 and the 95% confidence interval runs from 0.058 to 0.166, closely matching the jackknife standard error of 0.028.
 
 ## Plots and diagnostics
 
