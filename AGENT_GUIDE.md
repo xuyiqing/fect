@@ -127,7 +127,8 @@ fit.b$est.marginal   # covariates' average marginal effects; est.beta is on the 
 - With factors keep the default `tol`. The likelihood often has no maximum, so a smaller `tol` is not a better estimate.
   Refit with `tol = 1e-7` and `max.iteration = 20000` to see how much the ATT depends on the stopping rule, and report it.
 - Only the bootstrap and the jackknife are available. Weights, `cm`, `moderator`, `"gsynth"`, `"mc"`, `"cfe"` and
-  `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates and a placebo test.
+  `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates, their F test
+  (`fit$test.out$f.p`) and a placebo test.
 
 ## Choosing the uncertainty estimate
 

@@ -135,7 +135,7 @@ plot(out.bin, main = "Estimated effects on Pr(Y = 1)")
 plot(out.bin, type = "counterfactual")
 ```
 
-Following @liuxu2026binary, check pre-trends by reading the pre-treatment estimates in the gap plot and running a placebo test. Setting `placeboTest = TRUE` and `placebo.period = c(-2, 0)` holds out the last three pre-treatment periods, refits the model, and tests whether the average estimate in those periods differs from zero. Equivalence tests are not available for binary outcomes because there is no natural equivalence margin on the probability scale; calling `plot(out.bin, type = "equiv")` stops with a message stating this.
+Following @liuxu2026binary, check pre-trends by reading the pre-treatment estimates in the gap plot and running a placebo test. Setting `placeboTest = TRUE` and `placebo.period = c(-2, 0)` holds out the last three pre-treatment periods, refits the model, and tests whether the average estimate in those periods differs from zero. With `se = TRUE`, `out.bin$test.out$f.p` is the p-value of the F test that all pre-treatment effects are zero. Equivalence tests are not available for binary outcomes because there is no natural equivalence margin on the probability scale; calling `plot(out.bin, type = "equiv")` stops with a message stating this.
 
 ```{r binary-placebo, cache = TRUE, message = FALSE}
 out.placebo <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
