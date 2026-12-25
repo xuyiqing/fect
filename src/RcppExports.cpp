@@ -797,7 +797,9 @@ static const R_CallMethodDef CallEntries[] = {
     {NULL, NULL, 0}
 };
 
+void fect_force_symbols(DllInfo *dll);
 RcppExport void R_init_fect(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
+    fect_force_symbols(dll);
 }

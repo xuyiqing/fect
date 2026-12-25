@@ -806,3 +806,9 @@ LogicalVector determined_cells(const LogicalVector& use, const List& level,
   }
   return known;
 }
+
+// Allow .Call() only through registered symbol objects, not character strings
+// [[Rcpp::init]]
+void fect_force_symbols(DllInfo *dll) {
+  R_forceSymbols(dll, TRUE);
+}
