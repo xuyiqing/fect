@@ -45,6 +45,22 @@ determined_cells <- function(use, level, value) {
     .Call(`_fect_determined_cells`, use, level, value)
 }
 
+probit_cells <- function(z) {
+    .Call(`_fect_probit_cells`, z)
+}
+
+probit_ife <- function(Y, Y_fit0, FE0, X, I, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
+    .Call(`_fect_probit_ife`, Y, Y_fit0, FE0, X, I, r, force, mniter, w, tol)
+}
+
+probit_ife_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, I, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
+    .Call(`_fect_probit_ife_qr`, Y, Y_fit0, FE0, factor0, xi0, X, I, r, force, mniter, w, tol)
+}
+
+additive_ls <- function(Y, X, I, unit, period, limit = 600L) {
+    .Call(`_fect_additive_ls`, Y, X, I, unit, period, limit)
+}
+
 inter_fe_d_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
     .Call(`_fect_inter_fe_d_qr`, Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter, w, tol)
 }

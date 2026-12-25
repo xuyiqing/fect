@@ -153,6 +153,75 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// probit_cells
+NumericMatrix probit_cells(NumericVector z);
+RcppExport SEXP _fect_probit_cells(SEXP zSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type z(zSEXP);
+    rcpp_result_gen = Rcpp::wrap(probit_cells(z));
+    return rcpp_result_gen;
+END_RCPP
+}
+// probit_ife
+List probit_ife(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::cube& X, const arma::mat& I, int r, int force, int mniter, double w, double tol);
+RcppExport SEXP _fect_probit_ife(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP XSEXP, SEXP ISEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type Y_fit0(Y_fit0SEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type FE0(FE0SEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type I(ISEXP);
+    Rcpp::traits::input_parameter< int >::type r(rSEXP);
+    Rcpp::traits::input_parameter< int >::type force(forceSEXP);
+    Rcpp::traits::input_parameter< int >::type mniter(mniterSEXP);
+    Rcpp::traits::input_parameter< double >::type w(wSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    rcpp_result_gen = Rcpp::wrap(probit_ife(Y, Y_fit0, FE0, X, I, r, force, mniter, w, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// probit_ife_qr
+List probit_ife_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::mat& factor0, const arma::mat& xi0, const arma::cube& X, const arma::mat& I, int r, int force, int mniter, double w, double tol);
+RcppExport SEXP _fect_probit_ife_qr(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP factor0SEXP, SEXP xi0SEXP, SEXP XSEXP, SEXP ISEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type Y_fit0(Y_fit0SEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type FE0(FE0SEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type factor0(factor0SEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type xi0(xi0SEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type I(ISEXP);
+    Rcpp::traits::input_parameter< int >::type r(rSEXP);
+    Rcpp::traits::input_parameter< int >::type force(forceSEXP);
+    Rcpp::traits::input_parameter< int >::type mniter(mniterSEXP);
+    Rcpp::traits::input_parameter< double >::type w(wSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    rcpp_result_gen = Rcpp::wrap(probit_ife_qr(Y, Y_fit0, FE0, factor0, xi0, X, I, r, force, mniter, w, tol));
+    return rcpp_result_gen;
+END_RCPP
+}
+// additive_ls
+List additive_ls(const arma::mat& Y, const arma::cube& X, const arma::mat& I, bool unit, bool period, int limit);
+RcppExport SEXP _fect_additive_ls(SEXP YSEXP, SEXP XSEXP, SEXP ISEXP, SEXP unitSEXP, SEXP periodSEXP, SEXP limitSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
+    Rcpp::traits::input_parameter< const arma::cube& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type I(ISEXP);
+    Rcpp::traits::input_parameter< bool >::type unit(unitSEXP);
+    Rcpp::traits::input_parameter< bool >::type period(periodSEXP);
+    Rcpp::traits::input_parameter< int >::type limit(limitSEXP);
+    rcpp_result_gen = Rcpp::wrap(additive_ls(Y, X, I, unit, period, limit));
+    return rcpp_result_gen;
+END_RCPP
+}
 // inter_fe_d_qr
 List inter_fe_d_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::mat& factor0, const arma::mat& xi0, const arma::cube& X, int r, int force, int mniter, double w, double tol);
 RcppExport SEXP _fect_inter_fe_d_qr(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP factor0SEXP, SEXP xi0SEXP, SEXP XSEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
@@ -760,6 +829,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_panel_est", (DL_FUNC) &_fect_panel_est, 3},
     {"_fect_connected_levels", (DL_FUNC) &_fect_connected_levels, 3},
     {"_fect_determined_cells", (DL_FUNC) &_fect_determined_cells, 3},
+    {"_fect_probit_cells", (DL_FUNC) &_fect_probit_cells, 1},
+    {"_fect_probit_ife", (DL_FUNC) &_fect_probit_ife, 10},
+    {"_fect_probit_ife_qr", (DL_FUNC) &_fect_probit_ife_qr, 12},
+    {"_fect_additive_ls", (DL_FUNC) &_fect_additive_ls, 6},
     {"_fect_inter_fe_d_qr", (DL_FUNC) &_fect_inter_fe_d_qr, 11},
     {"_fect_inter_fe_d_qr_ub", (DL_FUNC) &_fect_inter_fe_d_qr_ub, 12},
     {"_fect_qr_factor", (DL_FUNC) &_fect_qr_factor, 2},

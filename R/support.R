@@ -303,58 +303,17 @@ BiInitialFit <- function(data, ## long form data
     } else {
         mu <- 0
         ## with additive fixed effects
-        colnames(y) <- y.name <- 'y'
-        colnames(ind) <- ind.name <- paste0("id.",c(1:dim(ind)[2]))
-
-        if (p > 0) {
-            colnames(x) <- x.name <- paste0("x.",c(1:dim(x)[2]))
-            data.reg <- cbind.data.frame(y,x,ind)
-            formula.reg <- paste0("y ~ ",paste(x.name,collapse=" + "), "|", paste(ind.name, collapse = "+"))
-        } else {
-            data.reg <- cbind.data.frame(y,ind)
-            formula.reg <- paste0("y~1|",paste(ind.name,collapse="+"))
-        }
-
-        formula.reg <- as.formula(formula.reg)
-        lm.fit <- suppressWarnings(invisible(feols(fml = formula.reg,
-                                                   data = data.reg[oci,],
-                                                   fixef.rm = "none")))
-        y0 <- suppressWarnings(predict(lm.fit, newdata = data.reg))
-
-        #lm.fit <- suppressWarnings(invisible(fastplm(y = as.matrix(c(y)[oci]), x = x.sub,
-        #                   ind = as.matrix(ind[oci,]),drop.singletons = FALSE)))
-        #y0 <- suppressWarnings(predict(lm.fit, x = x, ind = ind))
-
-        Y0 <- matrix(y0, T, N)
-        if (p > 0) {
-            beta0 <- lm.fit$coefficients
-            names(beta0) <- NULL
-            beta0 <- as.matrix(beta0)
-        }
-
-        fe_est <- fixest::fixef(lm.fit)
-
-        if (force == 1) {
-            alpha <- as.numeric(fe_est$id.1)
-            mu <- mu + mean(alpha)
-            alpha <- as.matrix(alpha - mu) ## demeaning
-        }
-        else if (force == 2) {
-            xi <- as.numeric(fe_est$id.1)
-            mu <- mu + mean(xi)
-            xi <- as.matrix(xi - mu) ## demeaning
-        }
-        else if (force == 3) {
-            alpha <- as.numeric(fe_est$id.1)
-            mu <- mu + mean(alpha)
-            alpha <- as.matrix(alpha - mu) ## demeaning
-
-            xi <- as.numeric(fe_est$id.2)
-            mxi <- mean(xi)
-            xi <- as.matrix(xi - mxi) ## demeaning
-
-            mu <- mu + mxi
-        }
+        ## least squares with the unit and period effects over the cells in use
+        used <- matrix(0, T, N)
+        used[oci] <- 1
+        ls.fit <- additive_ls(matrix(y, T, N),
+                              array(if (p > 0) x else numeric(0), c(T, N, p)),
+                              used, force %in% c(1, 3), force %in% c(2, 3))
+        y0 <- c(ls.fit$fit)
+        Y0 <- ls.fit$fit
+        mu <- ls.fit$mu
+        if (force %in% c(1, 3)) alpha <- ls.fit$alpha
+        if (force %in% c(2, 3)) xi <- ls.fit$xi
     }
 
     ## pca

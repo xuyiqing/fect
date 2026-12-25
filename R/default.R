@@ -4859,14 +4859,15 @@ fect.default <- function(
     }
 
     ## conformal fits have no bootstrap draws, so the bootstrap-based F and
-    ## equivalence tests (diagtest) do not apply
-    if (se == 1 && vartype != "conformal" && !binary) {
+    ## equivalence tests (diagtest) do not apply. A binary fit gets the F test
+    ## and the placebo and carryover p-values; it has no equivalence margin.
+    if (se == 1 && vartype != "conformal") {
         suppressWarnings(
             test.out <- diagtest(
                 output,
                 pre.periods = pre.periods,
                 f.threshold = f.threshold,
-                tost.threshold = tost.threshold,
+                tost.threshold = if (binary) NULL else tost.threshold,
                 N_bar = N_bar
             )
         )
@@ -4877,13 +4878,13 @@ fect.default <- function(
     if (loo == TRUE) {
         output$loo <- TRUE
     }
-    if (loo == TRUE && se == 1 && !binary) {
+    if (loo == TRUE && se == 1) {
         suppressWarnings(
             test.out <- diagtest(
                 output,
                 pre.periods = pre.periods,
                 f.threshold = f.threshold,
-                tost.threshold = tost.threshold,
+                tost.threshold = if (binary) NULL else tost.threshold,
                 N_bar = N_bar
             )
         )

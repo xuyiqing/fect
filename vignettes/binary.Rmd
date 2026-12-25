@@ -87,6 +87,8 @@ out.bin$est.marginal  # on the probability scale
 
 The EM algorithm stops when the change in average log-likelihood per untreated observation between iterations falls below `tol` (default `1e-5`). To see how much the estimate depends on this stopping rule, refit with a smaller tolerance such as `tol = 1e-7`. A tighter rule needs more iterations, so raise `max.iteration` (default 5000) too. In `sim_binary`, the default fit stops after 105 iterations, and the refit converges after about 5,000. The estimated ATT moves from 0.112 to 0.116. With real data, run this check before reporting results. If the estimate moves a lot, report it.
 
+The refit is a check, not a better estimate. The likelihood often has no maximum: the predicted probabilities of some observations move to 0 or 1 without end, and a smaller tolerance follows them further. In 600 simulated panels with factors and a known effect, `tol = 1e-7` predicted the treated observations worse than the default, and its error in the ATT was no smaller. Without factors the same happens to units whose outcome never changes before treatment. In 500 simulated panels of 100 units and 10 periods, the root mean squared error of the ATT was 0.080 at the default and 0.109 at the maximum of the likelihood, which is what `glm()` gives.
+
 ```{r binary-tol, cache = TRUE, message = FALSE}
 out.tol <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
                 binary = TRUE, method = "ife", r = 1, CV = FALSE,
@@ -133,7 +135,7 @@ plot(out.bin, main = "Estimated effects on Pr(Y = 1)")
 plot(out.bin, type = "counterfactual")
 ```
 
-Following @liuxu2026binary, check pre-trends by reading the pre-treatment estimates in the gap plot and running a placebo test. Setting `placeboTest = TRUE` and `placebo.period = c(-2, 0)` holds out the last three pre-treatment periods, refits the model, and tests whether the average estimate in those periods differs from zero. Equivalence tests are not available for binary outcomes because there is no natural equivalence margin on the probability scale; calling `plot(out.bin, type = "equiv")` stops with a message stating this.
+Following @liuxu2026binary, check pre-trends by reading the pre-treatment estimates in the gap plot and running a placebo test. Setting `placeboTest = TRUE` and `placebo.period = c(-2, 0)` holds out the last three pre-treatment periods, refits the model, and tests whether the average estimate in those periods differs from zero. With `se = TRUE`, `out.bin$test.out$f.p` is the p-value of the F test that all pre-treatment effects are zero. Equivalence tests are not available for binary outcomes because there is no natural equivalence margin on the probability scale; calling `plot(out.bin, type = "equiv")` stops with a message stating this.
 
 ```{r binary-placebo, cache = TRUE, message = FALSE}
 out.placebo <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),

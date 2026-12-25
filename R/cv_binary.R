@@ -10,26 +10,33 @@
 .fect_binary_pc <- function(loglikelihood, r, N, TT) {
     r * (N + TT) / (N * TT) * log(N * TT / (N + TT)) - 2 * loglikelihood
 }
+## One probit fit on the cells with II == 1. The rounds stop when the mean
+## log-likelihood changes by at most `tol`: with factors, and for units whose
+## outcome never changes, the likelihood often has no maximum.
 .fect_binary_estimate <- function(Y, X, II, r, force, QR, tol,
                                   max.iteration = 1000) {
     TT <- nrow(Y); N <- ncol(Y)
     p <- if (is.null(X)) 0L else dim(X)[3L]
-    data.ini <- cbind(c(Y), rep(seq_len(N), each=TT), rep(seq_len(TT), N))
-    if (p > 0L) data.ini <- cbind(data.ini, matrix(X, TT*N, p))
+    QR <- isTRUE(as.logical(QR))
     oci <- which(II == 1L)
     if (length(unique(Y[oci])) != 2L)
         stop("Binary training outcomes must contain both 0 and 1.")
-    # Excluded outcomes cannot enter initialization, including PCA residuals.
-    data.ini[-oci, 1L] <- 0
-    init <- BiInitialFit(data.ini, QR=QR, r=r, force=force, oci=oci)
+    if (p > 0L && any(is.infinite(X)))
+        stop("A covariate has infinite values, for example from log(0). ",
+             "Drop these observations or recode the covariate.", call. = FALSE)
+    if (max.iteration < 1) stop("max.iteration must be at least 1.", call. = FALSE)
+    # Excluded outcomes cannot enter the fit.
     YY <- Y; YY[II == 0L] <- 0
     XX <- if (p > 0L) X else array(0, c(TT,N,0))
-    if (isTRUE(as.logical(QR))) {
-        est <- inter_fe_d_qr_ub(YY, init$Y0, init$FE0, init$factor0,
-            init$xi0, XX, II, r, force, tol=tol, mniter=max.iteration)
+    data.ini <- cbind(c(YY), rep(seq_len(N), each=TT), rep(seq_len(TT), N))
+    if (p > 0L) data.ini <- cbind(data.ini, matrix(X, TT*N, p))
+    init <- BiInitialFit(data.ini, QR=QR, r=r, force=force, oci=oci)
+    est <- if (QR) {
+        probit_ife_qr(YY, init$Y0, init$FE0, init$factor0, init$xi0, XX, II,
+                      r, force, tol=tol, mniter=max.iteration)
     } else {
-        est <- inter_fe_d_ub(YY, init$Y0, init$FE0, XX, II, r, force,
-                            tol=tol, mniter=max.iteration)
+        probit_ife(YY, init$Y0, init$FE0, XX, II, r, force,
+                   tol=tol, mniter=max.iteration)
     }
     if (any(!is.finite(est$fit))) stop("Binary fit returned nonfinite indices.")
     est

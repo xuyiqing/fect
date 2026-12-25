@@ -239,6 +239,8 @@ diagtest <- function(
 
     # end of testing no pre-trend
 
+    ## no equivalence test for a binary fit, the F version included
+    if (isTRUE(x$binary) && !is.null(out$f.equiv.p)) out$f.equiv.p <- NA_real_
     return(out)
 }
 

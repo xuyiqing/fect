@@ -123,9 +123,11 @@ fit.b$est.marginal   # covariates' average marginal effects; est.beta is on the 
 ```
 
 - Without `r` it fits no factors. To choose `r`, give a range and turn cross-validation on: `r = c(0, 3), CV = TRUE`.
-- Probit fits stop early. Refit with `tol = 1e-9` and a larger `max.iteration`, and compare the ATT.
+- Keep the default `tol`. The likelihood often has no maximum, so a smaller `tol` is not a better estimate.
+  Refit with `tol = 1e-7` and `max.iteration = 20000` to see how much the ATT depends on the stopping rule, and report it.
 - Only the bootstrap and the jackknife are available. Weights, `cm`, `moderator`, `"gsynth"`, `"mc"`, `"cfe"` and
-  `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates and a placebo test.
+  `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates, their F test
+  (`fit$test.out$f.p`) and a placebo test.
 
 ## Choosing the uncertainty estimate
 
@@ -410,7 +412,7 @@ estimate". The changelog (<https://yiqingxu.org/packages/fect/bb-updates>) has t
 - `"cfe"` with trends and an extra fixed effect within units (one effect per unit and block of periods, say) needs
   `force = "unit"` or `"two-way"`. The model is the same, and without unit effects the fit can stop far from it.
 - Weights that differ by a factor of 100 or more, weights in `"cfe"` fits with trends and `Z` or extra fixed effects,
-  `"mc"` with `force = "none"`, and `binary = TRUE` can stop early without a message. Refit with `tol = 1e-9` and compare the ATT.
+  and `"mc"` with `force = "none"` can stop early without a message. Refit with `tol = 1e-9` and compare the ATT.
 - An effect that rests on two untreated units has a standard error, but its test rejects too often.
 - Parametric standard errors can change with the seed. When `fect()` warns about extreme draws, read `fit$boot.diag`,
   run other seeds, and report the range.

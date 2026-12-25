@@ -52,3 +52,25 @@ test_that("binary plots: no equivalence tests, placebo and carryover tests work"
                   carryover.period = c(1, 1))
     expect_s3_class(plot(co, type = "exit"), "ggplot")
 })
+
+test_that("a binary fit stores the pre-trend F test and no equivalence p-value", {
+    d <- make_binary_panel()
+    fit <- bin_fit(d, method = "ife", r = 0, CV = FALSE, se = TRUE,
+                   vartype = "jackknife", tost.threshold = 0.1, pre.periods = c(-3, 0))
+    expect_true(is.finite(fit$test.out$f.p))
+    expect_true(is.na(fit$test.out$f.equiv.p))
+    expect_true(is.na(fit$test.out$tost.equiv.p))
+    ## the plot's label shows the same number
+    shown <- plot(fit, stats = "F.p", return.test = TRUE)$test.out
+    expect_equal(shown$f.p, fit$test.out$f.p)
+
+    pl <- bin_fit(d, method = "ife", r = 0, CV = FALSE, se = TRUE,
+                  vartype = "jackknife", placeboTest = TRUE, placebo.period = c(-2, 0))
+    expect_equal(unname(pl$test.out$placebo.p), unname(pl$est.placebo[1, "p.value"]))
+    expect_true(is.na(pl$test.out$placebo.equiv.p))
+
+    lo <- bin_fit(d, method = "ife", r = 0, CV = FALSE, se = TRUE,
+                  vartype = "jackknife", loo = TRUE, pre.periods = c(-2, 0))
+    expect_true(is.finite(lo$loo.test.out$f.p))
+    expect_true(is.na(lo$loo.test.out$tost.equiv.p))
+})
