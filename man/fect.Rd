@@ -201,7 +201,7 @@ shifted up to 40\% relative to the converged value (inference was
 preserved, but the reported numbers were stopping-point-dependent).
 Fits with very uneven weights (\code{W}, \code{W.est}) converge slowly, too.
 On slowly converging real panels the estimate at \code{1e-5} can still sit up to about half a published S.E. from the iterate after 20,000 rounds (in a reanalysis of 17 published IFE fits, 5 moved more than 0.1 S.E., the largest 0.56 S.E.). To check a fit, refit with \code{tol = 1e-6} and a larger \code{max.iteration} and compare; \code{convergence} and \code{print()} say whether the fit stopped by \code{tol} or at the cap.
-With \code{binary = TRUE} and factors, a fit stops when the mean log-likelihood of the untreated observations changes by less than \code{tol}; a smaller \code{tol} is then a check of the stopping rule, not a better estimate, because the likelihood often has no maximum. Without factors a binary fit goes to the maximum of the likelihood whatever \code{tol} is.}
+With \code{binary = TRUE}, a fit stops when the mean log-likelihood of the untreated observations changes by less than \code{tol}; a smaller \code{tol} is then a check of the stopping rule, not a better estimate, because the likelihood often has no maximum.}
 \item{max.iteration}{the maximal number of EM iterations. Default raised
 from \code{1000} to \code{5000} in v2.4.3 to accommodate the tighter tol;
 canonical IFE/CFE fits converge in 700-2000 iters at \code{tol = 1e-5}.

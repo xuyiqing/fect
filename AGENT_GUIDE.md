@@ -123,8 +123,7 @@ fit.b$est.marginal   # covariates' average marginal effects; est.beta is on the 
 ```
 
 - Without `r` it fits no factors. To choose `r`, give a range and turn cross-validation on: `r = c(0, 3), CV = TRUE`.
-- Without factors the fit is the maximum of the likelihood, whatever `tol` is.
-- With factors keep the default `tol`. The likelihood often has no maximum, so a smaller `tol` is not a better estimate.
+- Keep the default `tol`. The likelihood often has no maximum, so a smaller `tol` is not a better estimate.
   Refit with `tol = 1e-7` and `max.iteration = 20000` to see how much the ATT depends on the stopping rule, and report it.
 - Only the bootstrap and the jackknife are available. Weights, `cm`, `moderator`, `"gsynth"`, `"mc"`, `"cfe"` and
   `dloo` stop with an error. There is no equivalence test, so use the pre-treatment estimates, their F test

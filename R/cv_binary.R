@@ -10,11 +10,9 @@
 .fect_binary_pc <- function(loglikelihood, r, N, TT) {
     r * (N + TT) / (N * TT) * log(N * TT / (N + TT)) - 2 * loglikelihood
 }
-## One probit fit on the cells with II == 1. Without factors the likelihood has
-## one maximum, and probit_additive() goes to it whatever `tol` is; `tol` can
-## only make it stop later. With factors the likelihood often has no maximum
-## (the index of some cells can grow without end), so the rounds stop when the
-## mean log-likelihood changes by at most `tol`.
+## One probit fit on the cells with II == 1. The rounds stop when the mean
+## log-likelihood changes by at most `tol`: with factors, and for units whose
+## outcome never changes, the likelihood often has no maximum.
 .fect_binary_estimate <- function(Y, X, II, r, force, QR, tol,
                                   max.iteration = 1000) {
     TT <- nrow(Y); N <- ncol(Y)
@@ -30,23 +28,15 @@
     # Excluded outcomes cannot enter the fit.
     YY <- Y; YY[II == 0L] <- 0
     XX <- if (p > 0L) X else array(0, c(TT,N,0))
-    if (r == 0) {
-        if ((force %in% c(1,3) && any(colSums(II) == 0)) ||
-            (force %in% c(2,3) && any(rowSums(II) == 0)))
-            stop("Binary initialization requires observed training data for every fixed-effect level.")
-        est <- probit_additive(YY, XX, II, 1 - II, force, QR,
-                               mniter=max.iteration, tol=min(tol, 1e-8))
+    data.ini <- cbind(c(YY), rep(seq_len(N), each=TT), rep(seq_len(TT), N))
+    if (p > 0L) data.ini <- cbind(data.ini, matrix(X, TT*N, p))
+    init <- BiInitialFit(data.ini, QR=QR, r=r, force=force, oci=oci)
+    est <- if (QR) {
+        probit_ife_qr(YY, init$Y0, init$FE0, init$factor0, init$xi0, XX, II,
+                      r, force, tol=tol, mniter=max.iteration)
     } else {
-        data.ini <- cbind(c(YY), rep(seq_len(N), each=TT), rep(seq_len(TT), N))
-        if (p > 0L) data.ini <- cbind(data.ini, matrix(X, TT*N, p))
-        init <- BiInitialFit(data.ini, QR=QR, r=r, force=force, oci=oci)
-        est <- if (QR) {
-            probit_ife_qr(YY, init$Y0, init$FE0, init$factor0, init$xi0, XX, II,
-                          r, force, tol=tol, mniter=max.iteration)
-        } else {
-            probit_ife(YY, init$Y0, init$FE0, XX, II, r, force,
-                       tol=tol, mniter=max.iteration)
-        }
+        probit_ife(YY, init$Y0, init$FE0, XX, II, r, force,
+                   tol=tol, mniter=max.iteration)
     }
     if (any(!is.finite(est$fit))) stop("Binary fit returned nonfinite indices.")
     est
