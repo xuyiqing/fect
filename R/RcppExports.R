@@ -61,10 +61,6 @@ additive_ls <- function(Y, X, I, unit, period, limit = 600L) {
     .Call(`_fect_additive_ls`, Y, X, I, unit, period, limit)
 }
 
-probit_additive <- function(Y, X, I, target, force, first_zero, mniter = 1000L, tol = 1e-8) {
-    .Call(`_fect_probit_additive`, Y, X, I, target, force, first_zero, mniter, tol)
-}
-
 inter_fe_d_qr <- function(Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter = 5000L, w = 1.0, tol = 1e-5) {
     .Call(`_fect_inter_fe_d_qr`, Y, Y_fit0, FE0, factor0, xi0, X, r, force, mniter, w, tol)
 }

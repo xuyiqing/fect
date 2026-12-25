@@ -133,12 +133,6 @@ fect_fe <- function(Y, # Outcome variable, (T*N) matrix
             if (est.best$niter >= max.iteration) {
                 warning("Binary fit reached max.iteration; inspect convergence before interpreting estimates.", call. = FALSE)
             }
-            if (isTRUE(est.best$separated)) {
-                warning("A covariate predicts the outcome perfectly in some untreated observations, ",
-                        "so its coefficient has no finite value and keeps growing. The predictions for ",
-                        "treated observations that depend on it are close to 0 or 1. Consider leaving ",
-                        "out this covariate or merging rare categories.", call. = FALSE)
-            }
         }
     
         return(list(est.best = est.best, est.fect = est.fect))

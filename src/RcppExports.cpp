@@ -222,24 +222,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// probit_additive
-List probit_additive(const arma::mat& Y, const arma::cube& X, const arma::mat& I, const arma::mat& target, int force, bool first_zero, int mniter, double tol);
-RcppExport SEXP _fect_probit_additive(SEXP YSEXP, SEXP XSEXP, SEXP ISEXP, SEXP targetSEXP, SEXP forceSEXP, SEXP first_zeroSEXP, SEXP mniterSEXP, SEXP tolSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< const arma::mat& >::type Y(YSEXP);
-    Rcpp::traits::input_parameter< const arma::cube& >::type X(XSEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type I(ISEXP);
-    Rcpp::traits::input_parameter< const arma::mat& >::type target(targetSEXP);
-    Rcpp::traits::input_parameter< int >::type force(forceSEXP);
-    Rcpp::traits::input_parameter< bool >::type first_zero(first_zeroSEXP);
-    Rcpp::traits::input_parameter< int >::type mniter(mniterSEXP);
-    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
-    rcpp_result_gen = Rcpp::wrap(probit_additive(Y, X, I, target, force, first_zero, mniter, tol));
-    return rcpp_result_gen;
-END_RCPP
-}
 // inter_fe_d_qr
 List inter_fe_d_qr(const arma::mat& Y, const arma::mat& Y_fit0, const arma::mat& FE0, const arma::mat& factor0, const arma::mat& xi0, const arma::cube& X, int r, int force, int mniter, double w, double tol);
 RcppExport SEXP _fect_inter_fe_d_qr(SEXP YSEXP, SEXP Y_fit0SEXP, SEXP FE0SEXP, SEXP factor0SEXP, SEXP xi0SEXP, SEXP XSEXP, SEXP rSEXP, SEXP forceSEXP, SEXP mniterSEXP, SEXP wSEXP, SEXP tolSEXP) {
@@ -851,7 +833,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fect_probit_ife", (DL_FUNC) &_fect_probit_ife, 10},
     {"_fect_probit_ife_qr", (DL_FUNC) &_fect_probit_ife_qr, 12},
     {"_fect_additive_ls", (DL_FUNC) &_fect_additive_ls, 6},
-    {"_fect_probit_additive", (DL_FUNC) &_fect_probit_additive, 8},
     {"_fect_inter_fe_d_qr", (DL_FUNC) &_fect_inter_fe_d_qr, 11},
     {"_fect_inter_fe_d_qr_ub", (DL_FUNC) &_fect_inter_fe_d_qr_ub, 12},
     {"_fect_qr_factor", (DL_FUNC) &_fect_qr_factor, 2},

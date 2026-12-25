@@ -85,9 +85,9 @@ out.bin$est.marginal  # on the probability scale
 
 `fect()` returns covariate estimates on two scales. `est.beta` gives the coefficients on the latent index, which have no direct reading as changes in probability. `est.marginal` gives the average marginal effects: the average change in the probability that `Y = 1` per unit increase in each covariate. Here `X1` lowers the probability by 0.251 and `X2` raises it by 0.228. Report `est.marginal`.
 
-With factors, the EM algorithm stops when the change in average log-likelihood per untreated observation between iterations falls below `tol` (default `1e-5`). To see how much the estimate depends on this stopping rule, refit with a smaller tolerance such as `tol = 1e-7`. A tighter rule needs more iterations, so raise `max.iteration` (default 5000) too. In `sim_binary`, the default fit stops after 105 iterations, and the refit converges after about 5,000. The estimated ATT moves from 0.112 to 0.116. With real data, run this check before reporting results. If the estimate moves a lot, report it.
+The EM algorithm stops when the change in average log-likelihood per untreated observation between iterations falls below `tol` (default `1e-5`). To see how much the estimate depends on this stopping rule, refit with a smaller tolerance such as `tol = 1e-7`. A tighter rule needs more iterations, so raise `max.iteration` (default 5000) too. In `sim_binary`, the default fit stops after 105 iterations, and the refit converges after about 5,000. The estimated ATT moves from 0.112 to 0.116. With real data, run this check before reporting results. If the estimate moves a lot, report it.
 
-The refit is a check, not a better estimate. With factors the likelihood often has no maximum: the predicted probabilities of some observations move to 0 or 1 without end, and a smaller tolerance follows them further. In 600 simulated panels with a known effect, `tol = 1e-7` predicted the treated observations worse than the default, and its error in the ATT was no smaller. Without factors (`r` = 0), the likelihood has one maximum. `fect()` goes to it, and `tol` does not matter.
+The refit is a check, not a better estimate. The likelihood often has no maximum: the predicted probabilities of some observations move to 0 or 1 without end, and a smaller tolerance follows them further. In 600 simulated panels with factors and a known effect, `tol = 1e-7` predicted the treated observations worse than the default, and its error in the ATT was no smaller. Without factors the same happens to units whose outcome never changes before treatment. In 500 simulated panels of 100 units and 10 periods, the root mean squared error of the ATT was 0.080 at the default and 0.109 at the maximum of the likelihood, which is what `glm()` gives.
 
 ```{r binary-tol, cache = TRUE, message = FALSE}
 out.tol <- fect(Y ~ D + X1 + X2, data = sim_binary, index = c("id", "time"),
@@ -105,7 +105,7 @@ out.cv$CV.out
 out.cv$r.cv
 ```
 
-In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.215 with no factors) and the lowest classification error (0.300, against 0.315). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
+In `out.cv$CV.out`, `r` = 1 has the lowest MSPE (0.201, against 0.213 with no factors) and the lowest classification error (0.300, against 0.314). Cross-validation therefore selects `r` = 1, the number of factors in the simulation.
 
 When the number of factors is unknown, supply a range of `r` with `CV = TRUE`. Without `r`, `binary = TRUE` fits `r` = 0 (no factors) and does not cross-validate. Rolling cross-validation, the default, holds out untreated cells, predicts their outcome probabilities, and scores those predictions. `CV.out` reports MSPE (the mean squared error of predicted probabilities, which `fect()` uses to choose `r`), its standard error, classification error, log-likelihood, and two information criteria (`IC` and `PC`). For a unit to enter training under rolling cross-validation, it must have at least `max(min.T0, 2 * (r.max + 1))` pre-treatment periods.
 
@@ -197,4 +197,4 @@ The table below summarizes the main `fect()` arguments when `binary = TRUE`.
 | `r`, `CV` | number of factors, or cross-validation over probability predictions |
 | `vartype` | `"jackknife"` or `"bootstrap"`; the number of factors stays fixed |
 | `placeboTest` | placebo test on held-out pre-treatment periods; equivalence tests are not available |
-| `tol` | EM stopping rule with factors (default `1e-5`); without factors the fit is the maximum of the likelihood |
+| `tol` | EM stopping rule (default `1e-5`) |
