@@ -61,7 +61,7 @@ The estimates of `fect()` do not change, except in the fits named below (see "Fi
 
 ## Faster linear factor fits
 
-- **The estimates do not change.** The rounds and the stopping rule of `"ife"`, `"gsynth"`, `"cfe"` and `"mc"` are the same, but a round takes less time. On a Mac, `"ife"` fits with nine covariates and 88 or 104 units ran about 5 times faster. The gain is smaller for `"cfe"`, `"gsynth"` and `"mc"`, and it can differ on other systems.
+- **The estimates do not change.** The rounds and the stopping rule of `"ife"`, `"gsynth"`, `"cfe"` and `"mc"` are the same, but a round takes less time. On a Mac, `"ife"` fits with six covariates and 88 or 104 units ran about 5 times faster. The gain is smaller for `"cfe"`, `"gsynth"` and `"mc"`, and it can differ on other systems.
 
 ## Fixed: factors without unit and period effects
 
