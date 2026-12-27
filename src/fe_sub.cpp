@@ -2,6 +2,10 @@
 #include <algorithm>
 
 // functions for fixed effects
+//
+// Y_demean(), fe_add(), panel_factor() and ife_from() run in every round of the EM loops. They fill their
+// lists with push_back(): in Rcpp, result["name"] = x throws and catches an exception when the name
+// is new, and on macOS this took more time than the algebra.
 
 /* unbalanced panel: response demean function */
 // [[Rcpp::export]]
@@ -34,14 +38,14 @@ List Y_demean(const arma::mat& Y, int force) {
 
   List result;
 
-  result["mu_Y"] = mu_Y;
-  result["YY"] = YY;
+  result.push_back(mu_Y, "mu_Y");
+  result.push_back(YY, "YY");
 
   if (force == 1 || force == 3) {
-    result["alpha_Y"] = alpha_Y;
+    result.push_back(alpha_Y, "alpha_Y");
   }
   if (force == 2 || force == 3) {
-    result["xi_Y"] = xi_Y;
+    result.push_back(xi_Y, "xi_Y");
   }
   return (result);
 }
@@ -119,13 +123,13 @@ List fe_add(const arma::mat& alpha_Y, const arma::mat& xi_Y, double mu_Y, int T,
   }
 
   List result;
-  result["mu"] = mu;
-  result["FE_ad"] = FE_ad;
+  result.push_back(mu, "mu");
+  result.push_back(FE_ad, "FE_ad");
   if (force == 1 || force == 3) {
-    result["alpha"] = alpha;
+    result.push_back(alpha, "alpha");
   }
   if (force == 2 || force == 3) {
-    result["xi"] = xi;
+    result.push_back(xi, "xi");
   }
 
   return (result);
@@ -173,10 +177,10 @@ List panel_factor(const arma::mat& E, int r) {
   arma::mat VNT(r_use, r_use, arma::fill::zeros);
   if (r_use == 0) {
     List result;
-    result["lambda"] = lambda;
-    result["factor"] = factor;
-    result["VNT"] = VNT;
-    result["FE"] = FE;
+    result.push_back(lambda, "lambda");
+    result.push_back(factor, "factor");
+    result.push_back(VNT, "VNT");
+    result.push_back(FE, "FE");
     return (result);
   }
   arma::mat U;
@@ -207,10 +211,10 @@ List panel_factor(const arma::mat& E, int r) {
   }
   FE = factor * lambda.t();
   List result;
-  result["lambda"] = lambda;
-  result["factor"] = factor;
-  result["VNT"] = VNT;
-  result["FE"] = FE;
+  result.push_back(lambda, "lambda");
+  result.push_back(factor, "factor");
+  result.push_back(VNT, "VNT");
+  result.push_back(FE, "FE");
   return (result);
 }
 
@@ -549,28 +553,28 @@ List ife_from(const arma::mat& E, int force, int mc, int r, int hard, double lam
   List result;
 
   mu = joint ? constant : as<double>(E_fe_ad["mu"]);
-  result["mu"] = mu;
-  result["FE"] = FE;
+  result.push_back(mu, "mu");
+  result.push_back(FE, "FE");
   if (force == 1 || force == 3) {
     alpha = as<arma::mat>(E_fe_ad["alpha"]);
-    result["alpha"] = alpha;
+    result.push_back(alpha, "alpha");
   }
   if (force == 2 || force == 3) {
     xi = as<arma::mat>(E_fe_ad["xi"]);
-    result["xi"] = xi;
+    result.push_back(xi, "xi");
   }
   if (r > 0) {
     if (mc == 0) {
-      result["lambda"] = L;
-      result["factor"] = F;
-      result["VNT"] = VNT;
+      result.push_back(L, "lambda");
+      result.push_back(F, "factor");
+      result.push_back(VNT, "VNT");
     }
     if (joint) {
       // The loops compare this part between rounds. The constant and the mean of the
       // factors' part can change together without changing the fit.
       FE_inter_use = FE - arma::accu(FE) / (T * N);
     }
-    result["FE_inter_use"] = FE_inter_use;
+    result.push_back(FE_inter_use, "FE_inter_use");
   }
   return (result);
 }

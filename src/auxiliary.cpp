@@ -598,8 +598,10 @@ arma::mat panel_beta (const arma::cube& X, const arma::mat& xxinv,
                       const arma::mat& Y, const arma::mat& FE) {
   int p = X.n_slices ; 
   arma::mat xy(p, 1, arma::fill::zeros) ;
+  const arma::mat rest = Y - FE ;
+  // the sum over cells is the trace of X'(Y - FE), without forming that N x N matrix
   for (int k = 0; k < p; k++) {
-    xy(k) = trace(crossprod(X.slice(k), (Y - FE))) ;
+    xy(k) = arma::accu(X.slice(k) % rest) ;
   }
   return(xxinv * xy);
 }
@@ -610,9 +612,9 @@ arma::mat wpanel_beta (const arma::cube& X, const arma::mat& xwxinv, const arma:
                        const arma::mat& Y, const arma::mat& FE) {
   int p = X.n_slices ; 
   arma::mat xwy(p, 1, arma::fill::zeros) ;
-  arma::mat w_sr = pow(w,0.5) ;
+  const arma::mat rest = w % (Y - FE) ;
   for (int k = 0; k < p; k++) {
-    xwy(k) = trace(crossprod(w_sr%X.slice(k), w_sr%(Y - FE))) ;
+    xwy(k) = arma::accu(X.slice(k) % rest) ;
   }
   return(xwxinv * xwy);
 }
